@@ -113,6 +113,7 @@ function ChatWorkspace() {
   const [relationshipSummary, setRelationshipSummary] = useState('');
   const [relationshipDimensions, setRelationshipDimensions] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
+  const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
   const generation = snapshot?.generation;
   const enrichmentPending = snapshot?.enrichment_pending;
@@ -664,11 +665,17 @@ function ChatWorkspace() {
               </div>
             </article>)}
           </div>
-          {branchTurn && <form className="space-y-3 rounded-lg border p-4" onSubmit={event => { event.preventDefault(); void run(async () => {
-            const branch = await api.createCharacterChat({ character_id: characterId, title: `${session.title} · 分支`.slice(0, 100),
-              source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis });
-            await refreshSessions(characterId); await open(branch.id); clearDraft();
-          }); }}>
+          {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onSubmit={event => {
+            event.preventDefault();
+            const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();
+            void run(async () => {
+              const branch = await api.createCharacterChat({ character_id: characterId, title: branchTitle || defaultBranchTitle,
+                source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis });
+              await refreshSessions(characterId); await open(branch.id); clearDraft();
+            });
+          }}>
+            <Label htmlFor="branch-title">分支名称（可选）</Label>
+            <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle} />
             <Label htmlFor="chat-hypothesis">这个分支有什么不同？</Label>
             <textarea id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
