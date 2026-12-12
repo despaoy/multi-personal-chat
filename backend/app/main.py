@@ -139,6 +139,7 @@ async def lifespan(app: FastAPI):
     container = get_runtime_container(app)
     _clear_lifespan_resource_references(container)
     from services.character_chat_tasks import CharacterChatTasks
+    from services.character_chat_vectors import chat_vector_warmup
 
     container.character_chat_tasks = CharacterChatTasks()
     database = container.db
@@ -188,7 +189,8 @@ async def lifespan(app: FastAPI):
 
         ensure_delivery_memory_worker(database)
         logger.info("✅ 增强版服务启动完成！")
-        yield
+        async with chat_vector_warmup(container.startup_env):
+            yield
     finally:
         logger.info("👋 服务关闭中，清理资源...")
         # Drain accepted work before closing its scheduler and database dependencies.

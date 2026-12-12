@@ -14,6 +14,8 @@ x-character-dev: &character-dev
   ENVIRONMENT: development
   CHARACTER_CHAT_BACKGROUND_ENABLED: "true"
   CHARACTER_CHAT_VECTORS_ENABLED: "true"
+  # API and worker each load their local CPU encoder in the background.
+  CHARACTER_CHAT_VECTOR_WARMUP: "${DEV_CHAT_VECTOR_WARMUP:-true}"
   CHARACTER_CHAT_SOURCES_ENABLED: "true"
   CHARACTER_SOURCE_INDEXING_ENABLED: "true"
   CHARACTER_SEARCH_URL: "${DEV_SEARCH_URL:?set DEV_SEARCH_URL for isolated OpenSearch}"

@@ -13,6 +13,7 @@ from app.env import load_backend_env
 from infra.environment import read_bool
 from infra.resource_pool import HttpClientPool
 from services.character_chat import complete_with_provider
+from services.character_chat_vectors import chat_vector_warmup
 from services.temporal_chat import ChatEnrichmentActivities, dispatch_enrichment
 from services.temporal_proactive import ChatProactiveActivities, dispatch_proactive
 from services.temporal_sources import SourceIndexActivities, dispatch_sources
@@ -30,7 +31,7 @@ async def run(database, client, task_queue, http_client_pool=None):
         complete_with_provider, database=database, http_client_pool=http_client_pool, max_reply_tokens=192,
     ))
     proactive_minute = None
-    async with Worker(
+    async with chat_vector_warmup(os.environ), Worker(
         client, task_queue=task_queue, workflows=[ChatEnrichmentWorkflow, SourceIndexWorkflow, ChatProactiveWorkflow],
         activities=[activities.enrich, activities.fail, sources.index, sources.fail, proactive.deliver],
         max_concurrent_activities=4,

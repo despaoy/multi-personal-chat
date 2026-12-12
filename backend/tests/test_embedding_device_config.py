@@ -35,3 +35,31 @@ def test_invalid_device_fails_before_model_load(monkeypatch, device):
     with pytest.raises(embedding.EmbeddingModelError, match='EMBEDDING_DEVICE'):
         embedding.SentenceTransformerEmbeddingProvider(model_path='fixture')._load_model()
     constructor.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_chat_warmup_only_runs_for_opted_in_local_cpu_and_tolerates_failure(monkeypatch, caplog):
+    from services.character_chat_vectors import chat_vector_warmup
+
+    provider = Mock()
+    provider.embed_query.side_effect = RuntimeError("private model path")
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", lambda: provider)
+    monkeypatch.setenv("EMBEDDING_DEVICE", "cpu")
+    monkeypatch.setenv("EMBEDDING_MODEL_PATH", "fixture")
+    env = {"CHARACTER_CHAT_VECTORS_ENABLED": "true"}
+    async with chat_vector_warmup(env):
+        pass
+    env["CHARACTER_CHAT_VECTOR_WARMUP"] = "true"
+    monkeypatch.setenv("EMBEDDING_DEVICE", "auto")
+    async with chat_vector_warmup(env):
+        pass
+    monkeypatch.setenv("EMBEDDING_DEVICE", "cpu")
+    monkeypatch.delenv("EMBEDDING_MODEL_PATH")
+    async with chat_vector_warmup(env):
+        pass
+    provider.embed_query.assert_not_called()
+    monkeypatch.setenv("EMBEDDING_MODEL_PATH", "fixture")
+    async with chat_vector_warmup(env):
+        pass
+    provider.embed_query.assert_called_once()
+    assert "RuntimeError" in caplog.text and "private model path" not in caplog.text

@@ -1,8 +1,43 @@
 """Local embedding integration; never substitutes a fabricated vector on failure."""
 
+import asyncio
 import json
+import logging
+import os
+from contextlib import asynccontextmanager
 
+from infra.environment import read_bool
 from repositories.character_chat_vectors import vector_literal
+
+logger = logging.getLogger(__name__)
+
+
+def _warm_local_model():
+    try:
+        from knowledge.retrieval_core.embedding import get_default_embedding_provider
+
+        # Use the same process-local provider and lock as real reads and writes.
+        get_default_embedding_provider().embed_query("预热")
+    except Exception as exc:
+        logger.warning("Chat embedding warmup failed (%s); loading on demand", type(exc).__name__)
+
+
+@asynccontextmanager
+async def chat_vector_warmup(env):
+    """Overlap local CPU initialization with startup without delaying readiness."""
+    if not (
+        read_bool(env, "CHARACTER_CHAT_VECTOR_WARMUP")
+        and read_bool(env, "CHARACTER_CHAT_VECTORS_ENABLED")
+        and os.getenv("EMBEDDING_DEVICE", "").strip().lower() == "cpu"
+        and os.getenv("EMBEDDING_MODEL_PATH", "").strip()
+    ):
+        yield
+        return
+    task = asyncio.create_task(asyncio.to_thread(_warm_local_model))
+    try:
+        yield
+    finally:
+        await task
 
 
 def select_memories(session, message, *, database, provider=None, limit=8):
