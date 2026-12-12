@@ -5,6 +5,32 @@ import os
 from urllib.parse import urlsplit
 
 
+class ModelHistoryScope:
+    """A retained fact does not by itself authorize its source dialogue."""
+
+    def __init__(self, session):
+        self.session_id = session.get("id")
+        self.has_parent = bool(session.get("source_session_id"))
+        self.inherited = {
+            (turn.get("session_id"), turn["id"])
+            for turn in session.get("baseline", {}).get("history", ())
+        }
+
+    def includes_source(self, item):
+        source = item.get("source_session_id")
+        if not source:
+            return not self.has_parent
+        return source == self.session_id or (source, item.get("source_turn_id")) in self.inherited
+
+    def relationship(self, record):
+        if self.includes_source(record):
+            return record
+        return {key: record[key] for key in ("stage", "summary", "origin", "dimensions") if key in record}
+
+    def text_only(self, memory):
+        return memory.get("origin") in {"shared", "user"} or not self.includes_source(memory)
+
+
 class LocalOnlyPolicyError(ValueError):
     def __init__(self, service="模型"):
         super().__init__(f"此会话仅允许本地{service}；请配置本地{service}服务后重试")

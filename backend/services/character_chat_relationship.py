@@ -15,7 +15,7 @@ from character.memory_extractor import memory_write_allowed
 from character.memory_llm import MemoryLlmConfig, OpenAICompatibleMemoryCompletion
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from infra.environment import read_bool
-from services.character_chat_policy import is_local_only, local_endpoint_allowed
+from services.character_chat_policy import ModelHistoryScope, is_local_only, local_endpoint_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
             return state
         payload = json.dumps(
             {
-                "previous_relationship": state["relationship"],
+                "previous_relationship": ModelHistoryScope(session).relationship(state["relationship"]),
                 "mode": session["mode"],
                 "current_user_message": message,
                 "current_character_reply": reply,

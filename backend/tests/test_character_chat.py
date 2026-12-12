@@ -718,6 +718,55 @@ def test_continuation_preview_and_version_confirmation(repo):
         assert stale.status_code == 409 and "刷新继承预览" in stale.json()["detail"]
 
 
+def test_continuation_without_history_withholds_embedded_quotes_from_models(repo, monkeypatch):
+    from character.memory_llm import MemoryLlmConfig
+    from services.character_chat import prepare_request
+    from services.character_chat_memory import enrich_state
+    from services.character_chat_relationship import enrich_relationship
+
+    monkeypatch.setenv("RELATIONSHIP_LLM_ENABLED", "true")
+    role = character(repo)
+    source = repo.create("1", role["id"], "旧会话")
+    quote = "小满来报到，星砂柜里有桂花茶。"
+    provenance = {"source_session_id": source["id"], "source_request_id": str(source["revision"]),
+                  "origin": "conversation"}
+    source, _ = turn(repo, source, quote, {
+        "relationship": {**provenance, "stage": "acquaintance", "summary": "称呼用户小满",
+                         "evidence": [{"role": "user", "quote": quote}]},
+        "memories": [{**provenance, "id": "tea", "content": "喜欢桂花茶", "status": "confirmed",
+                      "memory_key": "preference_桂花茶", "qualifiers": {"location": "星砂柜"}, "evidence": quote}],
+    })
+    start = dict(source_session_id=source["id"], source_revision=source["revision"])
+    full = repo.create("1", role["id"], "带原文", **start)
+    assert quote in prepare_request(full, [], "你好").character_context.conversation_reference_context
+    clean = repo.create("1", role["id"], "只带关系和记忆", inherit_history=False, **start)
+    clean, pivot = turn(repo, clean)
+    branch = repo.create("1", role["id"], "子分支", source_session_id=clean["id"],
+                         source_revision=clean["revision"], source_turn_id=pivot["id"], hypothesis="雨天")
+    config = MemoryLlmConfig(True, "https://test.invalid", "test")
+    payloads = []
+
+    class Writer:
+        async def complete(self, messages):
+            payload = json.loads(messages[-1]["content"])
+            payloads.append(payload)
+            return '{"action":"keep"}' if "previous_relationship" in payload else '{"memories":[]}'
+
+    for current in (clean, branch):
+        request = prepare_request(current, repo.turns("1", current["id"]), "还记得我吗？")
+        context = request.character_context.conversation_reference_context
+        assert "星砂柜" not in context and "小满" in context and "喜欢桂花茶" in context
+        assert quote not in str(request.history)
+        asyncio.run(enrich_state("你好", current, "id", config=config, completion=Writer()))
+        asyncio.run(enrich_relationship("你好", "请坐", current, "id", config=config, completion=Writer()))
+        assert current["state"]["relationship"]["evidence"][0]["quote"] == quote
+    assert len(payloads) == 4
+    for memory, relation in zip(payloads[::2], payloads[1::2], strict=True):
+        assert memory["read_only_memories"] == ["喜欢桂花茶"]
+        assert relation["previous_relationship"]["summary"] == "称呼用户小满"
+        assert "星砂柜" not in json.dumps([memory, relation], ensure_ascii=False)
+
+
 def test_continuation_choices_isolate_memory_relationship_and_raw_history(repo):
     from services.character_chat import prepare_request
 

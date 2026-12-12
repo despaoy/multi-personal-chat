@@ -15,7 +15,7 @@ from character.memory_llm import (
     parse_llm_proposals,
 )
 from repositories.character_chat import timestamp
-from services.character_chat_policy import is_local_only, local_endpoint_allowed
+from services.character_chat_policy import ModelHistoryScope, is_local_only, local_endpoint_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +66,10 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
         return state
     writer = completion or OpenAICompatibleMemoryCompletion(config, local_only=is_local_only(session))
     try:
+        scope = ModelHistoryScope(session)
         records = []
         for item in state["memories"]:
-            if item.get("origin") in {"shared", "user"}:
+            if scope.text_only(item):
                 # Only approved text is visible. Unkeyed records are read-only to the writer.
                 if item["status"] == "confirmed":
                     records.append({"id": item["id"], "content": item["content"]})
