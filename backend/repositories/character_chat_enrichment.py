@@ -46,7 +46,7 @@ class CharacterChatEnrichmentRepository:
         if expected_revision is not None and job["expected_revision"] != expected_revision:
             return None
         try:
-            session, turns = self.chats.snapshot(job["owner_user_id"], job["session_id"])
+            session, turns = self.chats.snapshot(job["owner_user_id"], job["session_id"], include_active_states=False)
             turn = next((item for item in turns if item["id"] == turn_id), None)
             if session["revision"] != job["expected_revision"] or turn is None:
                 self.supersede(turn_id, job["expected_revision"])

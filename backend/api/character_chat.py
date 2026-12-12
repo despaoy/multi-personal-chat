@@ -215,6 +215,7 @@ def proactive_inbox(owner=Depends(account), repo=Depends(repository)):
 async def get_session(
     session_id: str, request: Request, owner=Depends(account), repo=Depends(repository),
     wait_for_enrichment: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    include_turn_states: bool = True,
 ):
     if wait_for_enrichment is not None:
         jobs = CharacterChatEnrichmentRepository(repo.database)
@@ -227,11 +228,15 @@ async def get_session(
             if await request.is_disconnected():
                 return
             await asyncio.sleep(0.35)
-    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id)
+    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states)
 
 
-def _session_snapshot(repo, owner, session_id):
-    session, turns = call(repo.snapshot, owner, session_id)
+def _session_snapshot(repo, owner, session_id, include_turn_states):
+    session, turns = call(lambda: repo.snapshot(owner, session_id, include_active_states=include_turn_states))
+    if not include_turn_states:
+        # Inherited snapshots are still needed by branch generation, not by the web reader.
+        for turn in session["baseline"]["history"]:
+            turn.pop("state_after", None)
     generation = call(CharacterChatGenerationRepository(repo.database).pending, owner, session_id)
     enrichment_pending = CharacterChatEnrichmentRepository(repo.database).is_pending(session)
     enrichment_retryable = CharacterChatEnrichmentRepository(repo.database).retryable(session)

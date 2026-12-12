@@ -66,9 +66,14 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
-    def _active_turns(self, owner, session_id):
+    def _active_turns(self, owner, session_id, *, include_states=True):
+        # A rewind snapshot can contain every memory and summary accumulated so far.
+        columns = "t.*" if include_states else (
+            "t.id,t.session_id,t.position,t.request_id,t.request_revision,t.replaces_turn_id,"
+            "t.message,t.reply,t.model,t.active,t.created_at"
+        )
         rows = self.database.execute_sql(
-            "SELECT t.*,e.payload_json FROM character_chat_turns t "
+            f"SELECT {columns},e.payload_json FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "
             "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
             "WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 ORDER BY t.position",
@@ -193,9 +198,9 @@ class CharacterChatRepository:
         self.database.revision_transaction(statements)
         return {"deleted_session_ids": ids}
 
-    def snapshot(self, owner, session_id):
+    def snapshot(self, owner, session_id, *, include_active_states=True):
         session = self.get(owner, session_id)
-        turns = self._active_turns(owner, session_id)
+        turns = self._active_turns(owner, session_id, include_states=include_active_states)
         rows = self.database.execute_sql(
             "SELECT revision FROM character_chat_sessions WHERE id=:id AND owner_user_id=:owner",
             {"id": session_id, "owner": owner},

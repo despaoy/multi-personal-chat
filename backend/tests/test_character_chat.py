@@ -196,8 +196,35 @@ def test_large_import_admits_creator_material_without_displacing_history_or_sour
     assert tight.messages == plain.messages
 
 
+def test_web_snapshot_omits_only_rewind_states_and_keeps_them_for_branching(repo):
+    entry = character(repo)
+    source = repo.create("1", entry["id"], "初识")
+    source, first = turn(repo, source, "第一天的暗号")
+    branch = repo.create("1", entry["id"], "另一条路", source_session_id=source["id"],
+                         source_revision=source["revision"], source_turn_id=first["id"])
+    branch, second = turn(repo, branch, "第二天")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[repository] = lambda: repo
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+    url = f"/api/character-chats/{branch['id']}"
+    with TestClient(app) as client:
+        compact = client.get(url, params={"include_turn_states": "false"}).json()
+        full = client.get(url).json()
+        assert full["turns"][0].pop("state_after_json")
+        assert full["session"]["baseline"]["history"][0].pop("state_after")
+        assert compact == full
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+        assert client.get(url, params={"include_turn_states": "false"}).status_code == 404
+    for pivot in (first, second):
+        nested = repo.create("1", entry["id"], "新分支", source_session_id=branch["id"],
+                             source_revision=branch["revision"], source_turn_id=pivot["id"])
+        assert nested["baseline"]["history"][-1]["id"] == pivot["id"]
+
+
+@pytest.mark.parametrize("include_states", [False, True])
 @pytest.mark.parametrize("delete", [False, True])
-def test_snapshot_rejects_session_changed_during_turn_read(repo, monkeypatch, delete):
+def test_snapshot_rejects_session_changed_during_turn_read(repo, monkeypatch, delete, include_states):
     entry = character(repo)
     session = repo.create("1", entry["id"], "并发读取")
     repo.commit_turn(session, "previous", "原消息", "原回复", "test")
@@ -205,8 +232,8 @@ def test_snapshot_rejects_session_changed_during_turn_read(repo, monkeypatch, de
     assert repo._active_turns("2", session["id"]) == []
     active_turns = repo._active_turns
 
-    def read_then_change(owner, session_id):
-        turns = active_turns(owner, session_id)
+    def read_then_change(owner, session_id, **kwargs):
+        turns = active_turns(owner, session_id, **kwargs)
         if delete:
             repo.delete_sessions(owner, [{"id": session_id, "revision": session["revision"]}])
         else:
@@ -216,7 +243,7 @@ def test_snapshot_rejects_session_changed_during_turn_read(repo, monkeypatch, de
     monkeypatch.setattr(repo, "_active_turns", read_then_change)
     error = CharacterNotFoundError if delete else RevisionConflictError
     with pytest.raises(error):
-        repo.snapshot("1", session["id"])
+        repo.snapshot("1", session["id"], include_active_states=include_states)
 
 
 def test_selected_deletion_erases_inactive_history_and_shares_only_in_scope(repo):

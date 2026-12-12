@@ -323,7 +323,7 @@ class CharacterChatService:
             session, turns, state, _ = await asyncio.to_thread(repo.before_turn, owner, session_id, replace_turn_id)
             session = {**session, "state": state}
         else:
-            session, turns = await asyncio.to_thread(repo.snapshot, owner, session_id)
+            session, turns = await asyncio.to_thread(repo.snapshot, owner, session_id, include_active_states=False)
         if session["revision"] != revision:
             raise RevisionConflictError()
         token = await asyncio.to_thread(self.generations.claim, session, request_id, message, replace_turn_id)

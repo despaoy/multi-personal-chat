@@ -603,8 +603,9 @@ class ApiClient {
   }
 
   getCharacterChat(id: string, signal?: AbortSignal, waitForEnrichment?: number) {
-    const query = waitForEnrichment === undefined ? '' : `?wait_for_enrichment=${waitForEnrichment}`;
-    return this.request<{ session: CharacterChatSession; turns: CharacterChatTurn[]; enrichment_pending: boolean; enrichment_retryable: boolean; generation: import('./api-contracts').CharacterChatGeneration | null }>(`/character-chats/${encodeURIComponent(id)}${query}`, { signal });
+    const query = new URLSearchParams({ include_turn_states: 'false' });
+    if (waitForEnrichment !== undefined) query.set('wait_for_enrichment', String(waitForEnrichment));
+    return this.request<{ session: CharacterChatSession; turns: CharacterChatTurn[]; enrichment_pending: boolean; enrichment_retryable: boolean; generation: import('./api-contracts').CharacterChatGeneration | null }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
   }
 
   retryChatEnrichment(id: string, revision: number) {
