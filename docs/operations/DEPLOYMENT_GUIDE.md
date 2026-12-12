@@ -239,6 +239,25 @@ python -m workflows.run_chat_worker
 
 标准 Docker Compose 可使用 `character-chat` profile 启动同版本的聊天 worker，也可使用上面的独立进程。两种方式均连接到已就绪的 Temporal。资料功能还需运行可从 API 和 worker 访问的 OpenSearch。
 
+**回复已保存，重启后仍在整理**
+
+重启前保留 PostgreSQL 和 Temporal 的持久化数据。重启后，让 API 和 worker 连接原应用数据库，让 worker 连接原 Temporal 命名空间和任务队列。重新登录并打开原会话即可查看已保存的回复，无需重发。
+
+可在应用数据库中只读查看等待整理及可重试的任务数量。下列查询按状态汇总所有会话，不读取聊天正文。记录失败时会话修订号加一，因此可重试任务对应上一修订。
+
+```sql
+SELECT j.status, COUNT(*) AS jobs
+FROM character_chat_enrichment_jobs j
+JOIN character_chat_sessions s ON s.id = j.session_id
+WHERE (j.status IN ('pending', 'submitted') AND j.expected_revision = s.revision)
+   OR (j.status = 'failed' AND j.expected_revision = s.revision - 1)
+GROUP BY j.status;
+```
+
+- `pending` 表示应用尚未记录提交成功。启动 worker 后会扫描并派发，若提交回执中途丢失，会使用同一工作流 ID 去重。
+- `submitted` 表示 Temporal 已接收任务。检查原命名空间中的工作流 `character-enrichment-{turn_id}-{expected_revision}` 和队列上的 worker。若换成空的 Temporal 实例，worker 不会从 PostgreSQL 自动重建已提交的工作流，当前会话可能一直等待。优先恢复原 Temporal 服务及其数据，避免直接修改任务状态。
+- `failed` 表示整理失败。修复服务配置或连接后，在原会话重试整理。确认页面恢复发送，并检查记忆列表是否符合原对话。
+
 - 使用 Compose 时，将配置注入 `deploy/` 下的 Compose 环境。设置容器可到达的 `TEMPORAL_ADDRESS` 与 `CHARACTER_SEARCH_URL`，并按需提供认证。只有服务与容器在同一网络时才使用对应服务名。容器的 `127.0.0.1` 指向容器自身。
 - 资料查询与索引分别由 `CHARACTER_CHAT_SOURCES_ENABLED` 和 `CHARACTER_SOURCE_INDEXING_ENABLED` 启用。模型目录位于 Compose 的 `deploy/data/models/`，容器内以只读方式挂载到 `/app/models`。默认使用 CPU，也可以在容器可用的设备范围内显式配置。
 - 本地限定会话默认可访问 Compose 内的 vLLM。自托管 OpenSearch 或其他本地模型端点需要将其 origin 显式加入 `LOCAL_MODEL_ALLOWED_ORIGINS`，例如 `http://search.lan:9200`。
