@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from character.chat_relationship import relationship_dimension_guidance
 from character.decision_policy import relationship_stage_guidance
+from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
 from character.memory_extractor import memory_write_allowed
 from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
@@ -60,6 +61,19 @@ def _branch_premise_for_prompt(session):
     return premise
 
 
+def _dialogue_dates(turns, today):
+    dates = {}
+    for turn in turns:
+        try:
+            stamp = parse_memory_timestamp(turn.get("created_at"), "created_at")
+            if stamp:
+                dates[turn["id"]] = stamp.astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
+        except (ValueError, OverflowError):
+            # Older snapshots may have no usable timestamp. Never borrow the branch creation date.
+            continue
+    return dates if any(day != today for day in dates.values()) else {}
+
+
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None):
     inherited = session["baseline"]["history"]
     retained = [*inherited, *turns]
@@ -72,6 +86,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     recent = {turn["id"] for turn in retained[-RECENT_TURNS:]}
     settings = session["character"]["settings"]
     persona = f"扮演以下角色，以人物的立场自然回应。角色名：{settings['name']}\n{settings['persona']}"
+    today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
+    dates = _dialogue_dates(retained, today)
+    if dates:
+        persona += (
+            f"\n本次对话日期为 {today}（UTC+8）。历史轮次的【对话日期】和引文的 dialogue_date 是记录日期，不属于原话。"
+            "按当时的日期理解那一轮的今天、明天等说法。约定到期不代表已经发生，剧情中的时间以剧情为准。"
+        )
     recall_wording = bool(summaries) and requests_original_words(message)
     if recall_wording:
         persona += "\n分段摘要的 summary 是转述。用户要原话时，从对应说话人的可见消息或 evidence 引文逐字摘录；只有转述时说明无法确认原句。"
@@ -215,7 +236,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         prefix = f"【旧设定版本 {turn_revision} 时】" if mixed_settings and turn_revision not in {None, revision} else ""
         if turn["id"] in revised_turns:
             prefix += "【历史原话，用户后来已手动更新其中的记忆项，该项现以手动记录为准】"
-        pair = ({"role": "user", "content": prefix + turn["message"]},
+        date_prefix = f"【对话日期 {dates[turn['id']]}】" if turn["id"] in dates else ""
+        pair = ({"role": "user", "content": date_prefix + prefix + turn["message"]},
                 {"role": "assistant", "content": prefix + turn["reply"]})
         folded = turn["id"] in covered and turn["id"] not in recent
         allowed = turn["id"] not in excluded and (
@@ -239,7 +261,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         history.append(greeting)
         if complete_history is not None:
             complete_history.append(greeting)
-    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources)
+    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates)
     available = [m["content"] for m in confirmed_memories]
     available.extend(s["summary"] for s in prompt_summaries)
     available.extend(item["quote"] for s in prompt_summaries for item in s["evidence"])
@@ -266,7 +288,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         complete_history=tuple(complete_history or ()),
         folded_turn_offsets=tuple(folded_offsets) if complete_history else (),
         trimmed_dialogue_quote=lambda primary, folded: trimmed_dialogue_quote(
-            message, dialogue_turns, available, primary, folded
+            message, dialogue_turns, available, primary, folded, dates=dates
         ),
     )
 

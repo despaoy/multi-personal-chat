@@ -89,7 +89,7 @@ def _different_subject_statement(text, question):
     return named(subject) and named(query_subject)
 
 
-def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary, omitted_folded):
+def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary, omitted_folded, *, dates=None):
     """Recover one bounded statement from budget-trimmed dialogue."""
     from character.quoted_erasure_authority import masked_quotes
     from knowledge.retrieval_core.tokenization import segment
@@ -145,6 +145,8 @@ def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary,
                 if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
                     best = {"role": role, "quote": quote}
                     best_score = relevance
+        if best and dates and turn["id"] in dates:
+            best["dialogue_date"] = dates[turn["id"]]
         return best
     return None
 
@@ -160,7 +162,7 @@ def _folded_quotes(folded_sources):
                 yield {"turn_id": turn_id, "role": role, "quote": quote}
 
 
-def summaries_for_prompt(summaries, message, folded_sources=None):
+def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None):
     """Keep original quotes useful for this turn and keep provenance IDs server-side."""
     if not summaries:
         return []
@@ -187,10 +189,13 @@ def summaries_for_prompt(summaries, message, folded_sources=None):
                     evidence.append(item)
                     seen.add(key)
         order = sorted(range(len(evidence)), key=lambda index: relevance(evidence[index]), reverse=True)
-        quotes = [
-            {"role": evidence[index]["role"], "quote": evidence[index]["quote"]}
-            for index in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT])
-        ]
+        quotes = []
+        for index in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT]):
+            item = evidence[index]
+            quote = {"role": item["role"], "quote": item["quote"]}
+            if dates and item.get("turn_id") in dates:
+                quote["dialogue_date"] = dates[item["turn_id"]]
+            quotes.append(quote)
         selected.append({"summary": summary["summary"], "evidence": quotes})
     return selected
 

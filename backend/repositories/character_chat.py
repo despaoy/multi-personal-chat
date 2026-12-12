@@ -281,6 +281,7 @@ class CharacterChatRepository:
                     {
                         "id": turn["id"],
                         "session_id": source_session_id,
+                        "created_at": turn["created_at"],
                         "message": turn["message"],
                         "reply": turn["reply"],
                         "evidence": turn["evidence"],

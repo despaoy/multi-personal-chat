@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import datetime
 from functools import partial
 
 import pytest
@@ -47,6 +48,38 @@ class Writer:
 
 def summarizer(writer):
     return partial(enrich_summary, config=MemoryLlmConfig(True, "https://test.invalid", "test"), completion=writer)
+
+
+def test_calendar_dates_follow_visible_turns_across_midnight_and_branching(conversation, monkeypatch):
+    _, repo, session, _ = conversation
+    monkeypatch.setattr("repositories.character_chat.timestamp", lambda: "2026-05-01T15:59:00+00:00")
+    entry = repo.create("1", session["character_id"], "跨日")
+    turn = repo.commit_turn(entry, "a", "明天去书展。", "好。", "test")
+    monkeypatch.setattr("services.character_chat.observation_clock",
+                        lambda: datetime.fromisoformat("2026-05-01T16:01:00+00:00"))
+    origin = dict(source_session_id=entry["id"], source_revision=2)
+    branch = repo.create("1", session["character_id"], "分支", source_turn_id=turn["id"], **origin)
+    request = prepare_request(branch, [], "是哪天？")
+    assert "2026-05-02" in request.persona_prompt
+    assert request.history[-2]["content"] == "【对话日期 2026-05-01】明天去书展。"
+    assert branch["baseline"]["history"][0]["message"] == "明天去书展。"
+    clean = repo.create("1", session["character_id"], "不继承", inherit_history=False, **origin)
+    assert "2026-05-01" not in str(build_generation_request(prepare_request(clean, [], "是哪天？")).messages)
+    del branch["baseline"]["history"][0]["created_at"]
+    assert prepare_request(branch, [], "是哪天？").history[-2]["content"] == "明天去书展。"
+
+
+def test_summary_and_full_context_preserve_dates_without_changing_quotes(conversation):
+    _, _, session, turns = conversation
+    turns[0] = {**turns[0], "created_at": "2001-01-01T17:00:00Z"}
+    state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
+    request = prepare_request({**session, "state": state}, turns, "继续")
+    context = json.loads(request.character_context.conversation_reference_context)
+    assert context["conversation_summaries"][0]["evidence"] == [
+        {"role": "user", "quote": turns[0]["message"], "dialogue_date": "2001-01-02"},
+    ]
+    full = build_generation_request(replace(request, context_window_tokens=1_000_000))
+    assert any(m["content"] == "【对话日期 2001-01-02】" + turns[0]["message"] for m in full.messages)
 
 
 def test_summary_activity_compacts_context_and_rewind_removes_summary(conversation):
