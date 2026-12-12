@@ -341,7 +341,14 @@ function ChatWorkspace() {
     });
   }
 
-  async function saveMemory(session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) {
+  const refreshMemories = useCallback(async (sessionId: string, added = false) => {
+    await open(sessionId);
+    await refreshSessions(characterId);
+    if (added) setMemoryTurn(undefined);
+    else await refreshShared();
+  }, [open, refreshSessions, characterId, refreshShared]);
+
+  const saveMemory = useCallback(async (session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) => {
     const save = (ids?: string[]) => api.saveCharacterChatMemory(session.id, session.revision, content, memoryId, ids);
     if (!replaceIds?.length) {
       try {
@@ -361,11 +368,56 @@ function ChatWorkspace() {
       if (!window.confirm(`确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`)) return;
       await save(replaceIds);
     }
-    await open(session.id);
-    await refreshSessions(characterId);
-    if (memoryId) await refreshShared();
-    else setMemoryTurn(undefined);
-  }
+    await refreshMemories(session.id, !memoryId);
+  }, [refreshMemories]);
+
+  const renderMemoryActions = useCallback((memory: CharacterChatSession['state']['memories'][number]) => {
+    if (!snapshot) return null;
+    const { session, turns } = snapshot;
+    const sourceTurn = memory.source_turn_id;
+    const shareDisabled = busy || snapshot.enrichment_pending || snapshot.enrichment_retryable;
+    const update = (action: () => Promise<unknown>) => run(async () => {
+      await action();
+      await refreshMemories(session.id);
+    });
+    return <>
+      {sourceTurn && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
+        const local = turns.some(turn => turn.id === sourceTurn)
+          || session.baseline.history.some(turn => turn.id === sourceTurn);
+        if (local) {
+          focusTurn(sourceTurn);
+          return;
+        }
+        const response = await api.getCharacterChat(memory.source_session_id);
+        const original = response.turns.find(turn => turn.id === sourceTurn)
+          ?? response.session.baseline.history.find(turn => turn.id === sourceTurn);
+        if (!original) throw new Error('来源消息已撤回或不再可用；可查看此记忆保留的来源原文。');
+        setSourceExcerpt({ message: original.message, reply: original.reply, title: response.session.title });
+      })}>查看来源消息</Button>}
+      {memory.evidence && <details className="text-sm"><summary className="cursor-pointer">查看来源原文</summary><p className="whitespace-pre-wrap">{memory.evidence}</p></details>}
+      {memory.status === 'pending' && <Button variant="outline" size="sm" disabled={busy} onClick={() => {
+        const content = memory.content.replace(/^待确认：/, '');
+        const prompt = memory.fact_kind === 'shared_event'
+          ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
+          : '';
+        if (!memory.replace_ids?.length && !window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
+        void run(() => saveMemory(session, content, memory.id, memory.replace_ids));
+      }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+        setMemoryEditing(memory.id);
+        setMemoryDraft(memory.content);
+        memoryInput.current?.focus();
+      }}>纠正</Button>
+      {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={shareDisabled} onClick={() => {
+        if (!window.confirm('将这条记忆加入账号内共享列表，供其他角色的新会话选择带入？')) return;
+        void update(() => api.shareChatMemory(session.id, memory.id, session.revision));
+      }}>共享给其他角色</Button>}
+      <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+        if (!window.confirm('从当前会话及其状态快照中删除这条记忆？已有分支不受影响。')) return;
+        void update(() => api.deleteCharacterChatMemory(session.id, session.revision, memory.id));
+      }}>删除</Button>
+    </>;
+  }, [snapshot, busy, run, saveMemory, refreshMemories]);
 
   function clearDeletionPreview() {
     setDeletionPreview(undefined);
@@ -707,41 +759,7 @@ function ChatWorkspace() {
               <Button variant="link" size="sm" onClick={() => setMemoryTurn(undefined)}>查看全部记忆</Button>
             </div>}
             <MemoryList key={selectedMemories ? memoryTurn : session.id} memories={selectedMemories ?? session.state.memories}>
-              {memory => <>
-                {memory.source_turn_id && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
-                  const local = [...turns, ...session.baseline.history].find(turn => turn.id === memory.source_turn_id);
-                  if (local) {
-                    focusTurn(local.id);
-                    return;
-                  }
-                  const response = await api.getCharacterChat(memory.source_session_id);
-                  const original = [...response.turns, ...response.session.baseline.history].find(turn => turn.id === memory.source_turn_id);
-                  if (!original) throw new Error('来源消息已撤回或不再可用；可查看此记忆保留的来源原文。');
-                  setSourceExcerpt({ message: original.message, reply: original.reply, title: response.session.title });
-                })}>查看来源消息</Button>}
-                {memory.evidence && <details className="text-sm"><summary className="cursor-pointer">查看来源原文</summary><p className="whitespace-pre-wrap">{memory.evidence}</p></details>}
-                {memory.status === 'pending' && <Button variant="outline" size="sm" disabled={busy} onClick={() => {
-                  const content = memory.content.replace(/^待确认：/, '');
-                  const prompt = memory.fact_kind === 'shared_event'
-                    ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
-                    : '';
-                  if (!memory.replace_ids?.length && !window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
-                  void run(() => saveMemory(session, content, memory.id, memory.replace_ids));
-                }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-                  setMemoryEditing(memory.id);
-                  setMemoryDraft(memory.content);
-                  memoryInput.current?.focus();
-                }}>纠正</Button>
-                {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={busy || enrichmentPending || enrichmentRetryable} onClick={() => {
-                  if (!window.confirm('将这条记忆加入账号内共享列表，供其他角色的新会话选择带入？')) return;
-                  void run(async () => { await api.shareChatMemory(session.id, memory.id, session.revision); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
-                }}>共享给其他角色</Button>}
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-                  if (!window.confirm('从当前会话及其状态快照中删除这条记忆？已有分支不受影响。')) return;
-                  void run(async () => { await api.deleteCharacterChatMemory(session.id, session.revision, memory.id); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
-                }}>删除</Button>
-              </>}
+              {renderMemoryActions}
             </MemoryList>
             <form className="mt-3 space-y-2" onSubmit={event => {
               event.preventDefault();

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { CharacterChatSession } from '@/lib/api-contracts';
@@ -61,7 +61,7 @@ export function MemoryContent({ memory }: { memory: Memory }) {
   </span>;
 }
 
-export function MemoryList({ memories, children }: {
+export const MemoryList = memo(function MemoryList({ memories, children }: {
   memories: Memory[];
   children: (memory: Memory) => ReactNode;
 }) {
@@ -105,4 +105,4 @@ export function MemoryList({ memories, children }: {
       </li>)}
     </ul>
   </div>;
-}
+});
