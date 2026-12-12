@@ -215,6 +215,21 @@ class CharacterChatRepository:
             raise RevisionConflictError()
         return session, turns
 
+    def session_with_latest_turn_id(self, owner, session_id, revision):
+        """Anchor a state change without loading every message and rewind snapshot."""
+        session = self.get(owner, session_id)
+        rows = self.database.execute_sql(
+            "SELECT s.revision, (SELECT t.id FROM character_chat_turns t "
+            "WHERE t.session_id=s.id AND t.active=1 ORDER BY t.position DESC LIMIT 1) AS latest_id "
+            "FROM character_chat_sessions s WHERE s.id=:id AND s.owner_user_id=:owner",
+            {"id": session_id, "owner": owner},
+        )
+        if not rows:
+            raise CharacterNotFoundError("会话不存在")
+        if rows[0]["revision"] != session["revision"] or session["revision"] != revision:
+            raise RevisionConflictError()
+        return session, rows[0]["latest_id"]
+
     def continuation_preview(self, owner, session_id):
         from repositories.character_sources import CharacterSourceRepository
 
@@ -681,9 +696,7 @@ class CharacterChatRepository:
         """Anchor an explicit relationship adjustment at the current conversation point."""
         if stage not in {"stranger", "acquaintance", "familiar", "close"} or len(summary) > 2000:
             raise ValueError("关系阶段或摘要无效")
-        session, turns = self.snapshot(owner, session_id)
-        if session["revision"] != revision:
-            raise RevisionConflictError()
+        session, latest_id = self.session_with_latest_turn_id(owner, session_id, revision)
         state = copy.deepcopy(session["state"])
         choices = state["relationship"].get("dimensions", {})
         if dimensions is not None:
@@ -692,16 +705,14 @@ class CharacterChatRepository:
             "stage": stage,
             "summary": summary.strip(),
             "origin": "user",
-            "source_turn_id": turns[-1]["id"] if turns else None,
+            "source_turn_id": latest_id,
             **({"dimensions": choices} if choices else {}),
         }
         state.pop("relationship_proposal", None)
-        return self.save_relationship_state(session, turns, state)
+        return self.save_relationship_state(session, latest_id, state)
 
     def resolve_relationship_proposal(self, owner, session_id, revision, proposal_id, accept):
-        session, turns = self.snapshot(owner, session_id)
-        if session["revision"] != revision:
-            raise RevisionConflictError()
+        session, latest_id = self.session_with_latest_turn_id(owner, session_id, revision)
         state = copy.deepcopy(session["state"])
         proposal = state.pop("relationship_proposal", None)
         if not proposal or proposal["id"] != proposal_id:
@@ -709,16 +720,16 @@ class CharacterChatRepository:
         if accept:
             proposal.pop("id")
             state["relationship"] = {**proposal, "origin": "user"}
-        return self.save_relationship_state(session, turns, state)
+        return self.save_relationship_state(session, latest_id, state)
 
-    def save_relationship_state(self, session, turns, state):
+    def save_relationship_state(self, session, latest_id, state):
         owner, session_id = session["owner_user_id"], session["id"]
         statements = [self.cas(session, state)]
-        if turns:
+        if latest_id is not None:
             statements.append(
                 (
                     "UPDATE character_chat_turns SET state_after_json=:state WHERE id=:id AND session_id=:session AND active=1",
-                    {"id": turns[-1]["id"], "session": session_id, "state": json.dumps(state, ensure_ascii=False)},
+                    {"id": latest_id, "session": session_id, "state": json.dumps(state, ensure_ascii=False)},
                     1,
                 )
             )
@@ -742,9 +753,7 @@ class CharacterChatRepository:
         Rewinding past that turn removes them. Corrections/deletions rewrite older
         snapshots too, so rewinding cannot resurrect the superseded fact.
         """
-        session, turns = self.snapshot(owner, session_id)
-        if session["revision"] != revision:
-            raise RevisionConflictError()
+        session, latest_id = self.session_with_latest_turn_id(owner, session_id, revision)
         if content is not None:
             content = content.strip()
             if not content or len(content) > 2000:
@@ -757,7 +766,6 @@ class CharacterChatRepository:
         adding = memory_id is None
         memory_id = memory_id or uuid.uuid4().hex
         now = timestamp()
-        latest_id = turns[-1]["id"] if turns else None
 
         excluded_summary_sources = set(session["state"].get("summary_excluded_turn_ids", []))
         if not adding:

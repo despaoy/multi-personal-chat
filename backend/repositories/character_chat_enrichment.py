@@ -113,19 +113,18 @@ class CharacterChatEnrichmentRepository:
         ))
 
     def retry(self, owner, session_id, revision):
-        session, turns = self.chats.snapshot(owner, session_id)
-        if session["revision"] != revision or not turns or not self.retryable(session):
+        session, latest_id = self.chats.session_with_latest_turn_id(owner, session_id, revision)
+        if latest_id is None or not self.retryable(session):
             raise RevisionConflictError()
-        turn = turns[-1]
         state = copy.deepcopy(session["state"])
         state.update(memory_processing="pending", relationship_processing="pending", summary_processing="pending")
         self.database.revision_transaction([
             self.chats.cas(session, state),
             ("UPDATE character_chat_enrichment_jobs SET status='pending',expected_revision=:next "
              "WHERE turn_id=:turn AND session_id=:session AND expected_revision=:previous AND status='failed'",
-             {"turn": turn["id"], "session": session_id, "previous": revision - 1, "next": revision + 1}, 1),
+             {"turn": latest_id, "session": session_id, "previous": revision - 1, "next": revision + 1}, 1),
             ("UPDATE character_chat_turns SET state_after_json=:state WHERE id=:turn AND active=1",
-             {"turn": turn["id"], "state": json.dumps(state, ensure_ascii=False)}, 1),
+             {"turn": latest_id, "state": json.dumps(state, ensure_ascii=False)}, 1),
         ])
         return {"queued": True}
 
