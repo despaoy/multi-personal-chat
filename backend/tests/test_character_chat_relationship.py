@@ -54,8 +54,12 @@ def test_relationship_guidance_uses_only_the_committed_stage(tmp_path):
         assert "可以接梗" not in prepared.persona_prompt
         assert "待确认内容" not in prepared.character_context.conversation_reference_context
         recorded = json.loads(prepared.character_context.conversation_reference_context)["relationship"]
-        assert recorded["已确认的互动选项"] == {"允许角色主动建议下一步": True, "允许轻松打趣": False}
-        assert "已确认的互动选项" not in familiar["state"]["relationship"]
+        assert recorded["当前相处方式"] == {"话题推进": "我可以主动提议新话题", "语气": "我保持克制，不主动打趣"}
+        assert "当前相处方式" not in familiar["state"]["relationship"]
+        familiar["state"]["relationship"]["dimensions"] = {"initiative": "wait", "tone": "playful"}
+        followup = prepare_request(familiar, [], "我们现在的相处方式是什么？")
+        recorded = json.loads(followup.character_context.conversation_reference_context)["relationship"]
+        assert recorded["当前相处方式"] == {"话题推进": "我跟随对方，不主动提议新话题", "语气": "我可以轻松打趣"}
     finally:
         db.close_connection()
 
