@@ -44,6 +44,52 @@ def test_disabled_reranker_keeps_hybrid_hit_when_literal_matches_fill_evidence_w
     assert len({doc["id"] for doc in ranked}) == len(ranked) == SOURCE_EVIDENCE_LIMIT
 
 
+def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage(tmp_path):
+    db = SQLiteDB(tmp_path / 'source-followup.db')
+    try:
+        sources = CharacterSourceRepository(db)
+        chats = CharacterChatRepository(db)
+        char = sources.characters.create('owner', CharacterSettings(name='旅人', persona='谨慎', greeting='你好'))
+        entries = [{'id': f'other{i}', 'title': '近似片段', 'content': '他们都喜欢看书。'} for i in range(SOURCE_EVIDENCE_LIMIT)]
+        entries.append({'id': 'schools', 'title': '学校', 'content': '哥哥就读甲校。\n妹妹就读乙校。'})
+        corpus = sources.publish('owner', char['id'], 1, entries)
+        candidates = sources.chunks('owner', corpus['id'])
+        sources.mark_indexed('owner', corpus['id'], {
+            'index_name': 'test-index', 'embedding_identity': embedding_identity(Provider()),
+            'chunk_count': len(candidates), 'corpus_digest': corpus['content_digest'],
+        })
+        session = chats.create('owner', char['id'], '问原作')
+        cited = {'id': candidates[-1]['chunk_id'], 'excerpt': '旧快照不得提供原文'}
+        chats.commit_turn(session, 'first', '哥哥在哪读书？', '甲校。', 'test', evidence={'sources': [cited]})
+
+        class Index:
+            index = 'test-index'
+            dimension = 3
+
+            async def candidates(self, scope, query, vector, *, limit):
+                return candidates
+
+        seen = []
+
+        async def complete(request, session, request_id):
+            assert '旧快照' not in request.retrieval.evidence
+            seen.append([item['source_id'] for item in request.retrieval.documents])
+            return CharacterChatCompletion('收到', 'test', {'sources': [cited]})
+
+        retrieve = partial(retrieve_source_context, database=db, index=Index(), provider=Provider(),
+                           rerank=lambda query, rows: rows)
+        chat = CharacterChatService(db, complete, sources=retrieve)
+        for i, question in enumerate(('那兄妹俩同校吗？', '换个话题，他们爱读书吗？', '那他呢？')):
+            if i == 2:
+                candidates.pop()
+            asyncio.run(chat.generate('owner', session['id'], revision=i + 2, request_id=str(i), message=question))
+        assert all(len(rows) == SOURCE_EVIDENCE_LIMIT for rows in seen)
+        assert seen[0][0] == 'schools'
+        assert all('schools' not in rows for rows in seen[1:])
+    finally:
+        db.close_connection()
+
+
 def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_requests(monkeypatch):
     from knowledge import character_source_ranking, reranker
 

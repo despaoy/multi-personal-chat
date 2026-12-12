@@ -20,7 +20,7 @@ from infra.environment import read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
-from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
+from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot, followup_passage_id
 from services.character_chat_memory import memory_write_enabled
 from services.character_chat_policy import (
     ModelHistoryScope,
@@ -348,7 +348,8 @@ class CharacterChatService:
         if self.background or self.enrich:
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
         if self.sources:
-            request = await self.sources(request, session)
+            prior_passage_id = followup_passage_id(message, turns or session["baseline"]["history"])
+            request = await self.sources(request, session, prior_passage_id=prior_passage_id)
 
         async def before_model_call():
             await asyncio.to_thread(self.generations.require_active, session, request_id, token)

@@ -159,7 +159,8 @@ def test_waiting_grounded_generation_does_not_send_revoked_history(setup, monkey
         model_manager, "get_model_manager", lambda **kwargs: SimpleNamespace(get_current_provider=lambda: provider)
     )
 
-    async def with_sources(request, _session):
+    async def with_sources(request, _session, *, prior_passage_id):
+        assert prior_passage_id is None
         return replace(request, retrieval=RetrievalResult(status="ok", evidence="原作资料的公开片段"))
 
     chat = CharacterChatService(

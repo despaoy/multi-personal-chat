@@ -13,6 +13,14 @@ class CharacterChatCompletion:
     evidence: dict = field(default_factory=dict)
 
 
+def followup_passage_id(question, history):
+    """Only a single citation in the immediately preceding visible turn can anchor a follow-up."""
+    if not history or not re.match(r"^(?:[那这他她它]|刚才|当时|紧?接着|随后|后来|然后|[上下]一?句)", question.lstrip()):
+        return None
+    sources = (history[-1].get("evidence") or {}).get("sources", [])
+    return sources[0].get("id") if len(sources) == 1 else None
+
+
 def _only_expresses_uncertainty(question, reply):
     """Match standalone abstentions, including ones that repeat the question's topic."""
     if re.fullmatch(r"(?:我(?:也|可)?)?(?:不确定|说不准|不知道|不清楚|无法确认|不能确定)[。.!！]?", reply.strip()):

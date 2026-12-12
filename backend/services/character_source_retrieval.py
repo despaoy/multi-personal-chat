@@ -12,6 +12,7 @@ from infra.environment import read_bool, read_positive_float
 from knowledge.character_search import CharacterSearchIndex, CharacterSearchScope
 from knowledge.character_source_ranking import (
     SOURCE_CANDIDATE_LIMIT,
+    SOURCE_EVIDENCE_LIMIT,
     SourceFailure,
     expand_source_context,
     rank_source_candidates,
@@ -43,7 +44,21 @@ def _bound_edition_revoked(repo, session):
     )
 
 
-async def retrieve_source_context(request, session, *, database, index, provider, rerank=None, rerank_timeout=None):
+def _source_passages(ranked, verified, corpus, prior_passage_id):
+    passages = expand_source_context(ranked, corpus)
+    if not prior_passage_id:
+        return passages
+    # Rebuild the exact edition and span from this search's verified hits.
+    # The previous citation supplies only an ID, never an answer or excerpt.
+    if not any(item['id'] == prior_passage_id for item in passages):
+        remaining = [item for item in verified if item not in ranked]
+        passages.extend(item for item in expand_source_context(remaining, corpus) if item['id'] == prior_passage_id)
+    passages.sort(key=lambda item: item['id'] != prior_passage_id)
+    return passages[:SOURCE_EVIDENCE_LIMIT]
+
+
+async def retrieve_source_context(request, session, *, database, index, provider, rerank=None, rerank_timeout=None,
+                                  prior_passage_id=None):
     corpus_id = session.get('source_corpus_id')
     if not corpus_id:
         return request
@@ -91,7 +106,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
         raise SourceFailure("source_search_failed") from exc
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout)
     corpus, _ = await asyncio.to_thread(validate)
-    documents = await asyncio.to_thread(expand_source_context, ranked, corpus)
+    documents = await asyncio.to_thread(_source_passages, ranked, documents, corpus, prior_passage_id)
     packets = document_evidence_packets(documents)
     retrieval = RetrievalResult(status='ok' if documents else 'character_abstention',
                                 evidence='\n\n'.join(p['text'] for p in packets), evidence_packets=packets,
@@ -106,7 +121,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
     return replace(request, retrieval=retrieval, public_context_revalidator=revalidate)
 
 
-async def retrieve_configured_sources(request, session, *, database):
+async def retrieve_configured_sources(request, session, *, database, prior_passage_id=None):
     if not session.get('source_corpus_id'):
         return request
     if await asyncio.to_thread(_bound_edition_revoked, CharacterSourceRepository(database), session):
@@ -128,4 +143,4 @@ async def retrieve_configured_sources(request, session, *, database):
                                  timeout=30, trust_env=False, follow_redirects=False) as client:
         index = CharacterSearchIndex(client, os.getenv('CHARACTER_SEARCH_INDEX', 'character-sources-v1'), provider.dimension)
         return await retrieve_source_context(request, session, database=database, index=index, provider=provider,
-                                             rerank=rerank, rerank_timeout=timeout)
+                                             rerank=rerank, rerank_timeout=timeout, prior_passage_id=prior_passage_id)
