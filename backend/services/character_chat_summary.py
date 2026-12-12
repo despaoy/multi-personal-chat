@@ -91,12 +91,37 @@ def _different_subject_statement(text, question):
 
 def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary, omitted_folded, *, dates=None):
     """Recover one bounded statement from budget-trimmed dialogue."""
+    if not (omitted_primary or omitted_folded):
+        return None
+
+    def recover(query):
+        return _recover_statement(query, dialogue_turns, available, omitted_primary, omitted_folded, dates)
+
+    quote = recover(question)
+    if quote or question.count("?") + question.count("？") < 2:
+        return quote
+
+    # A recent answer to one question can mask a missing answer to another.
+    # Never turn quoted dialogue into extra lookups or expand the one-quote budget.
+    from character.quoted_erasure_authority import masked_quotes
+
+    try:
+        outside, _ = masked_quotes(question)
+    except ValueError:
+        return None
+    questions = re.findall(r"[^。！？!?\n]+[？?]", outside)
+    if len(questions) > 1:
+        for query in questions[:3]:
+            if quote := recover(query):
+                return quote
+    return None
+
+
+def _recover_statement(question, dialogue_turns, available, omitted_primary, omitted_folded, dates):
     from character.quoted_erasure_authority import masked_quotes
     from knowledge.retrieval_core.tokenization import segment
 
     earliest_user = re.search(r"我(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", question)
-    if not (omitted_primary or omitted_folded):
-        return None
     query = question[:earliest_user.start()] + " " + question[earliest_user.end():] if earliest_user else question
     terms = {t for t in segment(query.casefold()) if len(t) > 1 and t.isalnum()} - {
         "现在", "之前", "原话", "什么", "哪个", "哪里", "怎么", "回答", "告诉", "不确定",

@@ -147,6 +147,26 @@ def test_budget_trimmed_turn_recalls_only_an_eligible_original(conversation):
     ).messages)
 
 
+def test_compound_question_recovers_only_missing_authorized_evidence(conversation):
+    _, _, session, turns = conversation
+    turns[0] = {**turns[0], "message": "取货暗号是青鸟。"}
+    turns[1] = {**turns[1], "message": "展品清单。" * 2400}
+    turns[-1] = {**turns[-1], "message": "钥匙由我保管。"}
+
+    def prompt(question):
+        request = prepare_request(session, turns, question)
+        plan = build_generation_request(replace(request, context_window_tokens=8192))
+        assert sum(estimated_tokens(m["content"]) + 4 for m in plan.messages) + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS <= 8192
+        assert plan.messages[-3]["content"] == turns[-1]["message"]
+        return plan.messages[-1]["content"]
+
+    query = "帮我核对。取货暗号是什么？钥匙由谁保管？"
+    assert "取货暗号是青鸟。" in prompt(query)
+    assert "青鸟" not in prompt("他问“取货暗号是什么？”钥匙由谁保管？")
+    turns[0]["reply"] = "这条不要保存，也不要记住。"
+    assert "青鸟" not in prompt(query)
+
+
 def test_earliest_user_statement_survives_budget_trim_and_memory_correction(conversation):
     _, _, session, turns = conversation
     turns[0] = {**turns[0], "reply": "我喜欢玻璃杯。"}
