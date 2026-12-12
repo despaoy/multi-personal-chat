@@ -349,6 +349,34 @@ test('continuation binds a new source edition only after user selection', async 
   }
 });
 
+test('idle outreach refresh recovers from an outage and dismisses only a missing session', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const missing = [];
+  let status = 503;
+  const { ProactivePanel } = loader({
+    getCharacterProactive: async () => {
+      if (status !== 200) throw new ErrorClass(status);
+      return { available: true, policy: { revision: 0, enabled: false, quiet_start: null, quiet_end: null }, jobs: [] };
+    },
+  })('src/components/chat/ProactivePanel.tsx');
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(ProactivePanel, { sessionId: 'idle', onMissing: id => missing.push(id) }));
+    });
+    assert.equal(text(renderer.root.findByProps({ role: 'alert' })), 'HTTP 503');
+    status = 200;
+    await act(async () => t.mock.timers.tick(30000));
+    assert.equal(renderer.root.findAllByProps({ role: 'alert' }).length, 0);
+    assert.deepEqual(missing, []);
+    status = 404;
+    await act(async () => t.mock.timers.tick(30000));
+    assert.deepEqual(missing, ['idle']);
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('viewing a delivered character message does not request notification permission', async () => {
   const policy = { revision: 2, enabled: false, cadence_hours: 48, timezone: 'UTC', quiet_start: 1320, quiet_end: 480 };
   const load = loader({

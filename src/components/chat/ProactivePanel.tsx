@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, ApiRequestError } from '@/lib/api';
 import { createClientId } from '@/lib/client-id';
@@ -24,7 +24,11 @@ function localDateTime(timestamp: number) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: string; historyRewrite: number }) {
+export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
+  sessionId: string;
+  historyRewrite: number;
+  onMissing: (sessionId: string) => void;
+}) {
   const [view, setView] = useState<CharacterProactiveState>();
   const [edits, setDraft] = useState<CharacterProactivePolicy>();
   const policy = view?.policy;
@@ -32,6 +36,7 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
     ...policy, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }));
   const [error, setError] = useState('');
+  const [readError, setReadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [topic, setTopic] = useState('');
   const [kind, setKind] = useState<ProactiveTopicKind>('follow_up');
@@ -55,22 +60,28 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
     }
   }
 
+  const refresh = useCallback(async () => {
+    const generation = ++readGeneration.current;
+    try {
+      const result = await api.getCharacterProactive(sessionId);
+      if (generation !== readGeneration.current) return;
+      setView(result);
+      setReadError('');
+    } catch (error) {
+      if (generation !== readGeneration.current) return;
+      if (error instanceof ApiRequestError && error.status === 404) return onMissing(sessionId);
+      setReadError(error instanceof Error ? error.message : String(error));
+    }
+  }, [sessionId, onMissing]);
+
   useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      const generation = ++readGeneration.current;
-      try {
-        const result = await api.getCharacterProactive(sessionId);
-        if (!active || generation !== readGeneration.current) return;
-        setView(result);
-      } catch (error) {
-        if (active && generation === readGeneration.current) setError(error instanceof Error ? error.message : String(error));
-      }
-    };
     void refresh();
     const interval = setInterval(() => { if (!flight.current) void refresh(); }, 30000);
-    return () => { active = false; clearInterval(interval); };
-  }, [sessionId, historyRewrite]);
+    return () => {
+      clearInterval(interval);
+      readGeneration.current += 1;
+    };
+  }, [refresh, historyRewrite]);
 
   async function run(operation: () => Promise<void>) {
     if (flight.current) return;
@@ -80,9 +91,7 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
     setBusy(true);
     try {
       await operation();
-      const generation = ++readGeneration.current;
-      const result = await api.getCharacterProactive(sessionId);
-      if (generation === readGeneration.current) setView(result);
+      await refresh();
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -99,7 +108,7 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
       } catch (error) {
         if (error instanceof ApiRequestError && [404, 409].includes(error.status)) {
           setScheduleDraft(undefined);
-          try { setView(await api.getCharacterProactive(sessionId)); } catch { /* Report the original error. */ }
+          await refresh();
         }
         throw error;
       }
@@ -121,7 +130,7 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
         <time className="text-muted-foreground">{new Date((job.sent_at ?? job.due_at) * 1000).toLocaleString()}</time>
       </li>)}</ul>
     </div>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {(error || readError) && <p role="alert" className="text-sm text-destructive">{error || readError}</p>}
     <details className="space-y-2 rounded-lg border p-4">
       <summary className="cursor-pointer">虚构日常剧情记录</summary>
       <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {

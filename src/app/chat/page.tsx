@@ -170,6 +170,13 @@ function ChatWorkspace() {
   const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
+  const dismissMissing = useCallback((id: string) => {
+    if (activeChat.current?.sessionId !== id) return false;
+    onMissing(id);
+    resetDraft();
+    return true;
+  }, [onMissing, resetDraft]);
+
   const refreshShared = useCallback(async () => {
     const result = await api.listSharedChatMemories();
     setSharedMemories(result.memories); setMoreShared(result.memories.length === 100); setSelectedShared([]);
@@ -205,9 +212,7 @@ function ChatWorkspace() {
     previous?: CharacterChatSnapshot['turns'];
   } = {}) => {
     const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
-      if (error instanceof ApiRequestError && error.status === 404 && activeChat.current?.sessionId === id) {
-        onMissing(id);
-        resetDraft();
+      if (error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
         throw new Error('会话已删除或不可访问。');
       }
       throw error;
@@ -226,7 +231,7 @@ function ChatWorkspace() {
     setNewSession(false);
     setBranchTurn(undefined);
     return response;
-  }, [applySnapshot, onMissing, resetDraft]);
+  }, [applySnapshot, dismissMissing]);
 
   useEffect(() => {
     if (branchOrigin) focusTurn(branchOrigin);
@@ -621,7 +626,8 @@ function ChatWorkspace() {
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
-          {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id} historyRewrite={historyRewrite} />}
+          {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id}
+            historyRewrite={historyRewrite} onMissing={dismissMissing} />}
           {!!session.state.summaries?.length && <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">对话摘要 · {session.state.summaries.length} 段</summary>
             <p className="my-2 text-xs text-muted-foreground">摘要用于衔接较早对话，是模型概括，可展开原话核对。</p>
