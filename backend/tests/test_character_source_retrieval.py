@@ -108,12 +108,17 @@ def test_unfinished_index_stops_generation_but_revoked_binding_allows_chat(tmp_p
                 pytest.fail('A pending edition must not load embedding weights')
 
         request = GenerationRequest(message='想聊聊天')
+        retrieve = partial(retrieve_source_context, request, session, database=db, index=Index(), provider=UninstalledProvider())
         with pytest.raises(SourceFailure, match="索引尚未就绪"):
-            asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
-                                                provider=UninstalledProvider()))
+            asyncio.run(retrieve())
+        sources.set_index_job_status('owner', corpus['id'], corpus['index_attempt'], 'failed')
+        with pytest.raises(SourceFailure, match="重试处理"):
+            asyncio.run(retrieve())
+        sources.retry_index_job('owner', corpus['id'], corpus['index_attempt'])
+        with pytest.raises(SourceFailure, match="索引尚未就绪"):
+            asyncio.run(retrieve())
         sources.revoke('owner', corpus['id'])
-        revoked = asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
-                                                     provider=UninstalledProvider()))
+        revoked = asyncio.run(retrieve())
         assert revoked.retrieval.reason == 'source_version_revoked'
         assert not revoked.retrieval.has_evidence
     finally:

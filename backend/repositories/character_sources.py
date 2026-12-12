@@ -15,6 +15,10 @@ from repositories.character_library import CharacterLibraryRepository, Character
 class SourceIndexNotReadyError(ValueError):
     """An otherwise authorized source version has no completed index."""
 
+    def __init__(self, status):
+        self.status = status
+        super().__init__("资料索引处理失败" if status == "failed" else "资料索引尚未准备完成")
+
 
 class OriginalSource(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
@@ -157,7 +161,7 @@ class CharacterSourceRepository:
     def completed_edition(self, owner, corpus_id):
         corpus = self.get(owner, corpus_id)
         if corpus['index_status'] != 'completed':
-            raise SourceIndexNotReadyError('资料索引尚未准备完成')
+            raise SourceIndexNotReadyError(corpus['index_status'])
         return corpus
 
     @staticmethod

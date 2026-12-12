@@ -72,6 +72,7 @@ function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
 
 const sourceErrors: Record<string, string> = {
   source_index_pending: '原作资料索引尚未就绪，请等待索引完成。',
+  source_index_failed: '原作资料索引处理失败，请在“我的角色”中找到该资料版本并选择“重试处理”。',
   source_search_failed: '原作资料检索失败。',
   source_rerank_failed: '原作资料重排失败。',
   source_rerank_busy: '原作资料重排服务繁忙。',
@@ -482,7 +483,7 @@ function ChatWorkspace() {
             {latestEdition && <label className="flex items-start gap-2">
               <input type="radio" name="continuation-sources" checked={sourceSelection === 'latest'} onChange={() => setSourceSelection('latest')} />
               在新会话中使用最新资料版本
-              {latestEdition.index_status !== 'completed' && '（索引尚未就绪）'}
+              {latestEdition.index_status !== 'completed' && (latestEdition.index_status === 'failed' ? '（索引处理失败）' : '（索引尚未就绪）')}
             </label>}
             <label className="flex items-start gap-2">
               <input type="radio" name="continuation-sources" checked={sourceSelection === 'none'} onChange={() => setSourceSelection('none')} />
@@ -494,7 +495,9 @@ function ChatWorkspace() {
               <input type="checkbox" checked={sourceSelection === 'latest'} disabled={busy} onChange={event => setSourceSelection(event.target.checked ? 'latest' : 'default')} />
               在新会话中使用最新资料版本
             </label>}
-            <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。' : '索引尚未就绪，使用该版本的会话需等待索引完成后才能发送。'}原会话继续使用原来的版本。</p>
+            <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。'
+              : latestEdition.index_status === 'failed' ? sourceErrors.source_index_failed
+              : '索引尚未就绪，使用该版本的会话需等待索引完成后才能发送。'}原会话继续使用原来的版本。</p>
           </div>}
           {preview && <details className="rounded-lg border p-3" open={settingsChanged}>
             <summary className="cursor-pointer">查看设定差异，选择要带入的关系、记忆和对话</summary>

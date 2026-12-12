@@ -83,7 +83,8 @@ async def retrieve_source_context(request, session, *, database, index, provider
         documents = await asyncio.to_thread(repo.verify_candidates, owner, session['character_id'],
                                             session['character_revision'], corpus_id, candidates)
     except SourceIndexNotReadyError as exc:
-        raise SourceFailure("source_index_pending") from exc
+        code = "source_index_failed" if exc.status == "failed" else "source_index_pending"
+        raise SourceFailure(code) from exc
     except (RevisionConflictError, CharacterNotFoundError):
         raise
     except Exception as exc:
