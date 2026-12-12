@@ -38,6 +38,7 @@ function CharacterLibrary() {
   const [sourceDraft, setSourceDraft] = useState<{ sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] }>({ sources: [], baseline: [] });
   const [sourceEpoch, setSourceEpoch] = useState(0);
   const gate = useRef(false);
+  const creation = useRef<{ key: string; id: string } | null>(null);
   const sourceDirty = JSON.stringify(sourceDraft.sources) !== JSON.stringify(sourceDraft.baseline);
   const settingsDirty = JSON.stringify(draft) !== JSON.stringify(current?.settings || emptySettings) ||
     examples !== JSON.stringify(current?.settings.examples || [], null, 2);
@@ -89,6 +90,7 @@ function CharacterLibrary() {
   }, [refresh]);
 
   function select(character?: CharacterLibraryRecord) {
+    creation.current = null;
     setCurrent(character);
     setSourceDraft({ sources: [], baseline: [] });
     setDraft(character ? { ...character.settings } : { ...emptySettings });
@@ -117,7 +119,12 @@ function CharacterLibrary() {
       (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')) {
       throw new Error('示范对话必须是包含 role 和 content 的数组');
     }
-    const saved = await api.saveLibraryCharacter({ ...draft, examples: parsed }, current);
+    const settings = { ...draft, examples: parsed };
+    if (!current) {
+      const key = JSON.stringify(settings);
+      if (creation.current?.key !== key) creation.current = { key, id: createClientId() };
+    }
+    const saved = await api.saveLibraryCharacter(settings, current, creation.current?.id);
     select(saved);
     setNotice('角色设定已保存');
     await refresh();

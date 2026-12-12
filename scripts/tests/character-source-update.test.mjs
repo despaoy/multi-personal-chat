@@ -772,6 +772,30 @@ test('removing every draft document is still dirty and cancelled update does not
   await unmount(h.renderer);
 });
 
+test('retrying the same new character reuses its request ID until the draft changes or is discarded', async () => {
+  const ids = [];
+  const h = await page({ saveLibraryCharacter: async (_settings, _current, id) => {
+    ids.push(id);
+    throw new Error('lost response');
+  } });
+  const submit = () => act(async () => h.renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  const name = value => change(h.renderer.root.findByProps({ id: 'character-name' }), value);
+  await click(h.renderer, '创建角色');
+  await name('竹音');
+  await submit();
+  await submit();
+  await name('小竹');
+  await submit();
+  h.answer(true);
+  await click(h.renderer, '创建角色');
+  await name('小竹');
+  await submit();
+  assert.equal(ids.length, 4);
+  assert.ok(ids[0] && ids[0] === ids[1]);
+  assert.equal(new Set(ids).size, 3);
+  await unmount(h.renderer);
+});
+
 test('failed settings save keeps draft; failed source loading after discard prompt keeps old draft', async () => {
   let loads = 0;
   const h = await page({ saveLibraryCharacter: async () => { throw new Error('settings failure'); },

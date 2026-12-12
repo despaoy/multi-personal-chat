@@ -714,10 +714,11 @@ class ApiClient {
     return this.request<{ characters: CharacterLibraryRecord[] }>(`/character-library?limit=100&offset=${offset}`);
   }
 
-  saveLibraryCharacter(settings: CharacterSettings, current?: CharacterLibraryRecord) {
-    return this.request<CharacterLibraryRecord>(current ? `/character-library/${current.id}` : '/character-library', {
-      method: current ? 'PUT' : 'POST',
-      body: JSON.stringify(current ? { revision: current.revision, settings } : settings),
+  saveLibraryCharacter(settings: CharacterSettings, current?: CharacterLibraryRecord, requestId?: string) {
+    // The package endpoint creates the same independent character and can replay a lost receipt.
+    if (!current) return this.importLibraryCharacter({ format: 'multipersonal-character-v1', settings, request_id: requestId });
+    return this.request<CharacterLibraryRecord>(`/character-library/${current.id}`, {
+      method: 'PUT', body: JSON.stringify({ revision: current.revision, settings }),
     });
   }
 
