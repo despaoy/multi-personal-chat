@@ -184,6 +184,7 @@ export interface CharacterChatTurn {
 interface CharacterChatMemory {
   id: string;
   content: string;
+  memory_key?: string;
   fact_kind?: string;
   status: 'confirmed' | 'pending';
   origin: string;

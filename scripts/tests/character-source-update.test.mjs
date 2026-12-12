@@ -187,6 +187,31 @@ async function choices(renderer) {
 }
 async function unmount(renderer) { await act(async () => renderer.unmount()); }
 
+test('event excerpts distinguish two records without relabeling corrected or shared text', async () => {
+  const { MemoryList } = loader({})('src/components/chat/MemoryList.tsx');
+  const evidence = '包在“星砂柜”。下周再来。';
+  const record = { fact_kind: 'shared_event', origin: 'conversation', status: 'pending', evidence,
+    content: '用户原话事件记录：' + JSON.stringify(evidence) };
+  const memories = [
+    { ...record, id: 'bag', memory_key: 'event_星砂柜' },
+    { ...record, id: 'visit', memory_key: 'event_下周再来' },
+    { ...record, id: 'edit', memory_key: 'event_下周再来', origin: 'user', status: 'confirmed', content: '不确定下周再来。' },
+    { ...record, id: 'copy', memory_key: 'event_旧主题', origin: 'shared', status: 'confirmed', evidence: undefined },
+  ];
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(MemoryList, { memories }, memory => memory.id));
+    });
+    const rows = renderer.root.findAllByType('li');
+    assert.deepEqual(rows.map(row => row.findAllByType('strong').map(text)),
+      [['原文片段「星砂柜」'], ['原文片段「下周再来」'], [], []]);
+    assert.ok(rows.every((row, i) => text(row).includes(memories[i].content)));
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('chat restores the original edit request and recovers a committed reply after a timeout', async () => {
   const body = { request_id: 'original', revision: 4, message: '上一次编辑', replace_turn_id: 'turn' };
   const snapshot = { session: { id: 'room', revision: 4 }, turns: [], generation: { status: 'failed', body } };

@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
-import { MemoryList } from '@/components/chat/MemoryList';
+import { eventExcerpt, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
@@ -110,10 +110,13 @@ function ChatWorkspace() {
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryEditing, setMemoryEditing] = useState<string>();
+  const memoryInput = useRef<HTMLTextAreaElement>(null);
   const [relationshipStage, setRelationshipStage] = useState<CharacterChatSession['state']['relationship']['stage']>('stranger');
   const [relationshipSummary, setRelationshipSummary] = useState('');
   const [relationshipDimensions, setRelationshipDimensions] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
+  const editingMemory = memoryEditing ? session?.state.memories.find(item => item.id === memoryEditing) : undefined;
+  const editingExcerpt = editingMemory && eventExcerpt(editingMemory);
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
   const generation = snapshot?.generation;
@@ -418,7 +421,7 @@ function ChatWorkspace() {
             <summary className="cursor-pointer">选择带入共享记忆（默认不带入）</summary>
             <p className="text-sm text-muted-foreground">仅供你自己的角色会话使用。取消共享只阻止之后带入，已经复制到其他会话的记忆需在对应会话中删除。</p>
             {sharedMemories.map(item => <div key={item.id} className="flex items-start justify-between gap-2 py-2">
-              <label className="flex gap-2 text-sm"><input type="checkbox" disabled={busy} checked={selectedShared.includes(item.id)} onChange={event => setSelectedShared(previous => event.target.checked ? [...previous, item.id] : previous.filter(id => id !== item.id))} />{item.memory.content}</label>
+              <label className="flex gap-2 text-sm"><input type="checkbox" disabled={busy} checked={selectedShared.includes(item.id)} onChange={event => setSelectedShared(previous => event.target.checked ? [...previous, item.id] : previous.filter(id => id !== item.id))} /><MemoryContent memory={item.memory} /></label>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => {
                 await api.unshareChatMemory(item.id);
                 setSharedMemories(previous => previous.filter(memory => memory.id !== item.id));
@@ -481,7 +484,7 @@ function ChatWorkspace() {
             <label className="my-2 flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={resetRelationship} onChange={event => setResetRelationship(event.target.checked)} />重置关系状态</label>
             <p className="my-2 text-sm">选择要带入的记忆，可取消与新设定冲突的内容：</p>
             <ul className="space-y-2 text-sm">{preview.memories.map(memory => <li key={memory.id}>
-              <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={!excludedMemories.includes(memory.id)} onChange={event => setExcludedMemories(previous => event.target.checked ? previous.filter(id => id !== memory.id) : [...previous, memory.id])} />{memory.content}</label>
+              <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={!excludedMemories.includes(memory.id)} onChange={event => setExcludedMemories(previous => event.target.checked ? previous.filter(id => id !== memory.id) : [...previous, memory.id])} /><MemoryContent memory={memory} /></label>
             </li>)}</ul>
             <label className="my-2 flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={inheritHistory} onChange={event => setInheritHistory(event.target.checked)} />带入原始对话文字</label>
             <p className="text-sm text-muted-foreground">原始文字可能仍提及被取消的记忆或旧关系。如不希望新会话读取这些内容，请取消带入原始对话。调整仅影响新会话。</p>
@@ -605,10 +608,18 @@ function ChatWorkspace() {
                 })}>查看来源消息</Button>}
                 {memory.evidence && <details className="text-sm"><summary className="cursor-pointer">查看来源原文</summary><p className="whitespace-pre-wrap">{memory.evidence}</p></details>}
                 {memory.status === 'pending' && <Button variant="outline" size="sm" disabled={busy} onClick={() => {
-                  if (!window.confirm('确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
-                  void run(async () => { await api.saveCharacterChatMemory(session.id, session.revision, memory.content.replace(/^待确认：/, ''), memory.id); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
-                }}>确认记忆</Button>}
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setMemoryEditing(memory.id); setMemoryDraft(memory.content); }}>纠正</Button>
+                  const content = memory.content.replace(/^待确认：/, '');
+                  const prompt = memory.fact_kind === 'shared_event'
+                    ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
+                    : '';
+                  if (!window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
+                  void run(async () => { await api.saveCharacterChatMemory(session.id, session.revision, content, memory.id); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
+                }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+                  setMemoryEditing(memory.id);
+                  setMemoryDraft(memory.content);
+                  memoryInput.current?.focus();
+                }}>纠正</Button>
                 {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
                   if (!window.confirm('将这条记忆加入账号内共享列表，供其他角色的新会话选择带入？')) return;
                   void run(async () => { await api.shareChatMemory(session.id, memory.id, session.revision); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
@@ -624,8 +635,8 @@ function ChatWorkspace() {
               await open(session.id); await refreshSessions(characterId);
               if (memoryEditing) await refreshShared();
             }); }}>
-              <Label htmlFor="memory-content">{memoryEditing ? '纠正记忆内容' : '添加会话记忆'}</Label>
-              <textarea id="memory-content" required maxLength={2000} disabled={busy} rows={2} className="w-full rounded-md border bg-background p-2" value={memoryDraft} onChange={event => setMemoryDraft(event.target.value)} />
+              <Label htmlFor="memory-content">{memoryEditing ? '纠正记忆内容' : '添加会话记忆'}{editingExcerpt && ` · 「${editingExcerpt}」`}</Label>
+              <textarea ref={memoryInput} id="memory-content" required maxLength={2000} disabled={busy} rows={2} className="w-full rounded-md border bg-background p-2" value={memoryDraft} onChange={event => setMemoryDraft(event.target.value)} />
               <Button disabled={busy || !memoryDraft.trim()}>保存记忆</Button>
               {memoryEditing && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setMemoryEditing(undefined); setMemoryDraft(''); }}>取消</Button>}
             </form>

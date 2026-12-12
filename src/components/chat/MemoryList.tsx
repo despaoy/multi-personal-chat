@@ -10,6 +10,22 @@ function isPreference(memory: Memory) {
   return memory.fact_kind === 'like' || memory.fact_kind === 'dislike';
 }
 
+export function eventExcerpt(memory: Memory) {
+  // Several event keys can refer to the same full utterance. A key may also
+  // survive a correction, so only show text that is still in the record.
+  if (memory.fact_kind !== 'shared_event' || !memory.memory_key?.startsWith('event_')) return;
+  const excerpt = memory.memory_key.slice('event_'.length);
+  if (excerpt && memory.evidence?.includes(excerpt) && memory.content.includes(JSON.stringify(memory.evidence))) return excerpt;
+}
+
+export function MemoryContent({ memory }: { memory: Memory }) {
+  const excerpt = eventExcerpt(memory);
+  return <span className="whitespace-pre-wrap break-words">
+    {excerpt && <strong className="block">原文片段「{excerpt}」</strong>}
+    {memory.content}
+  </span>;
+}
+
 export function MemoryList({ memories, children }: {
   memories: Memory[];
   children: (memory: Memory) => ReactNode;
@@ -49,7 +65,7 @@ export function MemoryList({ memories, children }: {
           {memory.fact_kind === 'shared_event' && ' · 经历或计划'}
           {memory.fact_kind === 'promise' && ' · 约定'}
         </p>
-        <p className="whitespace-pre-wrap break-words">{memory.content}</p>
+        <p><MemoryContent memory={memory} /></p>
         {children(memory)}
       </li>)}
     </ul>
