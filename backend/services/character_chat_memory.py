@@ -25,6 +25,24 @@ _EXPLICIT_HABIT = re.compile(
 )
 
 
+def _write_blocker(config, session, message):
+    if not config.enabled:
+        return "disabled"
+    if not memory_write_allowed(message):
+        return "skipped"
+    if is_local_only(session) and not local_endpoint_allowed(config.base_url):
+        return "local_only"
+    return None
+
+
+def memory_write_enabled(session, message):
+    try:
+        config = MemoryLlmConfig.from_env()
+    except ValueError:
+        return False
+    return _write_blocker(config, session, message) is None
+
+
 async def enrich_state(message, session, request_id, *, database=None, config=None, completion=None):
     state = copy.deepcopy(session["state"])
     try:
@@ -33,12 +51,11 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
         state["memory_processing"] = "failed"
         logger.warning("Character chat memory configuration is invalid")
         return state
-    if not config.enabled or not memory_write_allowed(message):
-        state["memory_processing"] = "disabled" if not config.enabled else "skipped"
-        return state
-    if is_local_only(session) and not local_endpoint_allowed(config.base_url):
-        state["memory_processing"] = "skipped"
-        state["memory_policy_reason"] = "local_only"
+    blocker = _write_blocker(config, session, message)
+    if blocker:
+        state["memory_processing"] = "disabled" if blocker == "disabled" else "skipped"
+        if blocker == "local_only":
+            state["memory_policy_reason"] = blocker
         return state
     writer = completion or OpenAICompatibleMemoryCompletion(config, local_only=is_local_only(session))
     try:

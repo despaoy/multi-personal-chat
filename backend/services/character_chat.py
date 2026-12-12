@@ -19,6 +19,7 @@ from infra.environment import read_positive_float
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
+from services.character_chat_memory import memory_write_enabled
 from services.character_chat_policy import is_local_only, require_local_endpoint, require_local_provider
 from services.character_chat_summary import (
     RECENT_TURNS,
@@ -291,6 +292,8 @@ class CharacterChatService:
         if self.proactive_history and not replace_turn_id and session["mode"] != "branch":
             outreach = await asyncio.to_thread(self.proactive_history, session["owner_user_id"], session["id"])
         request = prepare_request(session, turns, message, memories, proactive_messages=outreach)
+        if self.background or self.enrich:
+            request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
         if self.sources:
             request = await self.sources(request, session)
 
