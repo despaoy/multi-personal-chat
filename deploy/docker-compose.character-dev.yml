@@ -1,0 +1,55 @@
+# Local development only. From the repo root, supply a private env file with the
+# base and cloud settings (including ALLOWED_ORIGINS=http://127.0.0.1:18080),
+# a container-reachable DEV_SEARCH_URL and DEV_TEMPORAL_ADDRESS for dedicated
+# test services, and an explicit OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS.
+# Put MiniLM in deploy/data/models/paraphrase-multilingual-MiniLM-L12-v2.
+# From the repo root in a POSIX shell, set DEV_ENV to the private file path.
+# dev() { docker compose --env-file "$DEV_ENV" -p character-dev -f deploy/docker-compose.yml -f deploy/docker-compose.cloud.yml -f deploy/docker-compose.character-dev.yml "$@"; }
+# dev build && dev run --rm backend python -m alembic upgrade head && dev up
+# Stop with dev down. Named volumes persist across restarts.
+name: character-dev
+
+# This profile authorizes the same cloud provider for chat and enrichment.
+x-character-dev: &character-dev
+  ENVIRONMENT: development
+  CHARACTER_CHAT_BACKGROUND_ENABLED: "true"
+  CHARACTER_CHAT_VECTORS_ENABLED: "true"
+  CHARACTER_CHAT_SOURCES_ENABLED: "true"
+  CHARACTER_SOURCE_INDEXING_ENABLED: "true"
+  CHARACTER_SEARCH_URL: "${DEV_SEARCH_URL:?set DEV_SEARCH_URL for isolated OpenSearch}"
+  CHARACTER_SEARCH_USERNAME: "${DEV_SEARCH_USERNAME:-}"
+  CHARACTER_SEARCH_PASSWORD: "${DEV_SEARCH_PASSWORD:-}"
+  CHARACTER_SEARCH_INDEX: character-dev-sources-v1
+  MEMORY_LLM_ENABLED: "true"
+  RELATIONSHIP_LLM_ENABLED: "true"
+  SUMMARY_LLM_ENABLED: "true"
+  MEMORY_LLM_BASE_URL: "${OPENAI_COMPAT_BASE_URL:?set OPENAI_COMPAT_BASE_URL}"
+  MEMORY_LLM_MODEL: "${OPENAI_COMPAT_MODEL:?set OPENAI_COMPAT_MODEL}"
+  MEMORY_LLM_API_KEY: "${OPENAI_COMPAT_API_KEY:?set OPENAI_COMPAT_API_KEY}"
+  MEMORY_LLM_CONTEXT_WINDOW_TOKENS: "${OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS:?set the model context window}"
+
+services:
+  backend:
+    environment: *character-dev
+    volumes: &dev-volumes
+      - dev_knowledge:/app/knowledge_bases
+      - dev_loras:/app/loras
+
+  chat-worker:
+    profiles: !reset []
+    environment:
+      <<: *character-dev
+      TEMPORAL_ADDRESS: "${DEV_TEMPORAL_ADDRESS:?set DEV_TEMPORAL_ADDRESS for isolated Temporal}"
+      TEMPORAL_API_KEY: "${DEV_TEMPORAL_API_KEY:-}"
+      TEMPORAL_TLS: "${DEV_TEMPORAL_TLS:-false}"
+      TEMPORAL_NAMESPACE: "${DEV_TEMPORAL_NAMESPACE:-default}"
+      TEMPORAL_CHAT_TASK_QUEUE: character-dev-enrichment
+    volumes: *dev-volumes
+
+  nginx:
+    ports: !override
+      - "127.0.0.1:18080:80"
+
+volumes:
+  dev_knowledge:
+  dev_loras:
