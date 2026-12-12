@@ -65,6 +65,16 @@ async def test_real_sources_reach_citable_chat_and_survive_branch(tmp_path):
                         assert request.retrieval.documents[0]['content'] == expected
 
                         async def generate(**kwargs):
+                            content = kwargs['messages'][-1]['content']
+                            if content.startswith('{'):
+                                review = json.loads(content)
+                                assert review['question'] == request.message
+                                assert review['answer'] == expected
+                                assert set(review['sources']) == {'S1'}
+                                return json.dumps({'claims': [{
+                                    'source_key': 'S1', 'question_quote': request.message,
+                                    'answer_quote': expected, 'source_quote': expected,
+                                }]})
                             prompt = str(kwargs)
                             assert expected in prompt
                             namespace = re.search(r'\[\[cite:([0-9a-f]{12}):S1\]\]', prompt).group(1)
