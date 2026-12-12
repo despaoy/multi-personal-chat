@@ -1,5 +1,6 @@
 'use client';
 
+import { Fragment } from 'react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
@@ -84,5 +85,5 @@ export function AuthGuard({
     );
   }
 
-  return <>{children}</>;
+  return <Fragment key={user.id}>{children}</Fragment>;
 }

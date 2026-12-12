@@ -6,7 +6,8 @@ import ts from 'typescript';
 // Execute the provider's real callbacks/effect without a DOM or persistent storage.
 const source = (await readFile(new URL('../../src/contexts/AuthContext.tsx', import.meta.url), 'utf8'))
   .replace(/^import .*;$/gm, '').replaceAll('export ', '');
-const { outputText } = ts.transpileModule(`export function harness(api) {
+const { outputText } = ts.transpileModule(`export function harness(api, window = new EventTarget()) {
+  const BroadcastChannel = window.BroadcastChannel;
   const state = [];
   let effect;
   const useState = initial => {
@@ -15,6 +16,7 @@ const { outputText } = ts.transpileModule(`export function harness(api) {
     return [initial, value => state[index] = value];
   };
   const useEffect = callback => effect = callback;
+  const useRef = current => ({ current });
   const useCallback = callback => callback;
   const createContext = () => ({ Provider: 'provider' });
   const React = { createElement: (_, props) => props };
@@ -46,6 +48,40 @@ test('unmounted authentication requests cannot update state', async () => {
   resolve({ user });
   await flush();
   assert.deepEqual(provider.state, [null, true]);
+});
+
+test('a peer account change clears private views and ignores late identity checks', async () => {
+  const window = new EventTarget();
+  const channels = [];
+  const sent = [];
+  window.BroadcastChannel = class {
+    constructor() { channels.push(this); }
+    postMessage(message) { sent.push(message); }
+    close() { this.closed = true; }
+  };
+  const requests = [];
+  const next = { ...user, id: 5, role: 'user' };
+  const provider = harness({
+    getCurrentUser: () => new Promise(resolve => requests.push(resolve)),
+    login: async () => ({ user }),
+  }, window);
+  const unmount = provider.mount();
+  const [channel] = channels;
+  await provider.value.login('synthetic', 'not-a-real-password');
+  requests[0]({ user: next });
+  await flush();
+  assert.deepEqual(provider.state, [user, false]);
+  assert.deepEqual(sent, [null]);
+  channel.onmessage({ data: { user } });
+  assert.deepEqual(provider.state, [null, true]);
+  channel.onmessage({ data: null });
+  requests[2]({ user: next });
+  requests[1]({ user });
+  await flush();
+  assert.deepEqual(provider.state, [next, false]);
+  assert.deepEqual(sent, [null]);
+  unmount();
+  assert.equal(channel.closed, true);
 });
 
 for (const action of ['login', 'register']) {

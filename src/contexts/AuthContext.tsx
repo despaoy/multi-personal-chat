@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { api, User } from '@/lib/api';
 
 interface AuthContextType {
@@ -22,36 +22,60 @@ export function useAuth() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // 不在 useState 初始化时从 localStorage 恢复 user，避免 SSR/CSR hydration 不匹配
-  // 也不在 loading 期间让 user 有值，防止子组件在 token 验证前发起 API 请求
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const pending = useRef<ReturnType<typeof api.getCurrentUser> | null>(null);
+  const channel = useRef<BroadcastChannel | null>(null);
 
-  // The server is the only source of authentication state, never localStorage.
   useEffect(() => {
-    let cancelled = false;
-    api.getCurrentUser()
-      .then(({ user }) => {
-        if (!cancelled) setUser(user);
-      })
-      .catch(() => {
-        if (!cancelled) setUser(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
+    async function verify() {
+      const request = api.getCurrentUser();
+      pending.current = request;
+      const result = await request.catch(() => null);
+      if (request !== pending.current) return;
+      pending.current = null;
+      setUser(result?.user ?? null);
+      setLoading(false);
+    }
+    // Tabs share the HttpOnly cookie. Invalidate the old view before asking
+    // the server for the new identity, never trust a message to supply it.
+    if (window.BroadcastChannel) {
+      channel.current = new BroadcastChannel('chat-session-change');
+      channel.current.onmessage = () => {
+        setUser(null);
+        setLoading(true);
+        void verify();
+      };
+    }
+    function onPageShow(event: PageTransitionEvent) {
+      if (event.persisted) void verify();
+    }
+    window.addEventListener('pageshow', onPageShow);
+    void verify();
+    return () => {
+      pending.current = null;
+      channel.current?.close();
+      channel.current = null;
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
+
+  const changeUser = useCallback((next: User | null) => {
+    pending.current = null;
+    setUser(next);
+    setLoading(false);
+    channel.current?.postMessage(null);
   }, []);
 
   const login = useCallback(async (username: string, password: string) => {
     const { user } = await api.login({ username, password });
-    setUser(user);
-  }, []);
+    changeUser(user);
+  }, [changeUser]);
 
   const register = useCallback(async (username: string, password: string) => {
     const { user } = await api.register({ username, password });
-    setUser(user);
-  }, []);
+    changeUser(user);
+  }, [changeUser]);
 
   const logout = useCallback(async () => {
     try {
@@ -61,9 +85,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         credentials: 'include',
       });
     } finally {
-      setUser(null);
+      changeUser(null);
     }
-  }, []);
+  }, [changeUser]);
 
   return (
     <AuthContext.Provider value={{ user, loading, login, register, logout }}>
