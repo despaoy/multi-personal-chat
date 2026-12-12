@@ -2,7 +2,12 @@
 
 import ipaddress
 import os
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Literal
 from urllib.parse import urlsplit
+
+from character.memory_llm import MemoryLlmConfig
 
 
 class ModelHistoryScope:
@@ -64,6 +69,32 @@ def local_endpoint_allowed(url):
     except (TypeError, ValueError):
         return False
     return False
+
+
+def chat_task_config(
+    task: Literal["RELATIONSHIP", "SUMMARY"], env: Mapping[str, str] | None = None,
+) -> MemoryLlmConfig:
+    """Resolve an enabled task without forwarding credentials to a different provider."""
+    env = os.environ if env is None else env
+    prefix = f"{task}_LLM_"
+    settings = {
+        field: env.get(prefix + field, "").strip()
+        for field in ("BASE_URL", "MODEL", "API_KEY", "CONTEXT_WINDOW_TOKENS")
+    }
+    if not any(settings.values()):
+        return MemoryLlmConfig.from_env({**env, "MEMORY_LLM_ENABLED": "true"})
+    if not settings["BASE_URL"] or not settings["MODEL"]:
+        raise ValueError(f"Configure both {prefix}BASE_URL and {prefix}MODEL")
+
+    # Pass only task-specific connection settings. The legacy loader can
+    # otherwise inherit vLLM credentials and the wrong model's window.
+    settings["CONTEXT_WINDOW_TOKENS"] = settings["CONTEXT_WINDOW_TOKENS"] or "8192"
+    config = MemoryLlmConfig.from_env({
+        "MEMORY_LLM_ENABLED": "true",
+        **{"MEMORY_LLM_" + field: value for field, value in settings.items()},
+        **{key: env[key] for key in ("MEMORY_LLM_TIMEOUT", "MEMORY_LLM_CONFIDENCE_THRESHOLD") if key in env},
+    })
+    return replace(config, bypass_proxy=local_endpoint_allowed(config.base_url))
 
 
 def require_local_endpoint(session, url, *, service="模型"):

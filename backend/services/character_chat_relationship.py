@@ -12,10 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.chat_relationship import RelationshipDimensions, RelationshipStage
 from character.memory_extractor import memory_write_allowed
-from character.memory_llm import MemoryLlmConfig, OpenAICompatibleMemoryCompletion
+from character.memory_llm import OpenAICompatibleMemoryCompletion
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from infra.environment import read_bool
-from services.character_chat_policy import ModelHistoryScope, is_local_only, local_endpoint_allowed
+from services.character_chat_policy import ModelHistoryScope, chat_task_config, is_local_only, local_endpoint_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
         if not enabled or not memory_write_allowed(message):
             state["relationship_processing"] = "disabled" if not enabled else "skipped"
             return state
-        config = config or MemoryLlmConfig.from_env({**os.environ, "MEMORY_LLM_ENABLED": "true"})
+        config = config or chat_task_config("RELATIONSHIP")
         if is_local_only(session) and not local_endpoint_allowed(config.base_url):
             state["relationship_processing"] = "skipped"
             state["relationship_policy_reason"] = "local_only"

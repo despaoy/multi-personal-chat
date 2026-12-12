@@ -14,9 +14,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_write_allowed
-from character.memory_llm import MemoryLlmConfig, OpenAICompatibleMemoryCompletion
+from character.memory_llm import OpenAICompatibleMemoryCompletion
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from infra.environment import read_bool
+from services.character_chat_policy import chat_task_config, is_local_only, local_endpoint_allowed
 
 logger = logging.getLogger(__name__)
 SEGMENT_SIZE = 6
@@ -242,8 +243,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             return state
         segment = candidates[:SEGMENT_SIZE]
-        config = config or MemoryLlmConfig.from_env({**os.environ, "MEMORY_LLM_ENABLED": "true"})
-        from services.character_chat_policy import is_local_only, local_endpoint_allowed
+        config = config or chat_task_config("SUMMARY")
 
         if is_local_only(session) and not local_endpoint_allowed(config.base_url):
             state["summary_processing"] = "skipped"

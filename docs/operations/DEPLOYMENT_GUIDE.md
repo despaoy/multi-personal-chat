@@ -107,7 +107,7 @@ docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --wait
 从仓库根目录使用 [角色开发配置](../../deploy/docker-compose.character-dev.yml)。这是允许云端处理的独立测试环境，使用测试账号和数据。网页只绑定 `127.0.0.1:18080`，开发模式允许注册，首个账号为管理员。不要把这个端口暴露到公网。若在实验室服务器运行，先确认 Docker 的数据、构建缓存和卷均位于 `/home/boot/lhm/` 下，否则请在本机运行此配置。
 
 1. 在仓库外创建仅本人可读的环境文件，将其绝对路径赋给 `DEV_ENV`。在实验室服务器上，文件和运行目录均须位于 `/home/boot/lhm/`。使用上文的四项独立凭据 `PG_PASSWORD`、`JWT_SECRET`、`ENCRYPTION_KEY`、`ASTRBOT_INTEGRATION_TOKEN`，设置 `ALLOWED_ORIGINS=http://127.0.0.1:18080`。请检查当前 shell 中是否已有同名变量，避免覆盖文件中的测试设置。
-2. 填入云端接入的三个 `OPENAI_COMPAT_*` 变量和 `OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS`。例如，项目的 DeepSeek 开发配置使用 `https://api.deepseek.com`、`deepseek-flash` 和 `1000000`。这个覆盖文件让聊天、记忆、关系和摘要共用该提供商和窗口。切换模型时请一起核对窗口。仅本地会话仍禁止云端处理。
+2. 填入云端接入的三个 `OPENAI_COMPAT_*` 变量和 `OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS`。例如，项目的 DeepSeek 开发配置使用 `https://api.deepseek.com`、`deepseek-flash` 和 `1000000`。默认聊天、记忆、关系和摘要共用该提供商和窗口。可按下文为关系和摘要分别指定模型。切换模型时请一起核对窗口。仅本地会话仍禁止云端处理。
 3. 另备容器可达的独立 Temporal 和 OpenSearch 实例。将 `DEV_TEMPORAL_ADDRESS` 设为主机及端口，将 `DEV_SEARCH_URL` 设为带协议的服务地址。按需提供 `DEV_TEMPORAL_NAMESPACE`、`DEV_TEMPORAL_TLS`、`DEV_TEMPORAL_API_KEY` 和 `DEV_SEARCH_USERNAME`、`DEV_SEARCH_PASSWORD`。不要使用生产服务或容器自身的回环地址。将本地嵌入模型放在 `deploy/data/models/paraphrase-multilingual-MiniLM-L12-v2/`。
 4. 在 POSIX shell 中运行以下命令。项目名隔离 PostgreSQL、Redis 和应用数据卷。迁移仅针对新建的开发数据库。预检使用静默模式，避免把展开的凭据输出到终端。
 
@@ -228,6 +228,14 @@ python -m workflows.run_chat_worker
 - 原作资料索引由 worker 的 `CHARACTER_SOURCE_INDEXING_ENABLED` 开启。API 和 worker 使用相同的 `CHARACTER_SEARCH_URL`、`CHARACTER_SEARCH_INDEX` 和本地嵌入模型配置。OpenSearch 认证配置可以在两端分别注入。
 - 应用内主动联系由 worker 的 `CHARACTER_CHAT_PROACTIVE_ENABLED` 开启，实际发送仍需要会话授权。浏览器提醒还需向 API 和 worker 注入同一套 VAPID 配置，并通过浏览器的安全上下文访问网页。配置格式见 [浏览器提醒交付记录](../development/MODULE_DELIVERY.md#浏览器提醒)。
 - 虚构日常由聊天 worker 使用后端模型配置生成。独立启动时为 worker 配置所选模型和后端运行环境，沿用会话的本地模型限制。生成超时或模型不可用时，应用内记录采用带虚构标识的模板。
+
+#### 关系和摘要的模型配置
+
+关系整理使用 `RELATIONSHIP_LLM_ENABLED`，分段摘要使用 `SUMMARY_LLM_ENABLED`。隔离开发配置默认开启两项。每项分别读取同前缀的四个变量，例如 `SUMMARY_LLM_BASE_URL`、`SUMMARY_LLM_MODEL`、`SUMMARY_LLM_API_KEY`、`SUMMARY_LLM_CONTEXT_WINDOW_TOKENS`。关系整理使用 `RELATIONSHIP_LLM_` 前缀。
+
+四项全空时沿用记忆模型连接与预算。单独配置时必须同时指定 OpenAI 兼容地址和模型名，只向该地址发送本组密钥。密钥留空时不发送认证头。窗口默认 8192 个 token，按实际服务容量调整。设为 0 时使用 2000 字符的输入限制。超时和置信度阈值仍使用记忆任务的通用设置。服务响应需包含 `usage`，其中 `prompt_tokens`、`completion_tokens` 和 `total_tokens` 必须是非负整数，且前两项之和等于总量。
+
+关系服务会收到当前双方发言和关系记录，摘要服务会收到待整理的对话片段。仅使用获授权的服务。仅本地会话会跳过未批准为本地的端点。独立配置的回环地址和 `LOCAL_MODEL_ALLOWED_ORIGINS` 列出的自托管服务直接连接，不使用系统代理。配置不全或调用失败时不会改用其他提供商。后台整理失败不会删除已保存的回复。修正配置后重建 API 和 worker，必要时在会话中重试整理。要回退，清空对应的四项并重建进程。
 
 标准 Docker Compose 可使用 `character-chat` profile 启动同版本的聊天 worker，也可使用上面的独立进程。两种方式均连接到已就绪的 Temporal。资料功能还需运行可从 API 和 worker 访问的 OpenSearch。
 

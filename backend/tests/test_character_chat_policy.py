@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from character.library import CharacterSettings
@@ -9,7 +10,12 @@ from character.memory_llm import MemoryLlmConfig
 from db.database import SQLiteDB
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat_memory import enrich_state
-from services.character_chat_policy import LocalOnlyPolicyError, local_endpoint_allowed, require_local_provider
+from services.character_chat_policy import (
+    LocalOnlyPolicyError,
+    chat_task_config,
+    local_endpoint_allowed,
+    require_local_provider,
+)
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_summary import enrich_summary
 
@@ -58,24 +64,82 @@ def test_local_policy_survives_inheritance_and_shared_memory(tmp_path):
         db.close_connection()
 
 
-def test_all_auxiliary_models_skip_cloud_without_sending(monkeypatch):
+@pytest.mark.parametrize('task', ['RELATIONSHIP', 'SUMMARY'])
+def test_auxiliary_provider_is_all_or_nothing(task):
+    env = {
+        'MEMORY_LLM_BASE_URL': 'https://memory.invalid', 'MEMORY_LLM_MODEL': 'memory',
+        'MEMORY_LLM_API_KEY': 'memory-only', 'MEMORY_LLM_CONTEXT_WINDOW_TOKENS': '1000000',
+        'VLLM_API_KEY': 'local-only', 'VLLM_MAX_MODEL_LEN': '4096',
+    }
+    prefix = task + '_LLM_'
+    shared = chat_task_config(task, {**env, prefix + 'MODEL': ' '})
+    assert shared == MemoryLlmConfig.from_env({**env, 'MEMORY_LLM_ENABLED': 'true'})
+    for field in ('API_KEY', 'MODEL', 'BASE_URL', 'CONTEXT_WINDOW_TOKENS'):
+        with pytest.raises(ValueError, match=prefix):
+            chat_task_config(task, {**env, prefix + field: '1234'})
+    env.update({prefix + 'BASE_URL': 'http://localhost:8080', prefix + 'MODEL': task})
+    dedicated = chat_task_config(task, env)
+    assert dedicated.bypass_proxy
+    assert (dedicated.base_url, dedicated.model) == ('http://localhost:8080', task)
+    assert dedicated.api_key == '' and dedicated.context_window_tokens == 8192
+    env.update({prefix + 'API_KEY': 'task-only', prefix + 'CONTEXT_WINDOW_TOKENS': '16384'})
+    dedicated = chat_task_config(task, env)
+    assert dedicated.api_key == 'task-only' and dedicated.context_window_tokens == 16384
+
+
+@pytest.mark.parametrize('dedicated', [False, True])
+def test_all_auxiliary_models_skip_cloud_without_sending(monkeypatch, dedicated):
     monkeypatch.setenv('RELATIONSHIP_LLM_ENABLED', 'true')
     monkeypatch.setenv('SUMMARY_LLM_ENABLED', 'true')
     monkeypatch.delenv('LOCAL_MODEL_ALLOWED_ORIGINS', raising=False)
     session = {'id': 'private', 'mode': 'initial', 'network_policy': 'local_only',
                'state': {'memories': [], 'relationship': {'stage': 'stranger', 'summary': ''}}}
     config = MemoryLlmConfig(True, 'https://api.deepseek.com', 'test')
+    if dedicated:
+        monkeypatch.setenv('MEMORY_LLM_BASE_URL', 'http://localhost:8001')
+        monkeypatch.setenv('MEMORY_LLM_MODEL', 'local')
+        for task in ('SUMMARY', 'RELATIONSHIP'):
+            monkeypatch.setenv(task + '_LLM_BASE_URL', 'https://cloud.invalid')
+            monkeypatch.setenv(task + '_LLM_MODEL', task)
+    auxiliary = None if dedicated else config
     writer = SimpleNamespace(complete=AsyncMock(side_effect=AssertionError('cloud must not be invoked')))
     history = [{'id': str(i), 'message': f'我喜欢喝茶{i}', 'reply': '知道了'} for i in range(12)]
     states = [
         asyncio.run(enrich_state('我喜欢喝茶', session, 'test', config=config, completion=writer)),
-        asyncio.run(enrich_relationship('我喜欢喝茶', '知道了', session, 'test', config=config, completion=writer)),
-        asyncio.run(enrich_summary(session, history, 'test', config=config, completion=writer)),
+        asyncio.run(enrich_relationship('我喜欢喝茶', '知道了', session, 'test', config=auxiliary, completion=writer)),
+        asyncio.run(enrich_summary(session, history, 'test', config=auxiliary, completion=writer)),
     ]
     for kind, state in zip(('memory', 'relationship', 'summary'), states, strict=True):
         assert state[kind + '_processing'] == 'skipped'
         assert state[kind + '_policy_reason'] == 'local_only'
     writer.complete.assert_not_called()
+
+
+@pytest.mark.parametrize("window", ["32", "16384"])
+def test_dedicated_model_failure_never_falls_back_to_memory(monkeypatch, window):
+    calls = []
+
+    async def unavailable(client, request, **kwargs):
+        calls.append((request.url.host, request.headers.get("authorization")))
+        return httpx.Response(503, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", unavailable)
+    monkeypatch.setenv("MEMORY_LLM_BASE_URL", "https://memory.invalid")
+    monkeypatch.setenv("MEMORY_LLM_MODEL", "shared")
+    monkeypatch.setenv("MEMORY_LLM_API_KEY", "memory-only")
+    for task in ("SUMMARY", "RELATIONSHIP"):
+        monkeypatch.setenv(task + "_LLM_ENABLED", "true")
+        monkeypatch.setenv(task + "_LLM_BASE_URL", f"https://{task.lower()}.invalid")
+        monkeypatch.setenv(task + "_LLM_MODEL", task)
+        monkeypatch.setenv(task + "_LLM_CONTEXT_WINDOW_TOKENS", window)
+        monkeypatch.setenv(task + "_LLM_API_KEY", "dedicated" if task == "SUMMARY" else "")
+    session = {"id": "test", "mode": "initial", "state": {"relationship": {"stage": "stranger", "summary": ""}}}
+    history = [{"id": str(i), "message": f"我喜欢喝茶{i}", "reply": "知道了"} for i in range(12)]
+    relationship = asyncio.run(enrich_relationship("我喜欢喝茶", "知道了", session, "test"))
+    summary = asyncio.run(enrich_summary(session, history, "test"))
+    assert relationship["relationship_processing"] == summary["summary_processing"] == "failed"
+    expected = [("relationship.invalid", None), ("summary.invalid", "Bearer dedicated")]
+    assert calls == ([] if window == "32" else expected)
 
 
 def test_main_completion_rejects_cloud_before_generation(monkeypatch):

@@ -200,6 +200,7 @@ class MemoryLlmConfig:
     batch_size: int = 4
     # Direct constructors keep legacy char budgets unless a window is supplied.
     context_window_tokens: int = 0
+    bypass_proxy: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> MemoryLlmConfig:
@@ -244,7 +245,7 @@ class OpenAICompatibleMemoryCompletion:
     """仅用于记忆判断的 OpenAI 兼容客户端。"""
 
     def __init__(self, config: MemoryLlmConfig, *, max_tokens: int = 768, local_only: bool = False) -> None:
-        self._local_only = local_only
+        self._bypass_proxy = local_only or config.bypass_proxy
         self._max_tokens = max_tokens
         self._endpoint = chat_completions_endpoint(config.base_url)
         self._model = config.model
@@ -256,7 +257,7 @@ class OpenAICompatibleMemoryCompletion:
     async def complete(self, messages: list[dict[str, str]]) -> str:
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=self._timeout,
-                                           **({"trust_env": False, "follow_redirects": False} if self._local_only else {}))
+                                           **({"trust_env": False, "follow_redirects": False} if self._bypass_proxy else {}))
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"

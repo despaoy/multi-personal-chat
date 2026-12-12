@@ -9,7 +9,8 @@
 # Stop with dev down. Named volumes persist across restarts.
 name: character-dev
 
-# This profile authorizes the same cloud provider for chat and enrichment.
+# By default all tasks use the chat provider. The base file also passes
+# optional dedicated relationship and summary settings to both processes.
 x-character-dev: &character-dev
   ENVIRONMENT: development
   CHARACTER_CHAT_BACKGROUND_ENABLED: "true"
