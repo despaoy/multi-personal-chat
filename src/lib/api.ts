@@ -674,10 +674,10 @@ class ApiClient {
     });
   }
 
-  saveCharacterChatMemory(id: string, revision: number, content: string, memoryId?: string) {
+  saveCharacterChatMemory(id: string, revision: number, content: string, memoryId?: string, replaceIds?: string[]) {
     const suffix = memoryId ? `/${encodeURIComponent(memoryId)}` : '';
     return this.request<CharacterChatSession>(`/character-chats/${encodeURIComponent(id)}/memories${suffix}`, {
-      method: memoryId ? 'PUT' : 'POST', body: JSON.stringify({ revision, content }),
+      method: memoryId ? 'PUT' : 'POST', body: JSON.stringify({ revision, content, replace_ids: replaceIds }),
     });
   }
 

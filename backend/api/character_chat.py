@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.character_library import account, call
 from app.runtime import get_runtime_container
+from character.chat_habits import habit_replacements
 from character.chat_relationship import RelationshipDimensions, RelationshipStage
 from db.errors import RevisionConflictError
 from db.schemas import MessageText
@@ -76,6 +77,10 @@ class Revision(BaseModel):
 
 class MemoryContent(Revision):
     content: str = Field(min_length=1, max_length=2000)
+
+
+class MemoryCorrection(MemoryContent):
+    replace_ids: list[str] = Field(default_factory=list)
 
 
 class DeleteSelection(Revision):
@@ -246,6 +251,10 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
         # Inherited snapshots are still needed by branch generation, not by the web reader.
         for turn in session["baseline"]["history"]:
             turn.pop("state_after", None)
+    memories = session["state"]["memories"]
+    for memory in memories:
+        if replacements := habit_replacements(memory, memories):
+            memory["replace_ids"] = replacements
     generation = call(CharacterChatGenerationRepository(repo.database).pending, owner, session_id)
     jobs = CharacterChatEnrichmentRepository(repo.database)
     enrichment_pending = jobs.is_pending(session)
@@ -453,9 +462,9 @@ def add_memory(session_id: str, body: MemoryContent, owner=Depends(account), rep
 
 @router.put("/{session_id}/memories/{memory_id}")
 def correct_memory(
-    session_id: str, memory_id: str, body: MemoryContent, owner=Depends(account), repo=Depends(repository)
+    session_id: str, memory_id: str, body: MemoryCorrection, owner=Depends(account), repo=Depends(repository)
 ):
-    return memory_change(repo, owner, session_id, body.revision, memory_id=memory_id, content=body.content)
+    return memory_change(repo, owner, session_id, body.revision, memory_id=memory_id, content=body.content, replace_ids=body.replace_ids)
 
 
 @router.delete("/{session_id}/memories/{memory_id}")

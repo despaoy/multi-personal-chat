@@ -652,8 +652,12 @@ function ChatWorkspace() {
                   const prompt = memory.fact_kind === 'shared_event'
                     ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
                     : '';
-                  if (!window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
-                  void run(async () => { await api.saveCharacterChatMemory(session.id, session.revision, content, memory.id); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
+                  const previous = session.state.memories.filter(item => memory.replace_ids?.includes(item.id));
+                  const question = previous.length
+                    ? `确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`
+                    : prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。';
+                  if (!window.confirm(question)) return;
+                  void run(async () => { await api.saveCharacterChatMemory(session.id, session.revision, content, memory.id, memory.replace_ids); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
                 }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
                   setMemoryEditing(memory.id);

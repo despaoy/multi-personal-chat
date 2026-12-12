@@ -1134,6 +1134,37 @@ def test_corrected_habit_conflict_uses_current_text(repo, correction, claim, val
     assert proposed["status"] == expected
 
 
+def test_habit_confirmation_requires_exact_replacement_scope(repo):
+    session = repo.create("1", character(repo)["id"], "更换饮品")
+    sid = session["id"]
+    session = repo.manage_memory("1", sid, 1, content="我现在只喝桂花乌龙")
+    old = session["state"]["memories"][0]
+    state = session["state"]
+    state["memories"].extend([
+        {"id": "fruit", "status": "confirmed", "content": "我平时吃苹果", "origin": "user"},
+        {"id": "milk", "status": "pending", "content": "用户平时喝牛奶", "memory_key": "fact_habit_喝_牛奶"},
+    ])
+    session, _ = turn(repo, session, "记住，我平时喝牛奶。", state=state)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+    app.dependency_overrides[repository] = lambda: repo
+    path = f"/api/character-chats/{sid}"
+    with TestClient(app) as client:
+        proposed = client.get(path).json()["session"]["state"]["memories"][-1]
+        assert proposed["replace_ids"] == [old["id"]]
+        url = path + "/memories/milk"
+        body = {"revision": session["revision"], "content": proposed["content"]}
+        assert client.put(url, json=body).status_code == 422
+        assert client.put(url, json={**body, "replace_ids": [old["id"], "fruit"]}).status_code == 422
+        assert repo.get("1", sid)["state"]["memories"] == state["memories"]
+        accepted = client.put(url, json={**body, "replace_ids": proposed["replace_ids"]})
+        assert accepted.status_code == 200
+        records = accepted.json()["state"]["memories"]
+        assert [(item["id"], item["status"]) for item in records] == [("fruit", "confirmed"), ("milk", "confirmed")]
+        assert "replace_ids" not in records[-1]
+
+
 def test_habit_identity_survives_addressing_temporary_choices_and_writer_variants(repo):
     import json
 

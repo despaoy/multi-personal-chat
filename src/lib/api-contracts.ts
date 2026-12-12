@@ -182,6 +182,7 @@ export interface CharacterChatTurn {
 }
 
 interface CharacterChatMemory {
+  replace_ids?: string[];
   id: string;
   content: string;
   memory_key?: string;

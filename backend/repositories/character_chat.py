@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
+from character.chat_habits import habit_replacements
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -787,7 +788,7 @@ class CharacterChatRepository:
         self.database.revision_transaction(statements)
         return self.get(owner, session_id)
 
-    def manage_memory(self, owner, session_id, revision, *, content=None, memory_id=None):
+    def manage_memory(self, owner, session_id, revision, *, content=None, memory_id=None, replace_ids=()):
         """User corrections apply to every snapshot in this session, never other branches.
 
         New manual facts are anchored to the latest active turn (or the baseline).
@@ -800,8 +801,14 @@ class CharacterChatRepository:
             if not content or len(content) > 2000:
                 raise ValueError("记忆内容需要为 1 至 2000 个字符")
         memories = session["state"].get("memories", [])
-        if memory_id and not any(item.get("id") == memory_id for item in memories):
+        current = next((item for item in memories if memory_id and item.get("id") == memory_id), None)
+        if memory_id and current is None:
             raise CharacterNotFoundError("记忆不存在")
+        replacements = None
+        if current and content is not None:
+            replacements = habit_replacements({**current, "content": content}, memories)
+        if set(replace_ids) != set(replacements or ()):
+            raise ValueError("待替换的习惯与确认范围不一致，请刷新会话，核对后再确认")
         if memory_id is None and content is None:
             raise ValueError("新增记忆需要提供内容")
         adding = memory_id is None
@@ -826,13 +833,12 @@ class CharacterChatRepository:
                 result.pop("summaries", None)
                 result["summary_excluded_turn_ids"] = sorted(excluded_summary_sources)
             target = next((item for item in result.get("memories", []) if item.get("id") == memory_id), None)
-            confirmed_key = (
-                target.get("memory_key")
-                if target and target.get("status") == "pending" and content is not None
-                else None
-            )
+            confirming = target and target.get("status") == "pending" and content is not None
+            confirmed_key = target.get("memory_key") if confirming and replacements is None else None
             items = []
             for item in result.get("memories", []):
+                if confirming and item.get("id") in replace_ids:
+                    continue
                 if confirmed_key and item.get("memory_key") == confirmed_key and item.get("id") != memory_id:
                     continue
                 if item.get("id") != memory_id:
