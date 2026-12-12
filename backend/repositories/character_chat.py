@@ -66,18 +66,29 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
-    def _active_turns(self, owner, session_id, *, include_states=True):
+    def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None):
         # A rewind snapshot can contain every memory and summary accumulated so far.
         columns = "t.*" if include_states else (
             "t.id,t.session_id,t.position,t.request_id,t.request_revision,t.replaces_turn_id,"
             "t.message,t.reply,t.model,t.active,t.created_at"
         )
+        params = {"id": session_id, "owner": owner}
+        lower_bound = ""
+        if from_turn:
+            # Include the cursor as proof the cached prefix survived. A missing or
+            # retracted cursor falls back to the full path (positions start at 1).
+            lower_bound = (
+                "AND t.position >= COALESCE((SELECT position FROM character_chat_turns "
+                "WHERE session_id=:id AND id=:cursor AND active=1), 0) "
+            )
+            params["cursor"] = from_turn
         rows = self.database.execute_sql(
             f"SELECT {columns},e.payload_json FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "
             "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
-            "WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 ORDER BY t.position",
-            {"id": session_id, "owner": owner},
+            "WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 "
+            f"{lower_bound}ORDER BY t.position",
+            params,
         )
         return [self.decode_turn(row) for row in rows]
 
@@ -208,9 +219,9 @@ class CharacterChatRepository:
             raise CharacterNotFoundError("会话不存在")
         return rows[0]["revision"]
 
-    def snapshot(self, owner, session_id, *, include_active_states=True):
+    def snapshot(self, owner, session_id, *, include_active_states=True, from_turn=None):
         session = self.get(owner, session_id)
-        turns = self._active_turns(owner, session_id, include_states=include_active_states)
+        turns = self._active_turns(owner, session_id, include_states=include_active_states, from_turn=from_turn)
         if self.current_revision(owner, session_id) != session["revision"]:
             raise RevisionConflictError()
         return session, turns

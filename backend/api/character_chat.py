@@ -235,7 +235,11 @@ async def get_session(
 
 
 def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
-    session, turns = call(lambda: repo.snapshot(owner, session_id, include_active_states=include_turn_states))
+    # Rewind states are mutable, so only the compact web reader may reuse a prefix.
+    cursor = None if include_turn_states else after_turn
+    session, turns = call(lambda: repo.snapshot(
+        owner, session_id, include_active_states=include_turn_states, from_turn=cursor,
+    ))
     if not include_turn_states:
         # Inherited snapshots are still needed by branch generation, not by the web reader.
         for turn in session["baseline"]["history"]:
@@ -248,13 +252,8 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
         raise HTTPException(409, "会话已变化，请刷新后重试")
     result = {"session": session, "turns": turns, "generation": generation,
               "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
-    # Edits and retractions invalidate the whole suffix. Only a surviving active
-    # turn proves the compact prefix is unchanged (rewind states are mutable).
-    if after_turn and not include_turn_states:
-        for index in range(len(turns) - 1, -1, -1):
-            if turns[index]["id"] == after_turn:
-                result.update(after_turn=after_turn, turns=turns[index + 1:])
-                break
+    if cursor and turns and turns[0]["id"] == cursor:
+        result.update(after_turn=cursor, turns=turns[1:])
     return result
 
 
