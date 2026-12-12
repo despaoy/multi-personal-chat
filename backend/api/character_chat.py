@@ -52,6 +52,7 @@ class CreateSession(BaseModel):
     excluded_memory_ids: list[str] = Field(default_factory=list, max_length=1000)
     reset_relationship: bool = False
     relationship_settings_only: bool = False
+    revised_relationship_summary: str | None = Field(default=None, max_length=2000)
     inherit_history: bool = True
     shared_memory_ids: list[str] = Field(default_factory=list, max_length=50)
     network_policy: Literal["cloud_allowed", "local_only"] | None = None

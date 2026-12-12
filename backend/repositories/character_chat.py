@@ -259,6 +259,7 @@ class CharacterChatRepository:
         excluded_memory_ids=None,
         reset_relationship=False,
         relationship_settings_only=False,
+        revised_relationship_summary=None,
         inherit_history=True,
         shared_memory_ids=None,
         network_policy=None,
@@ -271,6 +272,7 @@ class CharacterChatRepository:
         state = initial_state()
         baseline = {"history": [], "state": state}
         mode = "initial"
+        settings_changed = False
         statements = []
         if source_session_id:
             source, turns = self.snapshot(owner, source_session_id)
@@ -318,12 +320,10 @@ class CharacterChatRepository:
                     hypothesis = previous_hypothesis + ("\n后续调整：" + hypothesis if hypothesis else "")
             else:
                 state = source["state"]
-                if source["character_revision"] != character["settings_revision"] and not accept_settings_change:
+                settings_changed = source["character_revision"] != character["settings_revision"]
+                if settings_changed and not accept_settings_change:
                     raise ValueError("角色设定已有新版本，请查看差异并确认继承")
-                if (
-                    source["character_revision"] != character["settings_revision"]
-                    and expected_character_revision is None
-                ):
+                if settings_changed and expected_character_revision is None:
                     raise ValueError("请先查看并指定确认的角色设定版本")
             baseline = {"history": history, "state": state}
             # Lock/check the source revision in the same transaction as the new snapshot.
@@ -339,11 +339,18 @@ class CharacterChatRepository:
         if hypothesis and mode != "branch":
             raise ValueError("剧情假设仅能用于假想分支")
         excluded = set(excluded_memory_ids or [])
-        if excluded or reset_relationship or relationship_settings_only or not inherit_history:
+        revising = revised_relationship_summary is not None
+        keep_settings = relationship_settings_only or revising
+        if excluded or reset_relationship or keep_settings or not inherit_history:
             if mode != "continuation":
                 raise ValueError("继承调整仅适用于延续关系")
-            if reset_relationship and relationship_settings_only:
-                raise ValueError("重置关系和保留关系设置不能同时选择")
+            if sum((reset_relationship, relationship_settings_only, revising)) > 1:
+                raise ValueError("不能同时选择多种关系继承方式")
+            if revising:
+                if not settings_changed:
+                    raise ValueError("仅跨版本延续时可修订关系摘要")
+                if not revised_relationship_summary.strip() or len(revised_relationship_summary) > 2000:
+                    raise ValueError("修订后的关系摘要不能为空或超过 2000 字")
             known = {item.get("id") for item in state["memories"] if isinstance(item, dict)}
             if not excluded.issubset(known):
                 raise ValueError("所选记忆已变化，请刷新继承预览")
@@ -355,10 +362,10 @@ class CharacterChatRepository:
                 result.pop("summaries", None)
                 result.pop("summary_processing", None)
                 result["memories"] = [item for item in result["memories"] if item.get("id") not in excluded]
-                if reset_relationship or relationship_settings_only:
+                if reset_relationship or keep_settings:
                     result.pop("relationship_proposal", None)
                     relationship = initial_state()["relationship"]
-                    if relationship_settings_only:
+                    if keep_settings:
                         # Keep manual ownership so enrichment still requires approval.
                         previous = result["relationship"]
                         for key in ("stage", "dimensions", "origin"):
@@ -368,6 +375,11 @@ class CharacterChatRepository:
                 return result
 
             state = adjusted(state)
+            if revising:
+                # The edit belongs to the new session, never to earlier branch points.
+                state["relationship"].update(
+                    summary=revised_relationship_summary.strip(), origin="user", source_turn_id=None,
+                )
             baseline["state"] = state
             if not inherit_history:
                 baseline["history"] = []
@@ -379,6 +391,7 @@ class CharacterChatRepository:
                 "excluded_memory_ids": sorted(excluded),
                 "reset_relationship": reset_relationship,
                 **({"relationship_settings_only": True} if relationship_settings_only else {}),
+                **({"relationship_revised": True} if revising else {}),
                 "inherit_history": inherit_history,
             }
         if mode != "branch":

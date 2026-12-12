@@ -252,6 +252,7 @@ export interface CreateCharacterChat {
   excluded_memory_ids?: string[];
   reset_relationship?: boolean;
   relationship_settings_only?: boolean;
+  revised_relationship_summary?: string;
   inherit_history?: boolean;
   shared_memory_ids?: string[];
 }

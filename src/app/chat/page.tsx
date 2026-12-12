@@ -97,7 +97,8 @@ function ChatWorkspace() {
   const previewRequest = useRef(0);
   const [sourceSelection, setSourceSelection] = useState<'default' | 'latest' | 'none'>('default');
   const [excludedMemories, setExcludedMemories] = useState<string[]>([]);
-  const [relationshipScope, setRelationshipScope] = useState<'full' | 'settings' | 'reset'>('full');
+  const [relationshipScope, setRelationshipScope] = useState<'full' | 'settings' | 'revised' | 'reset'>('full');
+  const [revisionDraft, setRevisionDraft] = useState<string>();
   const [inheritHistory, setInheritHistory] = useState(true);
   const [sharedMemories, setSharedMemories] = useState<CharacterSharedMemory[]>([]);
   const [selectedShared, setSelectedShared] = useState<string[]>([]);
@@ -133,6 +134,10 @@ function ChatWorkspace() {
   const latestEdition = preview?.latest_source_corpus;
   const sourceRevoked = Boolean(preview?.source_corpus_id && preview.source_corpus_available === false);
   const needsSourceChoice = sourceRevoked && sourceSelection === 'default';
+  const revisedSummary = settingsChanged && relationshipScope === 'revised'
+    ? revisionDraft ?? preview?.relationship.summary ?? '' : undefined;
+  const canStart = !busy && !!selectedCharacter && (!source || (preview && !previewNeedsRefresh))
+    && !needsSourceChoice && (!settingsChanged || acceptChange) && revisedSummary?.trim() !== '';
   const loadVersion = useRef(0);
   const lastTurn = useRef<{ sessionId: string; index: number; id: string } | null>(null);
   const [historyRewrite, setHistoryRewrite] = useState(0);
@@ -170,6 +175,7 @@ function ChatWorkspace() {
     setAcceptChange(false);
     setExcludedMemories([]);
     setRelationshipScope('full');
+    setRevisionDraft(undefined);
     setInheritHistory(true);
     if (source) api.getContinuationPreview(source).then(result => { if (active && request === previewRequest.current) setPreview(result); })
       .catch(error => { if (active && request === previewRequest.current) setError(String(error)); });
@@ -402,8 +408,7 @@ function ChatWorkspace() {
       </aside>
       <section className="min-w-0 space-y-4">
         {newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
-          if (!selectedCharacter) return;
-          if ((source && (!preview || previewNeedsRefresh)) || needsSourceChoice) return;
+          if (!selectedCharacter || !canStart) return;
           const created = await api.createCharacterChat({ character_id: characterId, title,
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
             expected_character_revision: preview?.character_revision ?? selectedCharacter.revision,
@@ -413,6 +418,7 @@ function ChatWorkspace() {
             ...(preview ? { source_session_id: preview.source_session_id, source_revision: preview.source_revision, accept_settings_change: acceptChange,
               excluded_memory_ids: excludedMemories, reset_relationship: relationshipScope === 'reset',
               ...(relationshipScope === 'settings' ? { relationship_settings_only: true } : {}),
+              ...(revisedSummary !== undefined ? { revised_relationship_summary: revisedSummary.trim() } : {}),
               inherit_history: inheritHistory } : {}) });
           await refreshSessions(characterId); await open(created.id); resetDraft();
         }); }}>
@@ -456,6 +462,7 @@ function ChatWorkspace() {
             if (sourceSelection === 'latest' && latestEdition?.id !== updated.latest_source_corpus?.id) {
               setSourceSelection('default');
             }
+            setRevisionDraft(undefined);
             setPreview(updated);
             setPreviewNeedsRefresh(false);
           })}>刷新继承预览</Button>}
@@ -493,6 +500,12 @@ function ChatWorkspace() {
               <legend className="font-medium">关系继承范围（当前为{relationshipStages[preview.relationship.stage]}）</legend>
               <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'full'} onChange={() => setRelationshipScope('full')} />保留完整关系，包括摘要、引文和待确认建议</label>
               <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'settings'} onChange={() => setRelationshipScope('settings')} />只保留熟悉程度、语气和话题偏好</label>
+              {settingsChanged && <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'revised'} onChange={() => setRelationshipScope('revised')} />修订后带入，保留熟悉程度、语气和话题偏好</label>}
+              {revisedSummary !== undefined && <div className="space-y-2">
+                <Label htmlFor="revised-relationship-summary">新会话的关系摘要</Label>
+                <textarea id="revised-relationship-summary" required maxLength={2000} rows={4} className="w-full rounded-md border bg-background p-2" value={revisedSummary} onChange={event => setRevisionDraft(event.target.value)} />
+                <p className="text-muted-foreground">请删去与新设定冲突的内容。原会话保持不变，旧引文和待确认建议不会带入。</p>
+              </div>}
               <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'reset'} onChange={() => setRelationshipScope('reset')} />重置关系状态</label>
             </fieldset>
             <p className="my-2 text-sm">选择要带入的记忆，可取消与新设定冲突的内容：</p>
@@ -506,7 +519,7 @@ function ChatWorkspace() {
             <input type="checkbox" checked={acceptChange} disabled={busy} onChange={event => setAcceptChange(event.target.checked)} />
             角色设定从版本 {preview?.previous_character_revision} 更新为 {preview?.character_revision}。确认使用所展示的新设定，并按上方选择继承关系、记忆与对话。
           </label>}
-          <Button disabled={busy || !characterId || (Boolean(source) && (!preview || previewNeedsRefresh)) || needsSourceChoice || (settingsChanged && !acceptChange)}>开始聊天</Button>
+          <Button disabled={!canStart}>开始聊天</Button>
         </form> : session && <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-medium">{session.title}</h2>

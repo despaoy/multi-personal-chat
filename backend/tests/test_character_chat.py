@@ -855,6 +855,43 @@ def test_continuation_without_history_withholds_embedded_quotes_from_models(repo
         assert "星砂柜" not in json.dumps([memory, relation], ensure_ascii=False)
 
 
+def test_revised_relationship_starts_at_version_boundary(repo):
+    entry = character(repo)
+    source = repo.create("1", entry["id"], "原会话")
+    state = source["state"]
+    state["relationship"] = {
+        "stage": "close", "summary": "在旧茶馆一起保管钥匙", "dimensions": {"tone": "playful"},
+        "evidence": [{"role": "user", "quote": "旧茶馆"}],
+    }
+    state["relationship_proposal"] = {"id": "pending", "summary": "旧茶馆"}
+    source, first = turn(repo, source, "早安", state=state)
+    options = dict(source_session_id=source["id"], source_revision=source["revision"])
+
+    def create(summary, **kwargs):
+        return repo.create("1", entry["id"], "新版", revised_relationship_summary=summary, **options, **kwargs)
+
+    with pytest.raises(ValueError, match="跨版本"):
+        create("一起保管钥匙")
+    repo.characters.update("1", entry["id"], 1, CharacterSettings(name="旅人", persona="经营书店", greeting="你好"))
+    options.update(accept_settings_change=True, expected_character_revision=2)
+    with pytest.raises(ValueError, match="不能为空"):
+        create("  ")
+    with pytest.raises(ValueError, match="不能同时"):
+        create("一起保管钥匙", relationship_settings_only=True)
+    child = create(" 一起保管钥匙 ")
+    assert child["baseline"]["state"] == child["state"]
+    assert child["state"]["relationship"] == {
+        "stage": "close", "summary": "一起保管钥匙", "dimensions": {"tone": "playful"},
+        "origin": "user", "source_turn_id": None,
+    }
+    assert "relationship_proposal" not in child["state"]
+    assert "旧茶馆" not in str(child["baseline"])
+    branch = repo.create("1", entry["id"], "旧节点", source_session_id=child["id"],
+                         source_revision=child["revision"], source_turn_id=first["id"])
+    assert branch["state"]["relationship"]["summary"] == ""
+    assert repo.get("1", source["id"])["state"] == source["state"]
+
+
 def test_relationship_settings_only_filters_each_checkpoint_and_keeps_manual_ownership(repo):
     entry = character(repo)
     source = repo.create("1", entry["id"], "来源")
