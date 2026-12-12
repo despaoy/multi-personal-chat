@@ -17,6 +17,7 @@ from db.errors import RevisionConflictError
 from inference.generation_options import read_generation_options
 from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
 from infra.environment import read_positive_float
+from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
@@ -332,6 +333,8 @@ class CharacterChatService:
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token)
         except BaseException as exc:
             code = "interrupted" if isinstance(exc, asyncio.CancelledError) else "generation_failed"
+            if isinstance(exc, SourceFailure):
+                code = exc.code
             await asyncio.shield(asyncio.to_thread(self.generations.fail, session_id, request_id, token, code))
             raise
 

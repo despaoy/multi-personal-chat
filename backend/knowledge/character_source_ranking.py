@@ -1,7 +1,6 @@
 """Second-stage ranking and bounded context for verified character sources."""
 
 import asyncio
-import logging
 from hashlib import sha256
 from threading import BoundedSemaphore
 
@@ -11,13 +10,27 @@ SOURCE_CANDIDATE_LIMIT = 24
 SOURCE_EVIDENCE_LIMIT = 8
 _CONTEXT_LINES = 2
 _CONTEXT_CHARS = 1800
-logger = logging.getLogger(__name__)
+
 _model_slots = BoundedSemaphore(2)
+
+
+class SourceFailure(RuntimeError):
+    messages = {
+        "source_index_pending": "原作资料索引尚未就绪，请等待索引完成后重试。",
+        "source_search_failed": "原作资料检索失败，请稍后重试。",
+        "source_rerank_failed": "原作资料重排失败，请稍后重试。",
+        "source_rerank_busy": "原作资料重排服务繁忙，请稍后重试。",
+        "source_rerank_timeout": "原作资料重排超时，请稍后重试。",
+    }
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(self.messages[code])
 
 
 def rerank_source_model(query, documents):
     if not _model_slots.acquire(blocking=False):
-        return None
+        raise SourceFailure("source_rerank_busy")
     try:
         from knowledge.reranker import get_reranker
 
@@ -28,33 +41,30 @@ def rerank_source_model(query, documents):
 
 
 async def rank_source_candidates(query, documents, *, rerank=None, timeout=None):
-    async def rank(method):
-        return await asyncio.to_thread(rank_verified_sources, query, documents, rerank=method)
-
-    if rerank is None or timeout is None:
-        return await rank(rerank)
+    if not documents:
+        return []
+    if rerank is None:
+        return await asyncio.to_thread(rank_verified_sources, query, documents)
     try:
-        return await asyncio.wait_for(rank(rerank), timeout)
-    except TimeoutError:
-        logger.warning("Character source rerank exceeded its request time budget")
-        return await rank(None)
+        async with asyncio.timeout(timeout):
+            return await asyncio.to_thread(rank_verified_sources, query, documents, rerank=rerank)
+    except SourceFailure:
+        raise
+    except TimeoutError as exc:
+        raise SourceFailure("source_rerank_timeout") from exc
+    except Exception as exc:
+        raise SourceFailure("source_rerank_failed") from exc
 
 
 def rank_verified_sources(query, documents, *, rerank=None):
-    if not documents:
-        return []
     if rerank is not None:
-        try:
-            ranked = rerank(query, [dict(document) for document in documents])
-            if ranked is not None:
-                by_id = {document["id"]: document for document in documents}
-                order = [document["id"] for document in ranked]
-                if len(order) != len(documents) or set(order) != by_id.keys():
-                    raise ValueError("Source reranker returned a different candidate set")
-                # Reordering does not alter the authoritative text or lineage.
-                return [by_id[identity] for identity in order[:SOURCE_EVIDENCE_LIMIT]]
-        except Exception as exc:
-            logger.warning("Character source rerank unavailable type=%s", type(exc).__name__)
+        ranked = rerank(query, [dict(document) for document in documents])
+        by_id = {document["id"]: document for document in documents}
+        order = [document["id"] for document in ranked]
+        if len(order) != len(documents) or set(order) != by_id.keys():
+            raise ValueError("Source reranker returned a different candidate set")
+        # Reordering does not alter the authoritative text or lineage.
+        return [by_id[identity] for identity in order[:SOURCE_EVIDENCE_LIMIT]]
 
     terms = {term.casefold() for term in segment(query) if len(term) > 1}
 

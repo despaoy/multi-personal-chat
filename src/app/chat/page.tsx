@@ -70,6 +70,14 @@ function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
   </div>;
 }
 
+const sourceErrors: Record<string, string> = {
+  source_index_pending: '原作资料索引尚未就绪，请等待索引完成。',
+  source_search_failed: '原作资料检索失败。',
+  source_rerank_failed: '原作资料重排失败。',
+  source_rerank_busy: '原作资料重排服务繁忙。',
+  source_rerank_timeout: '原作资料重排超时。',
+};
+
 export default function ChatPage() {
   return <AuthGuard><AppLayout><ChatWorkspace /></AppLayout></AuthGuard>;
 }
@@ -126,6 +134,7 @@ function ChatWorkspace() {
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
   const generation = snapshot?.generation;
+  const sourceFailure = generation?.error_code && sourceErrors[generation.error_code];
   const enrichmentPending = snapshot?.enrichment_pending;
   const enrichmentRetryable = snapshot?.enrichment_retryable;
   const selectedCharacter = characters.find(item => item.id === characterId);
@@ -484,7 +493,7 @@ function ChatWorkspace() {
               <input type="checkbox" checked={sourceSelection === 'latest'} disabled={busy} onChange={event => setSourceSelection(event.target.checked ? 'latest' : 'default')} />
               在新会话中使用最新资料版本
             </label>}
-            <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。' : '索引尚未就绪，暂时无法核对原文。'}原会话继续使用原来的版本。</p>
+            <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。' : '索引尚未就绪，使用该版本的会话需等待索引完成后才能发送。'}原会话继续使用原来的版本。</p>
           </div>}
           {preview && <details className="rounded-lg border p-3" open={settingsChanged}>
             <summary className="cursor-pointer">查看设定差异，选择要带入的关系、记忆和对话</summary>
@@ -544,10 +553,10 @@ function ChatWorkspace() {
               await open(session.id);
             })}>重试后台整理</Button>
           </div>}
-          {generation && <div role="status" className="space-y-2 rounded-lg border p-3">
+          {generation && <div role={sourceFailure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
             <p>{generation.status === 'running'
               ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
-              : '上次生成未完成，可恢复原消息后重试。'}</p>
+              : `${sourceFailure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
             {generation.body && <p className="whitespace-pre-wrap text-sm">{generation.body.message}</p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;

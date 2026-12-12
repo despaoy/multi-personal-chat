@@ -141,7 +141,10 @@ class CharacterSearchIndex:
             data = response.json()
             if data.get('timed_out') is not False or data.get('_shards', {}).get('failed') != 0:
                 raise RuntimeError('Source search was incomplete')
-            return data['hits']['hits']
+            hits = data['hits']['hits']
+            if not isinstance(hits, list):
+                raise ValueError('Invalid source search results')
+            return hits
 
         ranked = await asyncio.gather(*(search(body) for body in queries))
         records, scores = {}, {}

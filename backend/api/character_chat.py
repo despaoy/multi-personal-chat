@@ -17,6 +17,7 @@ from db.errors import RevisionConflictError
 from db.schemas import MessageText
 from inference.chat_stream import CompletionLengthError
 from infra.environment import read_bool
+from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 from repositories.character_chat_generation import (
@@ -391,6 +392,8 @@ async def generate_message(
         raise HTTPException(409, "上一轮记忆和关系仍在整理，请稍后继续发送") from exc
     except LocalOnlyPolicyError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except SourceFailure as exc:
+        raise HTTPException(503, str(exc)) from exc
     except MissingSourceSearchURLError as exc:
         raise HTTPException(500, str(exc)) from exc
     except RateLimitExceeded as exc:

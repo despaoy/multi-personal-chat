@@ -1,7 +1,6 @@
 """Join search candidates to authoritative original sources for a bound conversation."""
 
 import asyncio
-import logging
 import os
 from dataclasses import replace
 
@@ -13,6 +12,7 @@ from infra.environment import read_bool, read_positive_float
 from knowledge.character_search import CharacterSearchIndex, CharacterSearchScope
 from knowledge.character_source_ranking import (
     SOURCE_CANDIDATE_LIMIT,
+    SourceFailure,
     expand_source_context,
     rank_source_candidates,
     rerank_source_model,
@@ -24,17 +24,15 @@ from repositories.character_sources import CharacterSourceRepository, SourceInde
 from services.character_chat_policy import require_local_endpoint
 from services.character_chat_vectors import embedding_identity
 
-logger = logging.getLogger(__name__)
-
 
 class MissingSourceSearchURLError(ValueError):
     def __init__(self):
         super().__init__("原作资料检索已启用，但未配置 CHARACTER_SEARCH_URL。请联系管理员配置检索地址后重试。")
 
 
-def _unavailable(request, reason='retrieval_unavailable'):
+def _revoked(request):
     return replace(request, retrieval=RetrievalResult(
-        status='character_abstention', reason=reason,
+        status='character_abstention', reason='source_version_revoked',
     ))
 
 
@@ -76,22 +74,20 @@ async def retrieve_source_context(request, session, *, database, index, provider
     try:
         validated = await asyncio.to_thread(validate, initial=True)
         if validated is None:
-            return _unavailable(request, 'source_version_revoked')
-    except SourceIndexNotReadyError:
-        # A newly published or copied corpus may still be indexing. Admit
-        # no source text or citations, while allowing an in-character reply.
-        return _unavailable(request)
-    _, identity = validated
-    vector = await asyncio.to_thread(provider.embed_query, request.message)
-    vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
-    scope = CharacterSearchScope(owner, session['character_id'], session['character_revision'], corpus_id, identity)
-    try:
+            return _revoked(request)
+        _, identity = validated
+        vector = await asyncio.to_thread(provider.embed_query, request.message)
+        vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
+        scope = CharacterSearchScope(owner, session['character_id'], session['character_revision'], corpus_id, identity)
         candidates = await index.candidates(scope, request.message, vector, limit=SOURCE_CANDIDATE_LIMIT)
-    except httpx.HTTPError as exc:
-        logger.warning("Character source search unavailable type=%s", type(exc).__name__)
-        return _unavailable(request)
-    documents = await asyncio.to_thread(repo.verify_candidates, owner, session['character_id'],
-                                        session['character_revision'], corpus_id, candidates)
+        documents = await asyncio.to_thread(repo.verify_candidates, owner, session['character_id'],
+                                            session['character_revision'], corpus_id, candidates)
+    except SourceIndexNotReadyError as exc:
+        raise SourceFailure("source_index_pending") from exc
+    except (RevisionConflictError, CharacterNotFoundError):
+        raise
+    except Exception as exc:
+        raise SourceFailure("source_search_failed") from exc
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout)
     corpus, _ = await asyncio.to_thread(validate)
     documents = await asyncio.to_thread(expand_source_context, ranked, corpus)
@@ -113,14 +109,17 @@ async def retrieve_configured_sources(request, session, *, database):
     if not session.get('source_corpus_id'):
         return request
     if await asyncio.to_thread(_bound_edition_revoked, CharacterSourceRepository(database), session):
-        return _unavailable(request, 'source_version_revoked')
+        return _revoked(request)
     from knowledge.retrieval_core.embedding import get_default_embedding_provider
 
     url = os.getenv('CHARACTER_SEARCH_URL', '').strip()
     if not url:
         raise MissingSourceSearchURLError()
     require_local_endpoint(session, url, service="原作资料检索")
-    provider = get_default_embedding_provider()
+    try:
+        provider = get_default_embedding_provider()
+    except Exception as exc:
+        raise SourceFailure("source_search_failed") from exc
     rerank = rerank_source_model if read_bool(os.environ, 'RERANKER_ENABLED') else None
     timeout = read_positive_float(os.environ, 'CHARACTER_SOURCE_RERANK_TIMEOUT_SECONDS', 25.0) if rerank else None
     username, password = os.getenv('CHARACTER_SEARCH_USERNAME'), os.getenv('CHARACTER_SEARCH_PASSWORD')

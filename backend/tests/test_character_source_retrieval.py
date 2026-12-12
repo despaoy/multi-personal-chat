@@ -11,7 +11,12 @@ from character.library import CharacterSettings
 from db.database import SQLiteDB
 from db.errors import RevisionConflictError
 from inference.generation_request import GenerationRequest, generate_character_response
-from knowledge.character_source_ranking import SOURCE_EVIDENCE_LIMIT, rank_source_candidates, rerank_source_model
+from knowledge.character_source_ranking import (
+    SOURCE_EVIDENCE_LIMIT,
+    SourceFailure,
+    rank_source_candidates,
+    rerank_source_model,
+)
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
 from repositories.character_library import CharacterNotFoundError
@@ -31,7 +36,7 @@ class Provider:
         return [1, 0, 0]
 
 
-def test_fallback_keeps_hybrid_hit_when_literal_matches_fill_evidence_window():
+def test_disabled_reranker_keeps_hybrid_hit_when_literal_matches_fill_evidence_window():
     passage = {"id": "answer", "title": "值班簿", "content": "屋里的火苗已经熄了。"}
     matches = [{"id": str(i), "title": "灯具登记", "content": "清单另附。"} for i in range(SOURCE_EVIDENCE_LIMIT)]
     ranked = asyncio.run(rank_source_candidates("灯具还亮着吗？", [passage, *matches]))
@@ -63,9 +68,10 @@ def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_reque
         first = asyncio.create_task(rank_source_candidates("灯塔", rows, rerank=rerank_source_model, timeout=0.2))
         try:
             assert await asyncio.to_thread(started.wait, 2)
-            assert (await first)[0] == literal
-            second = await rank_source_candidates("小满", rows, rerank=rerank_source_model, timeout=0.2)
-            assert second[0] == literal
+            with pytest.raises(SourceFailure, match="超时"):
+                await first
+            with pytest.raises(SourceFailure, match="繁忙"):
+                await rank_source_candidates("小满", rows, rerank=rerank_source_model, timeout=0.2)
             assert calls == ["灯塔"]
         finally:
             resume.set()
@@ -76,7 +82,7 @@ def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_reque
     assert calls == ["灯塔", "灯塔"]
 
 
-def test_unfinished_index_allows_reply_without_source_admission(tmp_path):
+def test_unfinished_index_stops_generation_but_revoked_binding_allows_chat(tmp_path):
     db = SQLiteDB(tmp_path / 'pending-source-chat.db')
     sources = CharacterSourceRepository(db)
     chats = CharacterChatRepository(db)
@@ -99,14 +105,12 @@ def test_unfinished_index_allows_reply_without_source_admission(tmp_path):
         class UninstalledProvider(Provider):
             @property
             def model_fingerprint(self):
-                pytest.fail('A pending edition must allow chat before embedding weights are installed')
+                pytest.fail('A pending edition must not load embedding weights')
 
         request = GenerationRequest(message='想聊聊天')
-        result = asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
-                                                    provider=UninstalledProvider()))
-        assert result.retrieval.status == 'character_abstention'
-        assert result.retrieval.reason == 'retrieval_unavailable'
-        assert not result.retrieval.citations and not result.retrieval.evidence
+        with pytest.raises(SourceFailure, match="索引尚未就绪"):
+            asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
+                                                provider=UninstalledProvider()))
         sources.revoke('owner', corpus['id'])
         revoked = asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
                                                      provider=UninstalledProvider()))
@@ -262,16 +266,17 @@ def test_reranking_expands_only_authoritative_neighbor_lines(tmp_path, mode):
         request = GenerationRequest(message='小满送信到灯塔')
         retrieve = partial(retrieve_source_context, database=db, index=Index(), provider=Provider(),
                            rerank=None if mode == "literal" else rerank)
-        if mode == "search_unavailable":
-            async def complete(compiled_request, session, request_id):
-                assert compiled_request.retrieval.reason == "retrieval_unavailable"
-                assert compiled_request.retrieval.documents == ()
-                return "目前没找到原文可以核对。", "fixture"
+        if mode not in {"literal", "model"}:
+            async def complete(*args, **kwargs):
+                pytest.fail("Failed retrieval must stop before completion")
 
             chat = CharacterChatService(db, complete, sources=retrieve)
-            turn = asyncio.run(chat.generate('owner', session['id'], revision=1, request_id='offline', message=request.message))
-            assert turn["reply"] == "目前没找到原文可以核对。"
-            assert not turn["evidence"] and not called
+            with pytest.raises(SourceFailure):
+                asyncio.run(chat.generate('owner', session['id'], revision=1, request_id='offline', message=request.message))
+            pending = chat.generations.pending('owner', session['id'])
+            expected = "source_search_failed" if mode == "search_unavailable" else "source_rerank_failed"
+            assert pending["error_code"] == expected and pending["body"]["message"] == request.message
+            assert not chats.turns('owner', session['id'])
             return
 
         result = asyncio.run(retrieve(request, session))
