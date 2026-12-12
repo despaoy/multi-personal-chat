@@ -102,6 +102,34 @@ docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --wait
 
 此配置默认启动 PostgreSQL、Redis、API、网页和 Nginx，不调度 vLLM。需要聊天 worker 时，以同一组配置叠加 `--profile character-chat`，按[启动顺序](#6-启动顺序)设置 Temporal。API 与 worker 使用同一云端接入配置。该环境没有本地生成模型时，本地限定会话会提示缺少本地模型，保留其网络限制。已运行环境切换模型应另行安排停机和验证。
 
+#### 隔离开发环境中的角色聊天
+
+从仓库根目录使用 [角色开发配置](../../deploy/docker-compose.character-dev.yml)。这是允许云端处理的独立测试环境，使用测试账号和数据。网页只绑定 `127.0.0.1:18080`，开发模式允许注册，首个账号为管理员。不要把这个端口暴露到公网。若在实验室服务器运行，先确认 Docker 的数据、构建缓存和卷均位于 `/home/boot/lhm/` 下，否则请在本机运行此配置。
+
+1. 在仓库外创建仅本人可读的环境文件，将其绝对路径赋给 `DEV_ENV`。在实验室服务器上，文件和运行目录均须位于 `/home/boot/lhm/`。使用上文的四项独立凭据 `PG_PASSWORD`、`JWT_SECRET`、`ENCRYPTION_KEY`、`ASTRBOT_INTEGRATION_TOKEN`，设置 `ALLOWED_ORIGINS=http://127.0.0.1:18080`。请检查当前 shell 中是否已有同名变量，避免覆盖文件中的测试设置。
+2. 填入云端接入的三个 `OPENAI_COMPAT_*` 变量和 `OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS`。例如，项目的 DeepSeek 开发配置使用 `https://api.deepseek.com`、`deepseek-flash` 和 `1000000`。这个覆盖文件让聊天、记忆、关系和摘要共用该提供商和窗口。切换模型时请一起核对窗口。仅本地会话仍禁止云端处理。
+3. 另备容器可达的独立 Temporal 和 OpenSearch 实例。将 `DEV_TEMPORAL_ADDRESS` 设为主机及端口，将 `DEV_SEARCH_URL` 设为带协议的服务地址。按需提供 `DEV_TEMPORAL_NAMESPACE`、`DEV_TEMPORAL_TLS`、`DEV_TEMPORAL_API_KEY` 和 `DEV_SEARCH_USERNAME`、`DEV_SEARCH_PASSWORD`。不要使用生产服务或容器自身的回环地址。将本地嵌入模型放在 `deploy/data/models/paraphrase-multilingual-MiniLM-L12-v2/`。
+4. 在 POSIX shell 中运行以下命令。项目名隔离 PostgreSQL、Redis 和应用数据卷。迁移仅针对新建的开发数据库。预检使用静默模式，避免把展开的凭据输出到终端。
+
+```bash
+dev() {
+  docker compose --env-file "${DEV_ENV:?请设置私有环境文件路径}" -p character-dev \
+    -f deploy/docker-compose.yml -f deploy/docker-compose.cloud.yml \
+    -f deploy/docker-compose.character-dev.yml "$@"
+}
+dev config --quiet &&
+  dev build &&
+  dev run --rm backend python -m alembic upgrade head &&
+  dev up -d --wait
+dev ps
+```
+
+打开 `http://127.0.0.1:18080/character-library`，注册后添加月社妃预设。展开已发布资料，等待状态变为“处理完成”，再开始聊天并询问她为什么讨厌大海。检查能否展开对应的海风原文。发布新资料后，全新会话默认采用新版。同一角色设定下，选择“延续此会话”默认沿用旧资料，勾选“在新会话中使用最新资料版本”才切换。原会话保持不变。
+
+`dev ps` 只能确认 worker 进程状态。若资料一直等待处理或回复已保存但无法继续发送，检查 `dev logs --tail 80 chat-worker`、Temporal 连接、模型目录和搜索服务。主动消息按会话授权，可用 `CHARACTER_CHAT_PROACTIVE_ENABLED=false` 关闭开发环境的调度。此配置默认只做应用内送达。浏览器提醒还需按第 6 节向 API 和 worker 显式注入 VAPID 配置，并取得用户授权。仅写入 `DEV_ENV` 不会将这些变量传给容器。
+
+运行 `dev down` 停止本套容器并保留数据卷。外部服务及其数据不会随之删除。需要恢复旧版时，使用匹配的代码、凭据和备份，在独立数据库中按第 10 节恢复并核验。避免旧代码直接写入已升级的数据库。
+
 ### 4.3 角色知识索引
 
 多粒度角色知识索引是生成产物，不随源码发布。部署前使用与运行时相同的
