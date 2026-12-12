@@ -187,6 +187,18 @@ async function choices(renderer) {
 }
 async function unmount(renderer) { await act(async () => renderer.unmount()); }
 
+test('turn counts reflect current extractions without grouping private copies or manual notes by position', () => {
+  const { memoriesByTurn, turnMemoryLabel } = loader({})('src/components/chat/MemoryList.tsx');
+  const record = { source_session_id: 'here', source_turn_id: 'turn', source_request_id: 'request',
+    origin: 'conversation', status: 'pending' };
+  const confirmed = { ...record, status: 'confirmed', origin: 'user' };
+  const memories = [record, confirmed, { ...record, source_session_id: 'elsewhere' },
+    { ...record, origin: 'shared' }, { ...confirmed, source_request_id: undefined }];
+  const byTurn = memoriesByTurn({ id: 'here', state: { memories } });
+  assert.deepEqual(byTurn.get('turn'), [record, confirmed]);
+  assert.equal(turnMemoryLabel(byTurn.get('turn')), '本轮记忆 · 已确认 1 条 · 待确认 1 条');
+});
+
 test('habit filtering includes verified and proposed habits without repeating grounded qualifiers', async () => {
   const { MemoryList } = loader({})('src/components/chat/MemoryList.tsx');
   const base = { origin: 'conversation', status: 'pending', fact_kind: 'other_user_fact' };

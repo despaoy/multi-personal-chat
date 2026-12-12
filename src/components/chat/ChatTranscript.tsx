@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { Button } from '@/components/ui/button';
+import { turnMemoryLabel } from '@/components/chat/MemoryList';
 import type { CharacterChatEvidence, CharacterChatSession, CharacterChatTurn } from '@/lib/api-contracts';
 
 function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
@@ -32,6 +33,8 @@ type ChatTranscriptProps = {
   session: CharacterChatSession;
   turns: CharacterChatTurn[];
   busy: boolean;
+  turnMemories: ReadonlyMap<string, CharacterChatSession['state']['memories']>;
+  onMemories: (turnId: string) => void;
   onBranch: (turnId: string) => void;
   onEdit: (message: string, turnId: string) => void;
   onRetract: (turnId: string) => void;
@@ -39,7 +42,7 @@ type ChatTranscriptProps = {
 
 // Draft changes should not render the entire conversation on every keystroke.
 export const ChatTranscript = memo(function ChatTranscript({
-  session, turns, busy, onBranch, onEdit, onRetract,
+  session, turns, busy, turnMemories, onMemories, onBranch, onEdit, onRetract,
 }: ChatTranscriptProps) {
   return <div className="space-y-4" aria-label="聊天记录">
     <p className="whitespace-pre-wrap rounded-lg bg-muted p-4">{session.character.settings.greeting}</p>
@@ -56,6 +59,8 @@ export const ChatTranscript = memo(function ChatTranscript({
       <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
       <AnswerSources evidence={turn.evidence} />
       <div className="flex flex-wrap gap-2">
+        {turnMemories.has(turn.id) && <Button variant="link" size="sm" disabled={busy}
+          onClick={() => onMemories(turn.id)}>{turnMemoryLabel(turnMemories.get(turn.id)!)}</Button>}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(turn.message, turn.id)}>编辑</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRetract(turn.id)}>从此处撤回</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>创建分支</Button>

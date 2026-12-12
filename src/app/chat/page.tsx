@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthGuard } from '@/components/layout/AuthGuard';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { ChatTranscript } from '@/components/chat/ChatTranscript';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
-import { eventExcerpt, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
+import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
@@ -97,6 +97,8 @@ function ChatWorkspace() {
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryEditing, setMemoryEditing] = useState<string>();
+  const [memoryTurn, setMemoryTurn] = useState<string>();
+  const memoryPanel = useRef<HTMLDetailsElement>(null);
   const memoryInput = useRef<HTMLTextAreaElement>(null);
   const messageInput = useRef<HTMLTextAreaElement>(null);
   // Polling may advance the relationship while the user edits a different field.
@@ -104,6 +106,8 @@ function ChatWorkspace() {
   const [summaryDraft, setSummaryDraft] = useState<string>();
   const [dimensionDraft, setDimensionDraft] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
+  const turnMemories = useMemo(() => memoriesByTurn(session), [session]);
+  const selectedMemories = memoryTurn ? turnMemories.get(memoryTurn) : undefined;
   const relationship = session?.state.relationship;
   const relationshipStage = stageDraft ?? relationship?.stage ?? 'stranger';
   const relationshipSummary = summaryDraft ?? relationship?.summary ?? '';
@@ -137,6 +141,7 @@ function ChatWorkspace() {
     setSnapshot(response);
     const { id, revision } = response.session;
     const previous = activeChat.current;
+    if (previous?.sessionId !== id) setMemoryTurn(undefined);
     if (previous?.sessionId === id && response.turns[previous.index]?.id !== previous.id) {
       setHistoryRewrite(value => value + 1);
     }
@@ -308,6 +313,15 @@ function ChatWorkspace() {
     setHypothesis('');
   }, []);
 
+  const showMemories = useCallback((turnId: string) => {
+    setMemoryTurn(turnId);
+    const panel = memoryPanel.current;
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector('summary')?.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start' });
+  }, []);
+
   const editTurn = useCallback((message: string, turnId: string) => {
     resetDraft(message, turnId);
     messageInput.current?.focus();
@@ -359,6 +373,7 @@ function ChatWorkspace() {
     await open(session.id);
     await refreshSessions(characterId);
     if (memoryId) await refreshShared();
+    else setMemoryTurn(undefined);
   }
 
   function clearDeletionPreview() {
@@ -687,7 +702,7 @@ function ChatWorkspace() {
               <Button disabled={busy}>保存关系记录</Button>
             </form>
           </details>
-          <details className="rounded-lg border p-4">
+          <details ref={memoryPanel} className="scroll-mt-4 rounded-lg border p-4">
             <summary className="cursor-pointer">会话记忆（{session.state.memories.length}）</summary>
             {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮自动记忆提取失败，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
@@ -696,7 +711,11 @@ function ChatWorkspace() {
               (enrichmentPending || enrichmentRetryable) && <p className="my-2 text-sm" role="status">
                 {enrichmentPending ? '后台正在整理，完成后即可共享记忆。' : '请先重试后台整理，完成后即可共享记忆。'}
               </p>}
-            <MemoryList key={session.id} memories={session.state.memories}>
+            {selectedMemories && <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+              只看所选消息的记忆
+              <Button variant="link" size="sm" onClick={() => setMemoryTurn(undefined)}>查看全部记忆</Button>
+            </div>}
+            <MemoryList key={selectedMemories ? memoryTurn : session.id} memories={selectedMemories ?? session.state.memories}>
               {memory => <>
                 {memory.source_turn_id && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
                   const local = [...turns, ...session.baseline.history].find(turn => turn.id === memory.source_turn_id);
@@ -750,6 +769,7 @@ function ChatWorkspace() {
             <Button variant="ghost" onClick={() => setSourceExcerpt(undefined)}>关闭来源预览</Button>
           </aside>}
           <ChatTranscript session={session} turns={turns} busy={busy}
+            turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
           {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onSubmit={event => {
             event.preventDefault();

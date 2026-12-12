@@ -191,6 +191,7 @@ interface CharacterChatMemory {
   status: 'confirmed' | 'pending';
   origin: string;
   source_session_id: string;
+  source_request_id?: string;
   source_turn_id: string | null;
   evidence?: string;
 }

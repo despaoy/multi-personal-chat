@@ -6,6 +6,26 @@ import type { CharacterChatSession } from '@/lib/api-contracts';
 type Memory = CharacterChatSession['state']['memories'][number];
 const filters = { all: '全部', pending: '待确认', confirmed: '已确认' };
 
+export function memoriesByTurn(session?: CharacterChatSession) {
+  const groups = new Map<string, Memory[]>();
+  if (!session) return groups;
+  for (const memory of session.state.memories) {
+    // A manual note may be anchored at this turn without being extracted from it.
+    if (memory.origin === 'shared' || !memory.source_request_id ||
+      !memory.source_turn_id || memory.source_session_id !== session.id) continue;
+    const list = groups.get(memory.source_turn_id);
+    if (list) list.push(memory);
+    else groups.set(memory.source_turn_id, [memory]);
+  }
+  return groups;
+}
+
+export function turnMemoryLabel(memories: Memory[]) {
+  const pending = memories.filter(memory => memory.status === 'pending').length;
+  const confirmed = memories.length - pending;
+  return ['本轮记忆', confirmed && `已确认 ${confirmed} 条`, pending && `待确认 ${pending} 条`].filter(Boolean).join(' · ');
+}
+
 function preferenceLabel(memory: Memory) {
   if (memory.fact_kind === 'like' || memory.fact_kind === 'dislike') return ' · 喜好';
   if (memory.fact_kind !== 'other_user_fact') return;
