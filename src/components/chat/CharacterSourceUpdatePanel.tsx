@@ -6,6 +6,16 @@ import { Button } from '@/components/ui/button';
 import { SourcePreview } from './CharacterSharing';
 import type { CharacterLibraryRecord, CharacterSourceUpdate, FinalSourceUpdatePreview, SourceChoices } from '@/lib/api-contracts';
 
+const settingNames: Record<string, string> = {
+  name: '名字', persona: '人物设定', greeting: '开场白', scenario: '初始场景',
+  relationships: '人物关系', examples: '示范对话', reference_text: '参考资料',
+};
+
+function settingValue(value: unknown) {
+  if (typeof value === 'string') return value || '（空）';
+  return JSON.stringify(value, null, 2);
+}
+
 const actions: Record<string, string> = {
   keep_local_addition: '保留本地新增', keep_local_modification: '保留本地修改', keep_local_deletion: '保留本地删除',
   take_author_addition: '采用作者新增', take_author_modification: '采用作者修改', take_author_deletion: '采用作者删除',
@@ -59,6 +69,7 @@ export function CharacterSourceUpdatePanel({ character, disabled, begin, end, on
   }
 
   const merge = plan?.source_merge;
+  const changes = Object.entries(plan?.changes ?? {});
   const resolvable = merge && (merge.status === 'ready' || (merge.status === 'conflict' && merge.conflicts.length > 0 &&
     merge.conflicts.every(c => ['both_modified', 'local_delete_author_modify', 'local_modify_author_delete'].includes(c.kind))));
   const complete = resolvable && merge.conflicts.every(c => choices[c.id] === 'local' || choices[c.id] === 'author');
@@ -75,12 +86,13 @@ export function CharacterSourceUpdatePanel({ character, disabled, begin, end, on
     {reviewing && <>
       <p className="text-sm text-muted-foreground">审核期间暂时锁定角色及资料编辑。取消后可继续编辑，保存后请重新预览。</p>
       {plan?.available && merge && <>
-        <details><summary className="cursor-pointer">查看已保存设定与作者设定的差异</summary>
-          {Object.entries(plan.changes).map(([field, change]) => <div key={field} className="my-2">
-            <p>{field}</p><pre className="whitespace-pre-wrap break-words text-sm">当前：{JSON.stringify(change.current, null, 2)}</pre>
-            <pre className="whitespace-pre-wrap break-words text-sm">作者：{JSON.stringify(change.incoming, null, 2)}</pre>
+        {changes.length > 0 && <details><summary className="cursor-pointer">查看已保存设定与作者设定的差异（{changes.length} 项）</summary>
+          {changes.map(([field, change]) => <div key={field} className="my-3 space-y-1">
+            <p className="font-medium">{settingNames[field] ?? field}</p>
+            <p className="whitespace-pre-wrap break-words text-sm">当前：{settingValue(change.current)}</p>
+            <p className="whitespace-pre-wrap break-words text-sm">作者：{settingValue(change.incoming)}</p>
           </div>)}
-        </details>
+        </details>}
         <ul className="space-y-1">{merge.actions.map(a => <li key={a.id}>{actions[a.action] || `服务端处理：${a.action}`}：{title(a.id)}</li>)}</ul>
         {merge.conflicts.map(conflict => {
           const local = plan.current_sources.filter(s => s.id === conflict.id);
@@ -115,6 +127,10 @@ export function CharacterSourceUpdatePanel({ character, disabled, begin, end, on
         <details><summary className="cursor-pointer">查看最终角色设定</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{JSON.stringify(preview.settings, null, 2)}</pre></details>
         <SourcePreview sources={preview.sources} />
         {preview.source_merge.resolved_conflicts?.map(c => <p key={c.id}>{title(c.id)}：已选择{c.choice === 'local' ? '本地' : '作者'}{preview.sources.some(s => s.id === c.id) ? '版本' : '删除（新版不包含此篇）'}</p>)}
+        {changes.length > 0 && <p className="rounded-md border p-3 text-sm" role="status">
+          确认后，<strong>{changes.map(([field]) => settingNames[field] ?? field).join('、')}</strong>将替换为作者版本。
+          这些字段中的本地修改不会合并。已有会话仍使用原版本。
+        </p>}
         {uncertain && <p role="status">上次确认结果未能核实。请重试同一确认以核实结果，暂不允许编辑或切换选择。</p>}
         <Button type="button" disabled={pending} onClick={() => void request(async () => {
           let saved: CharacterLibraryRecord;
