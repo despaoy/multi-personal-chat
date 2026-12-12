@@ -58,7 +58,7 @@ class CharacterChatGenerationRepository:
         return result
 
     def pending(self, owner, session_id):
-        session = self.chats.get(owner, session_id)
+        revision = self.chats.current_revision(owner, session_id)
         # Paginate rather than loading every historical failed message at once.
         offset = 0
         while True:
@@ -66,7 +66,7 @@ class CharacterChatGenerationRepository:
                 "SELECT request_id FROM character_chat_generations WHERE session_id=:session "
                 "AND request_revision=:revision AND status IN ('running','failed') "
                 "ORDER BY lease_until DESC,request_id LIMIT 50 OFFSET :offset",
-                {"session": session_id, "revision": session["revision"], "offset": offset},
+                {"session": session_id, "revision": revision, "offset": offset},
             )
             for row in rows:
                 result = self.get(owner, session_id, row["request_id"])
@@ -89,7 +89,8 @@ class CharacterChatGenerationRepository:
             "until": now + lease_seconds, "token": uuid.uuid4().hex,
         }
         rows = self.database.execute_sql(
-            "SELECT * FROM character_chat_generations WHERE session_id=:session AND request_id=:request", params
+            "SELECT payload_json,status,lease_until FROM character_chat_generations "
+            "WHERE session_id=:session AND request_id=:request", params
         )
         if rows:
             old = rows[0]

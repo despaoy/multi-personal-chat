@@ -198,16 +198,20 @@ class CharacterChatRepository:
         self.database.revision_transaction(statements)
         return {"deleted_session_ids": ids}
 
-    def snapshot(self, owner, session_id, *, include_active_states=True):
-        session = self.get(owner, session_id)
-        turns = self._active_turns(owner, session_id, include_states=include_active_states)
+    def current_revision(self, owner, session_id):
+        """Check ownership and revision without reconstructing inherited history."""
         rows = self.database.execute_sql(
             "SELECT revision FROM character_chat_sessions WHERE id=:id AND owner_user_id=:owner",
             {"id": session_id, "owner": owner},
         )
         if not rows:
             raise CharacterNotFoundError("会话不存在")
-        if rows[0]["revision"] != session["revision"]:
+        return rows[0]["revision"]
+
+    def snapshot(self, owner, session_id, *, include_active_states=True):
+        session = self.get(owner, session_id)
+        turns = self._active_turns(owner, session_id, include_states=include_active_states)
+        if self.current_revision(owner, session_id) != session["revision"]:
             raise RevisionConflictError()
         return session, turns
 

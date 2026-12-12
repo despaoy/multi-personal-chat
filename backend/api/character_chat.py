@@ -240,9 +240,10 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
         for turn in session["baseline"]["history"]:
             turn.pop("state_after", None)
     generation = call(CharacterChatGenerationRepository(repo.database).pending, owner, session_id)
-    enrichment_pending = CharacterChatEnrichmentRepository(repo.database).is_pending(session)
-    enrichment_retryable = CharacterChatEnrichmentRepository(repo.database).retryable(session)
-    if repo.get(owner, session_id)["revision"] != session["revision"]:
+    jobs = CharacterChatEnrichmentRepository(repo.database)
+    enrichment_pending = jobs.is_pending(session)
+    enrichment_retryable = jobs.retryable(session)
+    if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
     result = {"session": session, "turns": turns, "generation": generation,
               "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
