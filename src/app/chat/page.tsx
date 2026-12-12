@@ -92,6 +92,7 @@ function ChatWorkspace() {
   const [hypothesis, setHypothesis] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [messageError, setMessageError] = useState('');
   const [newSession, setNewSession] = useState(true);
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
@@ -131,7 +132,7 @@ function ChatWorkspace() {
   const requestedSession = useRef<{ characterId: string; sessionId: string } | null>(null);
 
   const applySnapshot = useCallback((response: CharacterChatSnapshot, recoveredError?: string) => {
-    if (recoveredError) setError(current => current === recoveredError ? '' : current);
+    if (recoveredError) setMessageError(current => current === recoveredError ? '' : current);
     setPollError('');
     setSnapshot(response);
     const { id, revision } = response.session;
@@ -284,12 +285,13 @@ function ChatWorkspace() {
     }).catch(error => { if (version === loadVersion.current) setError(String(error)); });
   }, [characterId, resetDraft, open]);
 
-  const run = useCallback(async (operation: () => Promise<void>) => {
+  const run = useCallback(async (operation: () => Promise<void>, report: (message: string) => void = setError) => {
     setBusy(true);
     setError('');
+    setMessageError('');
     try { await operation(); }
     catch (error) {
-      setError(error instanceof ApiRequestError && error.retryAfterSeconds
+      report(error instanceof ApiRequestError && error.retryAfterSeconds
         ? `请求过于频繁，请等待约 ${error.retryAfterSeconds} 秒后再试。`
         : error instanceof Error ? error.message : String(error));
     }
@@ -316,6 +318,18 @@ function ChatWorkspace() {
       resetDraft();
     });
   }, [session, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
+
+  async function sendMessage(form: HTMLFormElement) {
+    const viewport = form.closest('main');
+    const start = viewport?.scrollTop ?? 0;
+    await run(() => send({
+      reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared,
+    }), setMessageError);
+    // Keep feedback and the next input visible unless the reader scrolled back.
+    requestAnimationFrame(() => {
+      if (form.isConnected && viewport && viewport.scrollTop >= start) form.scrollIntoView({ block: 'nearest' });
+    });
+  }
 
   function clearDeletionPreview() {
     setDeletionPreview(undefined);
@@ -583,27 +597,6 @@ function ChatWorkspace() {
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
           {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id} historyRewrite={historyRewrite} />}
-          {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
-          {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
-          {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
-          {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
-            <p>本轮后台整理失败，回复已保存。可以重试整理，也可以继续聊天。</p>
-            <Button variant="outline" disabled={busy} onClick={() => run(async () => {
-              await api.retryChatEnrichment(session.id, session.revision);
-              await open(session.id);
-            })}>重试后台整理</Button>
-          </div>}
-          {generation && <div role={sourceFailure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
-            <p>{generation.status === 'running'
-              ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
-              : `${sourceFailure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
-            {generation.body && <p className="whitespace-pre-wrap text-sm">{generation.body.message}</p>}
-            {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
-              const body = generation.body;
-              if (!body || (draft && draft !== body.message && !window.confirm('用上次未完成的消息替换当前草稿？'))) return;
-              restoreDraft(session.id, body);
-            }}>恢复到输入框</Button>}
-          </div>}
           {!!session.state.summaries?.length && <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">对话摘要 · {session.state.summaries.length} 段</summary>
             <p className="my-2 text-xs text-muted-foreground">摘要用于衔接较早对话，是模型概括，可展开原话核对。</p>
@@ -747,9 +740,32 @@ function ChatWorkspace() {
             <textarea autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
           </form>}
+          {messageError && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{messageError}</p>}
+          {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
+          {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
+          {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
+          {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
+            <p>本轮后台整理失败，回复已保存。可以重试整理，也可以继续聊天。</p>
+            <Button variant="outline" disabled={busy} onClick={() => run(async () => {
+              await api.retryChatEnrichment(session.id, session.revision);
+              await open(session.id);
+            }, setMessageError)}>重试后台整理</Button>
+          </div>}
+          {generation && <div role={sourceFailure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
+            <p>{generation.status === 'running'
+              ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
+              : `${sourceFailure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
+            {generation.body && <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm">{generation.body.message}</p>}
+            {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
+              const body = generation.body;
+              if (!body || (draft && draft !== body.message && !window.confirm('用上次未完成的消息替换当前草稿？'))) return;
+              restoreDraft(session.id, body);
+              messageInput.current?.focus();
+            }}>恢复到输入框</Button>}
+          </div>}
           <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
             event.preventDefault();
-            void run(() => send({ reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared }));
+            void sendMessage(event.currentTarget);
           }}>
             <Label htmlFor="chat-message">{editing ? '编辑消息并替换后续走向' : '发送消息'}</Label>
             {editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
