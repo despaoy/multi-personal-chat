@@ -625,8 +625,8 @@ class CharacterChatRepository:
                 session_id, request_id, generation_token, turn_id
             ))
         if replace_turn_id:
-            selected = self.selected_turn(owner, session_id, replace_turn_id)
-            statements.extend(self.deactivate_after(session_id, selected["position"]))
+            replace_position = self._active_position(owner, session_id, replace_turn_id)
+            statements.extend(self.deactivate_after(session_id, replace_position))
         position = self.database.execute_sql(
             "SELECT COALESCE(MAX(position),0)+1 AS next_position FROM character_chat_turns WHERE session_id=:id",
             {"id": session_id},
@@ -675,11 +675,15 @@ class CharacterChatRepository:
         self.database.revision_transaction(statements)
         return self.prior(owner, session_id, request_id)
 
-    def selected_turn(self, owner, session_id, turn_id):
-        turn = next((row for row in self.turns(owner, session_id) if row["id"] == turn_id), None)
-        if turn is None:
+    def _active_position(self, owner, session_id, turn_id):
+        rows = self.database.execute_sql(
+            "SELECT t.position FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id "
+            "WHERE t.id=:turn AND t.session_id=:session AND t.active=1 AND s.owner_user_id=:owner",
+            {"turn": turn_id, "session": session_id, "owner": owner},
+        )
+        if not rows:
             raise CharacterNotFoundError("消息不存在或已撤回")
-        return turn
+        return rows[0]["position"]
 
     @staticmethod
     def deactivate_after(session_id, position):
@@ -693,23 +697,31 @@ class CharacterChatRepository:
              params, None),
         )
 
-    def before_turn(self, owner, session_id, turn_id):
-        session, turns = self.snapshot(owner, session_id)
-        selected = next((turn for turn in turns if turn["id"] == turn_id), None)
-        if selected is None:
-            raise CharacterNotFoundError("消息不存在或已撤回")
-        earlier = [turn for turn in turns if turn["position"] < selected["position"]]
-        state = json.loads(earlier[-1]["state_after_json"]) if earlier else session["baseline"]["state"]
-        return session, earlier, state, selected
+    def before_turn(self, owner, session_id, turn_id, *, include_history=True):
+        session = self.get(owner, session_id)
+        position = self._active_position(owner, session_id, turn_id)
+        # Previous edits can leave gaps. Restore exactly the last surviving checkpoint.
+        previous = self.database.execute_sql(
+            "SELECT id,state_after_json FROM character_chat_turns "
+            "WHERE session_id=:session AND active=1 AND position<:position ORDER BY position DESC LIMIT 1",
+            {"session": session_id, "position": position},
+        )
+        earlier = []
+        if previous and include_history:
+            earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous[0]["id"])
+        if self.current_revision(owner, session_id) != session["revision"]:
+            raise RevisionConflictError()
+        state = json.loads(previous[0]["state_after_json"]) if previous else session["baseline"]["state"]
+        return session, earlier, state, position
 
     def retract(self, owner, session_id, turn_id, revision):
-        session, _, state, selected = self.before_turn(owner, session_id, turn_id)
+        session, _, state, position = self.before_turn(owner, session_id, turn_id, include_history=False)
         if session["revision"] != revision:
             raise RevisionConflictError()
         self.database.revision_transaction(
             [
                 self.cas(session, state),
-                *self.deactivate_after(session_id, selected["position"]),
+                *self.deactivate_after(session_id, position),
                 ("UPDATE character_chat_proactive_policies SET inactivity_due_at=NULL,inactivity_turn_id=NULL "
                  "WHERE session_id=:session AND inactivity_due_at IS NOT NULL", {"session": session_id}, None),
                 *self.revoke_changed_shares(session_id, state),
