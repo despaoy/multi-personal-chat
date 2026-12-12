@@ -64,9 +64,24 @@ def needs_habit_review(habit, memories):
     return False
 
 
+def shared_memory_needs_review(memory, selected):
+    """Manual records lack extraction keys. Compare the approved wording too."""
+    key = memory.get("memory_key")
+    text = memory["content"].strip()
+    habit = _SAVED_HABIT.fullmatch(text)
+    return any(
+        (key and key == item.get("memory_key"))
+        or (not key and text == item["content"].strip())
+        or (habit and _overlaps(habit, item))
+        for item in selected
+    )
+
+
 def habit_replacements(proposal, memories):
-    """Only plain, verified habit proposals can replace differently keyed records."""
-    if proposal.get("status") != "pending" or not (proposal.get("memory_key") or "").startswith("fact_habit_"):
+    """Only plain habit proposals or explicit shared copies can replace other habits."""
+    if proposal.get("status") != "pending":
+        return None
+    if proposal.get("origin") != "shared" and not (proposal.get("memory_key") or "").startswith("fact_habit_"):
         return None
     habit = _SAVED_HABIT.fullmatch(proposal["content"].strip())
     if not habit:

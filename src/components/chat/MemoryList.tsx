@@ -60,7 +60,7 @@ export function MemoryList({ memories, children }: {
     <ul className="space-y-3">
       {visible.map(memory => <li key={memory.id} className="space-y-1 rounded-md border p-3">
         <p className="text-xs text-muted-foreground">
-          {filters[memory.status]} · {memory.origin === 'user' ? '手动记录' : '对话提取'}
+          {filters[memory.status]} · {memory.origin === 'shared' ? '共享带入' : memory.origin === 'user' ? '手动记录' : '对话提取'}
           {isPreference(memory) && ' · 喜好'}
           {memory.fact_kind === 'shared_event' && ' · 经历或计划'}
           {memory.fact_kind === 'promise' && ' · 约定'}

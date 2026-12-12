@@ -207,6 +207,7 @@ test('event excerpts distinguish two records without relabeling corrected or sha
     assert.deepEqual(rows.map(row => row.findAllByType('strong').map(text)),
       [['原文片段「星砂柜」'], ['原文片段「下周再来」'], [], []]);
     assert.ok(rows.every((row, i) => text(row).includes(memories[i].content)));
+    assert.ok(text(rows[3]).includes('共享带入'));
   } finally {
     if (renderer) await unmount(renderer);
   }

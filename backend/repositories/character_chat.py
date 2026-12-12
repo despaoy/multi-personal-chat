@@ -6,7 +6,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from character.chat_habits import HabitReplacementRequired, habit_replacements
+from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -494,7 +494,7 @@ class CharacterChatRepository:
                 ancestry = set(shared_source["baseline"].get("shared_memory_lineage", {}).get(rows[0]["source_memory_id"], ()))
                 ancestry.update((memory.get("source_session_id"), memory.get("shared_from_session_id"), shared_source["id"]))
                 shared_lineage[memory_id] = sorted(ancestry - {None})
-                collision = any(item.get("memory_key") == memory.get("memory_key") for item in state["memories"])
+                collision = shared_memory_needs_review(memory, state["memories"])
                 state["memories"].append(
                     {
                         **memory,

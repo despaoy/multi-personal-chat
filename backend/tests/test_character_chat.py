@@ -1384,6 +1384,33 @@ def test_memory_extraction_failure_preserves_reply(repo):
     assert saved["state"]["memory_processing"] == "failed" and saved["state"]["memories"] == []
 
 
+def test_selected_shares_distinguish_manual_facts_and_conflicting_habits(repo):
+    from character.chat_habits import HabitReplacementRequired
+
+    source = repo.create("1", character(repo)["id"], "来源")
+    tea = {"id": "tea", "origin": "conversation", "status": "confirmed",
+           "memory_key": "fact_habit_喝_桂花乌龙", "content": "用户平时只喝桂花乌龙"}
+    source, _ = turn(repo, source, tea["content"], {**source["state"], "memories": [tea]})
+    for content in ("我平时喝牛奶", "我的藏书章刻着苍鹭壹柒", "我家的猫叫七福"):
+        source = repo.manage_memory("1", source["id"], source["revision"], content=content)
+    for item in source["state"]["memories"]:
+        source = repo.share_memory("1", source["id"], item["id"], source["revision"])
+    grants = {row["memory"]["id"]: row["id"] for row in repo.shared_memories("1")}
+    other = character(repo)
+    copied = repo.create("1", other["id"], "选中的记忆",
+                         shared_memory_ids=[grants[m["id"]] for m in source["state"]["memories"]])
+    drink, milk, stamp, cat = copied["state"]["memories"]
+    assert milk["status"] == "pending"
+    assert all(m["status"] == "confirmed" for m in (drink, stamp, cat))
+    with pytest.raises(HabitReplacementRequired) as conflict:
+        repo.manage_memory("1", copied["id"], copied["revision"], content=milk["content"], memory_id=milk["id"])
+    assert conflict.value.replace_ids == [drink["id"]]
+    changed = repo.manage_memory("1", copied["id"], copied["revision"], content=milk["content"],
+                                 memory_id=milk["id"], replace_ids=[drink["id"]])
+    assert [m["id"] for m in changed["state"]["memories"]] == [milk["id"], stamp["id"], cat["id"]]
+    assert len(repo.shared_memories("1")) == 4
+
+
 def test_shared_correction_only_sends_selected_text_to_chat_and_memory_writer(repo):
     from character.memory_llm import MemoryLlmConfig
     from services.character_chat import prepare_request
