@@ -177,10 +177,11 @@ function ChatWorkspace() {
     setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
   }, []);
 
-  const open = useCallback(async (id: string, { initial, signal }: {
+  const open = useCallback(async (id: string, { initial, signal, previous }: {
     initial?: { version: number; characterId: string }; signal?: AbortSignal;
+    previous?: CharacterChatSnapshot['turns'];
   } = {}) => {
-    const response = await api.getCharacterChat(id, signal);
+    const response = await api.getCharacterChat(id, signal, undefined, previous);
     if (initial && initial.version !== loadVersion.current) return response;
     if (initial && response.session.character_id !== initial.characterId) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);

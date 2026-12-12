@@ -28,6 +28,7 @@ export function useCharacterChatGeneration(
   const generation = snapshot?.generation;
   const generationStatus = generation?.status;
   const enrichmentPending = snapshot?.enrichment_pending;
+  const previous = snapshot?.turns?.length ? snapshot.turns : undefined;
 
   const clearDraft = useCallback(() => {
     setRecovery(null);
@@ -55,7 +56,7 @@ export function useCharacterChatGeneration(
     refreshSessions,
     refreshShared,
   }: {
-    reload: (sessionId: string, options: { signal: AbortSignal }) => Promise<CharacterChatSnapshot>;
+    reload: (sessionId: string, options: { signal: AbortSignal; previous?: CharacterChatSnapshot['turns'] }) => Promise<CharacterChatSnapshot>;
     refreshSessions: () => Promise<void>;
     refreshShared: () => Promise<void>;
   }) {
@@ -77,12 +78,12 @@ export function useCharacterChatGeneration(
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
     try {
       await api.sendCharacterChat(session.id, body);
-      await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS) });
+      await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
       clearDraft();
     } catch (error) {
       // The server may have saved the reply before the connection failed.
       try {
-        const response = await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS) });
+        const response = await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
         if (includesTurn(response, body.request_id)) {
           clearDraft();
           if (body.replace_turn_id) await refreshShared();
@@ -123,7 +124,7 @@ export function useCharacterChatGeneration(
     const poll = async () => {
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(STATUS_READ_TIMEOUT_MS)]);
-        const response = await api.getCharacterChat(sessionId, signal, waitingRevision);
+        const response = await api.getCharacterChat(sessionId, signal, waitingRevision, previous);
         if (controller.signal.aborted) return;
         const saved = recovering && includesTurn(response, recovering.body.request_id);
         onPoll(response, saved ? recovering.error : undefined);
@@ -163,7 +164,7 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering, waitingRevision]);
+  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering, waitingRevision, previous]);
 
   return { draft, setDraft, editing, editDraft, clearDraft, restoreDraft, watchedRequest, send };
 }

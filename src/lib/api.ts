@@ -602,10 +602,27 @@ class ApiClient {
     return this.request<CharacterChatSession>('/character-chats', { method: 'POST', body: JSON.stringify(body) });
   }
 
-  getCharacterChat(id: string, signal?: AbortSignal, waitForEnrichment?: number) {
+  async getCharacterChat(id: string, signal?: AbortSignal, waitForEnrichment?: number, previous?: CharacterChatTurn[]) {
     const query = new URLSearchParams({ include_turn_states: 'false' });
     if (waitForEnrichment !== undefined) query.set('wait_for_enrichment', String(waitForEnrichment));
-    return this.request<{ session: CharacterChatSession; turns: CharacterChatTurn[]; enrichment_pending: boolean; enrichment_retryable: boolean; generation: import('./api-contracts').CharacterChatGeneration | null }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
+    const last = previous?.at(-1);
+    if (last?.session_id === id) query.set('after_turn', last.id);
+    const response = await this.request<{
+      session: CharacterChatSession;
+      turns: CharacterChatTurn[];
+      enrichment_pending: boolean;
+      enrichment_retryable: boolean;
+      generation: import('./api-contracts').CharacterChatGeneration | null;
+      after_turn?: string;
+    }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
+    const { after_turn, ...snapshot } = response;
+    if (after_turn) {
+      if (!previous || last?.session_id !== id || last.id !== after_turn || snapshot.session.id !== id) {
+        throw new Error('会话已变化，请刷新后重试');
+      }
+      snapshot.turns = snapshot.turns.length ? previous.concat(snapshot.turns) : previous;
+    }
+    return snapshot;
   }
 
   retryChatEnrichment(id: string, revision: number) {

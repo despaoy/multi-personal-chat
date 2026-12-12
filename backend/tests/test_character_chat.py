@@ -196,6 +196,32 @@ def test_large_import_admits_creator_material_without_displacing_history_or_sour
     assert tight.messages == plain.messages
 
 
+def test_web_refresh_only_reuses_an_active_prefix_owned_by_the_reader(repo):
+    session = repo.create("1", character(repo)["id"], "测试")
+    session, first = turn(repo, session, "保留")
+    session, second = turn(repo, session, "撤回")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[repository] = lambda: repo
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+    url = f"/api/character-chats/{session['id']}"
+    params = {"include_turn_states": "false", "after_turn": first["id"]}
+    with TestClient(app) as client:
+        delta = client.get(url, params=params).json()
+        assert delta["after_turn"] == first["id"]
+        assert [row["id"] for row in delta["turns"]] == [second["id"]]
+        assert client.get(url, params={"after_turn": first["id"]}).json() == client.get(url).json()
+        params["after_turn"] = second["id"]
+        assert client.get(url, params=params).json()["turns"] == []
+        session = repo.retract("1", session["id"], second["id"], session["revision"])
+        session, replacement = turn(repo, session, "改写")
+        refreshed = client.get(url, params=params).json()
+        assert "after_turn" not in refreshed
+        assert [row["id"] for row in refreshed["turns"]] == [first["id"], replacement["id"]]
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+        assert client.get(url, params={**params, "after_turn": first["id"]}).status_code == 404
+
+
 def test_web_snapshot_omits_only_rewind_states_and_keeps_them_for_branching(repo):
     entry = character(repo)
     source = repo.create("1", entry["id"], "初识")

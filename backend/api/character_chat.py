@@ -216,6 +216,7 @@ async def get_session(
     session_id: str, request: Request, owner=Depends(account), repo=Depends(repository),
     wait_for_enrichment: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
     include_turn_states: bool = True,
+    after_turn: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
 ):
     if wait_for_enrichment is not None:
         jobs = CharacterChatEnrichmentRepository(repo.database)
@@ -228,10 +229,10 @@ async def get_session(
             if await request.is_disconnected():
                 return
             await asyncio.sleep(0.35)
-    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states)
+    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states, after_turn)
 
 
-def _session_snapshot(repo, owner, session_id, include_turn_states):
+def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
     session, turns = call(lambda: repo.snapshot(owner, session_id, include_active_states=include_turn_states))
     if not include_turn_states:
         # Inherited snapshots are still needed by branch generation, not by the web reader.
@@ -242,8 +243,16 @@ def _session_snapshot(repo, owner, session_id, include_turn_states):
     enrichment_retryable = CharacterChatEnrichmentRepository(repo.database).retryable(session)
     if repo.get(owner, session_id)["revision"] != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
-    return {"session": session, "turns": turns, "generation": generation,
-            "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
+    result = {"session": session, "turns": turns, "generation": generation,
+              "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
+    # Edits and retractions invalidate the whole suffix. Only a surviving active
+    # turn proves the compact prefix is unchanged (rewind states are mutable).
+    if after_turn and not include_turn_states:
+        for index in range(len(turns) - 1, -1, -1):
+            if turns[index]["id"] == after_turn:
+                result.update(after_turn=after_turn, turns=turns[index + 1:])
+                break
+    return result
 
 
 @router.post("/{session_id}/enrichment/retry")
