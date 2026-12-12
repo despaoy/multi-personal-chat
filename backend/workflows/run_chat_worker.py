@@ -4,7 +4,7 @@ import asyncio
 import logging
 import os
 from functools import partial
-from time import time
+from time import monotonic, time
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -31,16 +31,25 @@ async def run(database, client, task_queue, http_client_pool=None):
         complete_with_provider, database=database, http_client_pool=http_client_pool, max_reply_tokens=192,
     ))
     proactive_minute = None
+    fast_poll = read_bool(os.environ, "CHARACTER_CHAT_FAST_POLL")
+    next_maintenance = 0.0
     async with chat_vector_warmup(os.environ), Worker(
         client, task_queue=task_queue, workflows=[ChatEnrichmentWorkflow, SourceIndexWorkflow, ChatProactiveWorkflow],
         activities=[activities.enrich, activities.fail, sources.index, sources.fail, proactive.deliver],
         max_concurrent_activities=4,
     ):
         while True:
+            delay = 0.25 if fast_poll else 2
             try:
                 await dispatch_enrichment(database, client, task_queue)
             except Exception as exc:
                 logger.warning("Enrichment dispatch unavailable: %s", type(exc).__name__)
+                delay = 2
+            # Only enrichment blocks the next chat turn. Keep indexing and
+            # proactive dispatch on their normal cadence even during fast polls.
+            if monotonic() < next_maintenance:
+                await asyncio.sleep(delay)
+                continue
             if read_bool(os.environ, 'CHARACTER_SOURCE_INDEXING_ENABLED', False):
                 try:
                     await dispatch_sources(database, client, task_queue)
@@ -53,7 +62,8 @@ async def run(database, client, task_queue, http_client_pool=None):
                     proactive_minute = minute
                 except Exception as exc:
                     logger.warning("Proactive dispatch unavailable: %s", type(exc).__name__)
-            await asyncio.sleep(2)
+            next_maintenance = monotonic() + 2
+            await asyncio.sleep(delay)
 
 
 async def main():

@@ -41,6 +41,7 @@ services:
     profiles: !reset []
     environment:
       <<: *character-dev
+      CHARACTER_CHAT_FAST_POLL: "true"
       # Sweep only sessions that opted in. Web Push still requires separate keys and consent.
       CHARACTER_CHAT_PROACTIVE_ENABLED: "${CHARACTER_CHAT_PROACTIVE_ENABLED:-true}"
       TEMPORAL_ADDRESS: "${DEV_TEMPORAL_ADDRESS:?set DEV_TEMPORAL_ADDRESS for isolated Temporal}"
