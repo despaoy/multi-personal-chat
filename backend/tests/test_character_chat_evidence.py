@@ -89,6 +89,15 @@ def test_detail_disclaimer_checks_each_marked_source():
     assert [item['id'] for item in snapshot['sources']] == ['inspection']
 
 
+@pytest.mark.parametrize("quote, expected", [("送到了灯塔", True), ("送到了码头", False)])
+def test_snapshot_binds_only_the_reviewed_part_of_a_reply(quote, expected):
+    value = result([{"id": "s1", "answer_excerpt": "送到灯塔了。", "evidence_quote": quote}])
+    value.reply = "送到灯塔了。那里风很大。"
+    source, = evidence_snapshot(value)["sources"]
+    assert source.get("answer_excerpt") == ("送到灯塔了。" if expected else None)
+    assert source.get("evidence_quote") == (quote if expected else None)
+
+
 def test_snapshot_marks_truncated_text():
     value = result([{"id": "s1"}])
     value.plan.retrieval.documents = ({"id": "s1", "content": "长" * 12001},)

@@ -61,16 +61,19 @@ def evidence_snapshot(result, *, question=""):
             utterance = result.reply.strip().rstrip("。.!！")
             if not re.search(r"(?<!\w)" + re.escape(utterance) + r"(?!\w)", text):
                 continue
-        sources.append(
-            {
-                "id": identity,
-                "title": str(document.get("title") or document.get("original_title") or identity),
-                "excerpt": text[:12000],
-                "truncated": len(text) > 12000,
-                "line_start": citation.get("line_start"),
-                "line_end": citation.get("line_end"),
-            }
-        )
+        source = {
+            "id": identity,
+            "title": str(document.get("title") or document.get("original_title") or identity),
+            "excerpt": text[:12000],
+            "truncated": len(text) > 12000,
+            "line_start": citation.get("line_start"),
+            "line_end": citation.get("line_end"),
+        }
+        answer = citation.get("answer_excerpt")
+        quote = citation.get("evidence_quote")
+        if answer and quote and answer in result.reply and quote in text:
+            source.update(answer_excerpt=answer, evidence_quote=quote)
+        sources.append(source)
     snapshot = {
         "sources": sources,
         "retrieval_status": retrieval.status,
