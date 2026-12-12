@@ -154,3 +154,24 @@ def test_main_completion_rejects_cloud_before_generation(monkeypatch):
         asyncio.run(complete_with_provider(None, {'network_policy': 'local_only'}, 'test',
                                           database=None, http_client_pool=None))
     provider.async_complete.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_local_chat_checks_every_vllm_destination_before_generation(monkeypatch):
+    from inference import model_manager, vllm_client
+    from inference.generation_request import GenerationRequest
+    from services.character_chat import complete_with_provider
+
+    monkeypatch.delenv("LOCAL_MODEL_ALLOWED_ORIGINS", raising=False)
+    provider = SimpleNamespace(name="vllm", get_status=lambda: {"modelName": "fixture"})
+    manager = SimpleNamespace(get_current_provider=lambda: provider)
+    monkeypatch.setattr(model_manager, "get_model_manager", lambda **kwargs: manager)
+    client = vllm_client.VLLMClient(base_urls=["http://localhost:8001", "https://cloud.invalid"], model="fixture")
+    monkeypatch.setattr(vllm_client, "get_vllm_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(client, "generate", AsyncMock(side_effect=AssertionError("mixed pool must not receive text")))
+    with pytest.raises(LocalOnlyPolicyError):
+        await complete_with_provider(
+            GenerationRequest(message="本地对话"), {"id": "private", "network_policy": "local_only"}, "test",
+            database=SimpleNamespace(config={}), http_client_pool=None,
+        )
+    client.generate.assert_not_called()

@@ -12,17 +12,18 @@ import json
 import logging
 import os
 import time
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from typing import Any
 
 import httpx
 
-from infra.circuit_breaker import CircuitBreaker
-from infra.environment import read_positive_float, read_positive_int
 from inference.openai_protocol import ProviderResponseError, completed_chat_content
 from inference.reasoning_text import ReasoningTextFilter, strip_reasoning_text
+from infra.circuit_breaker import CircuitBreaker
+from infra.environment import read_positive_float, read_positive_int
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ class VLLMInstance:
             return True
         return False
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """返回实例统计信息"""
         return {
             "name": self.name,
@@ -146,7 +147,7 @@ class _WeightedRoundRobinBalancer:
     """加权轮询负载均衡器（Nginx 平滑加权轮询算法）"""
 
     def __init__(self) -> None:
-        self._current_weights: Dict[str, float] = {}
+        self._current_weights: dict[str, float] = {}
         self._lock = asyncio.Lock()
 
     def _calculate_dynamic_weight(self, instance: VLLMInstance) -> float:
@@ -160,7 +161,7 @@ class _WeightedRoundRobinBalancer:
         time_factor = 0.1 if avg_rt == float("inf") else 1.0 / (1.0 + avg_rt)
         return base_weight * success_factor * time_factor
 
-    async def select(self, instances: List[VLLMInstance]) -> Optional[VLLMInstance]:
+    async def select(self, instances: list[VLLMInstance]) -> VLLMInstance | None:
         """选择一个实例"""
         async with self._lock:
             for inst in instances:
@@ -171,7 +172,7 @@ class _WeightedRoundRobinBalancer:
             if total_weight <= 0:
                 return instances[0] if instances else None
 
-            best: Optional[VLLMInstance] = None
+            best: VLLMInstance | None = None
             best_weight = -1.0
 
             for inst in instances:
@@ -190,7 +191,7 @@ class _WeightedRoundRobinBalancer:
 class _LeastConnectionBalancer:
     """最少连接数负载均衡器"""
 
-    async def select(self, instances: List[VLLMInstance]) -> Optional[VLLMInstance]:
+    async def select(self, instances: list[VLLMInstance]) -> VLLMInstance | None:
         """选择当前连接数最少的实例，连接数相同时优先响应时间更短的"""
         if not instances:
             return None
@@ -229,11 +230,11 @@ class VLLMClient:
 
     def __init__(
         self,
-        base_urls: str | List[str] | None = None,
-        api_key: Optional[str] = None,
-        model: Optional[str] = None,
-        timeout: Optional[float] = None,
-        max_retries: Optional[int] = None,
+        base_urls: str | list[str] | None = None,
+        api_key: str | None = None,
+        model: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
         strategy: BalancerStrategy = BalancerStrategy.WEIGHTED_ROUND_ROBIN,
     ) -> None:
         """初始化 vLLM 客户端
@@ -250,8 +251,8 @@ class VLLMClient:
             "VLLM_BASE_URLS", os.getenv("VLLM_BASE_URL", "http://localhost:8001"),
         )
         urls = raw_urls.split(",") if isinstance(raw_urls, str) else raw_urls
-        self._base_urls = [url.strip().rstrip("/") for url in urls]
-        if not self._base_urls or any(not url for url in self._base_urls):
+        urls = [url.strip().rstrip("/") for url in urls]
+        if not urls or any(not url for url in urls):
             raise ValueError("VLLM_BASE_URLS must contain non-empty URLs")
         self._api_key: str = api_key if api_key is not None else os.getenv("VLLM_API_KEY", "")
         from app.config import get_vllm_served_model_name
@@ -266,7 +267,7 @@ class VLLMClient:
         self._max_retries = read_positive_int(settings, "VLLM_MAX_RETRIES", 3)
         self._max_concurrency = read_positive_int(settings, "VLLM_MAX_CONCURRENCY", 8)
         self._request_semaphore = asyncio.Semaphore(self._max_concurrency)
-        self._instances = [VLLMInstance(name=f"vllm-{idx}", base_url=url) for idx, url in enumerate(self._base_urls)]
+        self._instances = [VLLMInstance(name=f"vllm-{idx}", base_url=url) for idx, url in enumerate(urls)]
 
         # 初始化负载均衡器
         self._strategy = strategy
@@ -276,7 +277,7 @@ class VLLMClient:
             self._balancer = _WeightedRoundRobinBalancer()
 
         # httpx 异步客户端（懒初始化）
-        self._client: Optional[httpx.AsyncClient] = None
+        self._client: httpx.AsyncClient | None = None
         self._local_client: httpx.AsyncClient | None = None
         self._client_lock = asyncio.Lock()
 
@@ -300,6 +301,11 @@ class VLLMClient:
     # ------------------------------------------------------------------
     # httpx 客户端管理
     # ------------------------------------------------------------------
+
+    @property
+    def base_urls(self) -> tuple[str, ...]:
+        """All configured destinations, including instances that may recover during retries."""
+        return tuple(instance.base_url for instance in self._instances)
 
     async def _ensure_client(self) -> httpx.AsyncClient:
         """确保 httpx.AsyncClient 已创建"""
@@ -346,17 +352,17 @@ class VLLMClient:
     # 实例选择与健康检查
     # ------------------------------------------------------------------
 
-    async def _get_healthy_instances(self) -> List[VLLMInstance]:
+    async def _get_healthy_instances(self) -> list[VLLMInstance]:
         """获取健康的实例列表，同时尝试恢复冷却结束的实例"""
         async with self._instance_lock:
-            healthy: List[VLLMInstance] = []
+            healthy: list[VLLMInstance] = []
             for inst in self._instances:
                 inst.try_recover()
                 if inst.status == InstanceStatus.HEALTHY:
                     healthy.append(inst)
             return healthy
 
-    async def _select_instance(self) -> Optional[VLLMInstance]:
+    async def _select_instance(self) -> VLLMInstance | None:
         """通过负载均衡器选择一个健康实例"""
         healthy = await self._get_healthy_instances()
         if not healthy:
@@ -364,7 +370,7 @@ class VLLMClient:
             return None
         return await self._balancer.select(healthy)
 
-    def _build_headers(self) -> Dict[str, str]:
+    def _build_headers(self) -> dict[str, str]:
         """构建请求头"""
         headers = {"Content-Type": "application/json"}
         if self._api_key:
@@ -377,8 +383,8 @@ class VLLMClient:
 
     async def generate(
         self,
-        messages: List[Dict[str, str]],
-        lora_name: Optional[str] = None,
+        messages: list[dict[str, str]],
+        lora_name: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 2048,
         stream: bool = False,
@@ -430,8 +436,8 @@ class VLLMClient:
 
     async def _generate_non_stream(
         self,
-        messages: List[Dict[str, str]],
-        lora_name: Optional[str],
+        messages: list[dict[str, str]],
+        lora_name: str | None,
         temperature: float,
         max_tokens: int,
         top_p: float,
@@ -504,8 +510,8 @@ class VLLMClient:
 
     async def _generate_stream_with_circuit(
         self,
-        messages: List[Dict[str, str]],
-        lora_name: Optional[str],
+        messages: list[dict[str, str]],
+        lora_name: str | None,
         temperature: float,
         max_tokens: int,
         top_p: float,
@@ -527,8 +533,8 @@ class VLLMClient:
 
     async def _generate_stream(
         self,
-        messages: List[Dict[str, str]],
-        lora_name: Optional[str],
+        messages: list[dict[str, str]],
+        lora_name: str | None,
         temperature: float,
         max_tokens: int,
         top_p: float,
@@ -637,13 +643,13 @@ class VLLMClient:
     # 健康检查与状态查询
     # ------------------------------------------------------------------
 
-    async def health_check(self) -> Dict[str, Any]:
+    async def health_check(self) -> dict[str, Any]:
         """检查所有实例的健康状态
 
         Returns:
             包含每个实例健康状态和总体状态的字典
         """
-        results: Dict[str, Any] = {}
+        results: dict[str, Any] = {}
         healthy_count = 0
 
         for inst in self._instances:
@@ -780,7 +786,7 @@ class VLLMClient:
         inventories = await self._model_inventories()
         return sorted(set.intersection(*inventories) - {self._model})
 
-    def _resolve_model_name(self, lora_name: Optional[str]) -> str:
+    def _resolve_model_name(self, lora_name: str | None) -> str:
         """解析模型名称，返回 LoRA 或基础模型 ID
 
         vLLM 启动时通过 --lora-modules 注册的 LoRA 拥有独立模型 ID，
@@ -814,7 +820,7 @@ class VLLMClient:
         delay *= random.uniform(0.5, 1.5)
         return delay
 
-    async def get_stats(self) -> Dict[str, Any]:
+    async def get_stats(self) -> dict[str, Any]:
         """获取客户端统计信息
 
         Returns:
@@ -842,11 +848,9 @@ class VLLMClient:
 
 # ---------------------------------------------------------------------------
 # 模块级单例：全进程共享同一个 VLLMClient 实例
-# 此前 api/generate.py 和 bot/bot.py 各自创建独立 VLLMClient 实例，
-# 导致连接池重复创建且熔断器状态隔离。现统一为单例。
 # ---------------------------------------------------------------------------
 
-_shared_client: Optional["VLLMClient"] = None
+_shared_client: VLLMClient | None = None
 _shared_client_lock: asyncio.Lock | None = None
 _shared_client_lock_loop: asyncio.AbstractEventLoop | None = None
 
@@ -861,12 +865,8 @@ def _get_shared_client_lock() -> asyncio.Lock:
     return _shared_client_lock
 
 
-async def get_vllm_client() -> "VLLMClient":
-    """获取或创建全局共享的 VLLMClient 单例。
-
-    从环境变量读取 VLLM_BASE_URLS / VLLM_MODEL / VLLM_TIMEOUT 进行初始化。
-    所有调用方（api/generate.py、bot/bot.py）应使用此函数而非各自构造实例。
-    """
+async def get_vllm_client() -> VLLMClient:
+    """按需创建进程共享的客户端，复用连接池和熔断器。"""
     global _shared_client
     async with _get_shared_client_lock():
         if _shared_client is not None:
@@ -880,7 +880,7 @@ async def get_vllm_client() -> "VLLMClient":
         return _shared_client
 
 
-async def get_enabled_vllm_client() -> "VLLMClient | None":
+async def get_enabled_vllm_client() -> VLLMClient | None:
     """Resolve the enabled chat client without imposing HTTP error semantics."""
     from app.config import is_vllm_enabled
 

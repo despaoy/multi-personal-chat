@@ -448,7 +448,7 @@ async def complete_with_provider(
                 from inference.vllm_client import get_vllm_client
 
                 client = await get_vllm_client()
-                for endpoint in client._base_urls:
+                for endpoint in client.base_urls:
                     require_local_endpoint(session, endpoint)
 
                 async def generate_local(**kwargs):

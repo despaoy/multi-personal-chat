@@ -20,7 +20,7 @@ def isolated_vllm_environment(monkeypatch):
 ])
 def test_url_inputs_preserve_all_configured_instances(urls):
     client = vllm_client.VLLMClient(base_urls=urls, model="fiction-model")
-    assert [item.base_url for item in client._instances] == ["https://one.fixture.invalid", "https://two.fixture.invalid"]
+    assert client.base_urls == ("https://one.fixture.invalid", "https://two.fixture.invalid")
 
 
 @pytest.mark.parametrize("urls", ["", [], "https://one.fixture.invalid,,https://two.fixture.invalid"])
@@ -54,7 +54,7 @@ async def test_singleton_and_constructor_share_configuration(monkeypatch):
     try:
         client = await vllm_client.get_vllm_client()
         assert client is await vllm_client.get_vllm_client()
-        assert client._base_urls == ["https://one.fixture.invalid", "https://two.fixture.invalid"]
+        assert client.base_urls == ("https://one.fixture.invalid", "https://two.fixture.invalid")
         assert (client._timeout, client._max_retries, client._max_concurrency) == (2.5, 1, 2)
     finally:
         await vllm_client.close_shared_vllm_client()
