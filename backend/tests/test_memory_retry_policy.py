@@ -8,16 +8,16 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from repositories.character_memory import DatabaseCharacterMemoryRepository
-from services import delivery_memory as dm
-from services.character_context import CharacterContextService
-from services.turn_completion import TurnCompletionRuntime
 from test_delivery_memory import deliver, generated
 
 from character.memory_llm import MemoryEnrichmentScheduler, MemoryLlmConfig, OpenAICompatibleMemoryCompletion
 from character.models import UserScope
 from db.database import SQLiteDB
 from db.memory_claim_guard import MemoryClaimConflict
+from repositories.character_memory import DatabaseCharacterMemoryRepository
+from services import delivery_memory as dm
+from services.character_context import CharacterContextService
+from services.turn_completion import TurnCompletionRuntime
 
 
 def provider_error(kind):
@@ -287,7 +287,7 @@ async def test_explicitly_unstarted_running_execution_can_resume(delivered_memor
     rig.completion.complete.assert_awaited_once()
 
 
-async def test_never_started_queued_cancellation_refunds_and_can_resume(delivered_memory):
+async def test_never_started_queued_cancellation_refunds_and_can_resume(delivered_memory, monkeypatch):
     rig = delivered_memory
     occupied = asyncio.Event()
     release = asyncio.Event()
@@ -304,11 +304,21 @@ async def test_never_started_queued_cancellation_refunds_and_can_resume(delivere
         message=rig.body, rule_hints=[], source_message_id="occupying-source", immediate=True,
     )
     await asyncio.wait_for(occupied.wait(), 1)
+    # Let the receipt database thread run while we wait for actual admission.
+    queued = asyncio.Event()
+    schedule = rig.scheduler.schedule
+
+    def observe_admission(**kwargs):
+        accepted = schedule(**kwargs)
+        if accepted:
+            queued.set()
+        return accepted
+
+    monkeypatch.setattr(rig.scheduler, "schedule", observe_admission)
     target = asyncio.create_task(rig.step())
     try:
-        async with asyncio.timeout(1):
-            while rig.scheduler.status.queued != 1:
-                await asyncio.sleep(0)
+        await asyncio.wait_for(queued.wait(), 1)
+        assert rig.scheduler.status.queued == 1
         await rig.scheduler.shutdown(timeout=.01)
         response = await asyncio.wait_for(target, 1)
         marker = response["context"]["memory_completion"]
