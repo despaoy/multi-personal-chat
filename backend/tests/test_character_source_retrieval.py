@@ -98,7 +98,8 @@ def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_reque
     calls = []
 
     class Model:
-        def rerank(self, query, documents, top_k):
+        def rerank(self, query, documents, top_k, *, group_cpu_batches):
+            assert group_cpu_batches
             calls.append(query)
             started.set()
             assert resume.wait(timeout=5)

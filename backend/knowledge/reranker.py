@@ -73,7 +73,7 @@ class CrossEncoderReranker:
             if self.model is not None:
                 return
             logger.info(
-                f"正在加载Cross-Encoder模型: {self.config.model_name} (允许联网下载={self.config.allow_download})"
+                "正在加载Cross-Encoder模型: %s (允许联网下载=%s)", self.config.model_name, self.config.allow_download
             )
 
             from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -100,11 +100,8 @@ class CrossEncoderReranker:
             model_size = sum(p.numel() for p in model.parameters())
             model_mem = sum(p.numel() * p.element_size() for p in model.parameters()) / 1024**2
             logger.info(
-                f"Cross-Encoder模型加载完成: "
-                f"参数量={model_size:,}, "
-                f"模型大小={model_mem:.1f}MB, "
-                f"设备={self.device}, "
-                f"加载时间={load_time:.2f}s"
+                "Cross-Encoder模型加载完成: 参数量=%s, 模型大小=%.1fMB, 设备=%s, 加载时间=%.2fs",
+                format(model_size, ","), model_mem, self.device, load_time,
             )
 
             if self.config.warmup_on_init:
@@ -145,7 +142,7 @@ class CrossEncoderReranker:
         normalized = (scores_arr - min_s) / score_range
         return normalized.tolist()
 
-    def rerank(self, query: str, candidates: list[dict], top_k: int = 5) -> list[dict]:
+    def rerank(self, query: str, candidates: list[dict], top_k: int = 5, *, group_cpu_batches: bool = False) -> list[dict]:
         """对候选文档列表进行Cross-Encoder精确相关性重排。
 
         将查询与每个候选文档配对输入模型打分，支持批量推理以提升效率。
@@ -159,6 +156,7 @@ class CrossEncoderReranker:
             query: 用户查询文本
             candidates: 候选文档列表，每个文档需包含content字段
             top_k: 返回的文档数量，必须为正整数
+            group_cpu_batches: 在 CPU 上将长度相近的文本按每批最多四条分组，减少填充
 
         Returns:
             按模型分数降序排列的前top_k个文档副本，
@@ -182,12 +180,16 @@ class CrossEncoderReranker:
 
         start_time = time.time()
 
-        scores = []
+        scores = [0.0] * len(candidates)
         batch_size = self.config.batch_size
+        order = list(range(len(candidates)))
+        if group_cpu_batches and self.device == "cpu":
+            batch_size = min(batch_size, 4)
+            order.sort(key=lambda index: len(candidate_texts[index]))
 
-        for i in range(0, len(candidates), batch_size):
-            batch_end = min(i + batch_size, len(candidates))
-            batch_texts = candidate_texts[i:batch_end]
+        for i in range(0, len(order), batch_size):
+            indices = order[i:i + batch_size]
+            batch_texts = [candidate_texts[index] for index in indices]
 
             inputs = self.tokenizer(
                 [query] * len(batch_texts),
@@ -201,13 +203,15 @@ class CrossEncoderReranker:
             with torch.no_grad():
                 outputs = self.model(**inputs)
                 batch_scores = outputs.logits[:, 0].cpu().tolist()
-                scores.extend(batch_scores)
+            if len(batch_scores) != len(indices) or not all(math.isfinite(score) for score in batch_scores):
+                raise RuntimeError("CrossEncoder returned incomplete or non-finite scores")
+            # 同分时保持原始召回顺序，分组只影响模型计算。
+            for index, score in zip(indices, batch_scores):
+                scores[index] = score
 
             if self.device != "cpu" and i + batch_size < len(candidates):
                 torch.cuda.empty_cache()
 
-        if len(scores) != len(candidates) or not all(math.isfinite(score) for score in scores):
-            raise RuntimeError("CrossEncoder returned incomplete or non-finite scores")
         normalized_scores = self._normalize_scores(scores)
 
         sorted_pairs = sorted(zip(candidates, scores, normalized_scores), key=lambda x: x[1], reverse=True)
@@ -221,7 +225,7 @@ class CrossEncoderReranker:
             reranked.append(doc_copy)
 
         process_time = time.time() - start_time
-        logger.info(f"重排完成: {len(candidates)} -> {len(reranked)} 文档, 耗时={process_time:.3f}s")
+        logger.info("重排完成: %d -> %d 文档, 耗时=%.3fs", len(candidates), len(reranked), process_time)
 
         return reranked
 

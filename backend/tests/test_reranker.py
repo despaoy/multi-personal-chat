@@ -130,6 +130,19 @@ def _force_gpu(monkeypatch):
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
 
 
+def test_grouped_cpu_batches_keep_scores_and_original_tie_order(monkeypatch):
+    texts = ["甲" * n for n in (5, 1, 4, 2, 3)]
+    candidates = [{"content": text} for text in texts]
+    model = _FakeModel({texts[0]: 1.0, texts[1]: 1.0, texts[2]: 3.0})
+    _install_fake_transformers(monkeypatch, tokenizer=_FakeTokenizer(), model=model)
+    encoder = CrossEncoderReranker(RerankConfig(device="cpu"))
+    original = encoder.rerank("问题", candidates)
+    assert model.forward_calls == [texts]
+    model.forward_calls.clear()
+    assert encoder.rerank("问题", candidates, group_cpu_batches=True) == original
+    assert [[len(text) for text in batch] for batch in model.forward_calls] == [[1, 2, 3, 4], [5]]
+
+
 # ---------- 本地加载与失败传播 ----------
 
 

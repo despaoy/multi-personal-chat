@@ -35,7 +35,7 @@ def rerank_source_model(query, documents):
     try:
         from knowledge.reranker import get_reranker
 
-        return get_reranker().rerank(query, documents, top_k=len(documents))
+        return get_reranker().rerank(query, documents, top_k=len(documents), group_cpu_batches=True)
     finally:
         # Keep the slot until native inference finishes, even after a request stops waiting.
         _model_slots.release()
