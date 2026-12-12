@@ -22,8 +22,18 @@ def result(citations):
         reason="",
     )
     return SimpleNamespace(
-        plan=SimpleNamespace(retrieval=retrieval), response_citations=citations, response_mode="generated"
+        plan=SimpleNamespace(retrieval=retrieval), response_citations=citations, response_mode="generated",
+        citation_repair_status="",
     )
+
+
+@pytest.mark.parametrize("status", ["review_deadline", "review_exceeds_budget", "review_unavailable", "claims_reviewed"])
+def test_snapshot_distinguishes_unavailable_review_from_completed_review(status):
+    value = result([])
+    value.citation_repair_status = status
+    snapshot = evidence_snapshot(value)
+    assert snapshot.get("citation_review_unavailable", False) == (status != "claims_reviewed")
+    assert snapshot["sources"] == []
 
 
 def test_only_answer_used_sources_are_captured_without_private_metadata():

@@ -161,6 +161,7 @@ export interface ProactiveInboxMessage {
 }
 
 export interface CharacterChatEvidence {
+  citation_review_unavailable?: boolean;
   sources?: Array<{ id: string; title: string; excerpt: string; truncated: boolean; line_start?: number | null; line_end?: number | null }>;
   retrieval_status?: string;
   response_mode?: string;

@@ -46,6 +46,7 @@ function focusTurn(turnId: string) {
 function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
   if (!evidence) return null;
   return <div className="space-y-2 text-sm">
+    {evidence.citation_review_unavailable && <p className="text-muted-foreground">本条回答的原作出处未能核实。</p>}
     {evidence.retrieval_status === 'character_abstention' && <p className="text-muted-foreground">
       {evidence.reason === 'retrieval_unavailable' ? '本轮未能读取原作资料，可稍后重新提问。' : '本轮未取得足够的资料依据。'}
     </p>}

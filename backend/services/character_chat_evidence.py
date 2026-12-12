@@ -71,9 +71,12 @@ def evidence_snapshot(result, *, question=""):
                 "line_end": citation.get("line_end"),
             }
         )
-    return {
+    snapshot = {
         "sources": sources,
         "retrieval_status": retrieval.status,
         "response_mode": result.response_mode,
         "reason": retrieval.reason,
     }
+    if result.citation_repair_status in {"review_deadline", "review_exceeds_budget", "review_unavailable"}:
+        snapshot["citation_review_unavailable"] = True
+    return snapshot
