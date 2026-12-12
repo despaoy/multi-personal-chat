@@ -97,6 +97,7 @@ function ChatWorkspace() {
   const [deletedInboxSessions, setDeletedInboxSessions] = useState<ReadonlySet<string>>(() => new Set());
   const [sourceExcerpt, setSourceExcerpt] = useState<{ message: string; reply: string; title: string }>();
   const [branchOrigin, setBranchOrigin] = useState<string>();
+  const [pollError, setPollError] = useState('');
   const [snapshot, setSnapshot] = useState<CharacterChatSnapshot>();
   const [source, setSource] = useState('');
   const [title, setTitle] = useState('新的相遇');
@@ -155,6 +156,7 @@ function ChatWorkspace() {
 
   const applySnapshot = useCallback((response: CharacterChatSnapshot, recoveredError?: string) => {
     if (recoveredError) setError(current => current === recoveredError ? '' : current);
+    setPollError('');
     setSnapshot(response);
     const { id, revision } = response.session;
     const previous = activeChat.current;
@@ -188,8 +190,8 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send } =
-    useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onMissing });
+  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling } =
+    useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const refreshShared = useCallback(async () => {
     const result = await api.listSharedChatMemories();
@@ -584,7 +586,8 @@ function ChatWorkspace() {
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
           {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id} historyRewrite={historyRewrite} />}
           {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
-          {enrichmentPending && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
+          {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
+          {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
           {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
             <p>本轮后台整理失败，回复已保存。可以重试整理，也可以继续聊天。</p>
             <Button variant="outline" disabled={busy} onClick={() => run(async () => {

@@ -19,9 +19,10 @@ function sessionUnavailable(error: unknown) {
 
 export function useCharacterChatGeneration(
   snapshot: CharacterChatSnapshot | undefined,
-  { paused, onPoll, onMissing }: {
+  { paused, onPoll, onPollError, onMissing }: {
     paused: boolean;
     onPoll: (snapshot: CharacterChatSnapshot, recoveredError?: string) => void;
+    onPollError: (message: string) => void;
     onMissing: (sessionId: string) => void;
   },
 ) {
@@ -115,10 +116,11 @@ export function useCharacterChatGeneration(
     : generation?.status === 'running' ? generation.request_id : undefined;
 
   const recovering = recovery?.sessionId === sessionId ? recovery : null;
+  const polling = !!sessionId && (generationStatus === 'running' || !!enrichmentPending || !!recovering) && !paused;
   const waitingRevision = enrichmentPending && !recovering && generationStatus !== 'running'
     ? snapshot.session.revision : undefined;
   useEffect(() => {
-    if (!sessionId || (generationStatus !== 'running' && !enrichmentPending && !recovering) || paused) return;
+    if (!polling) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -153,7 +155,13 @@ export function useCharacterChatGeneration(
           onMissing(sessionId);
           return;
         }
-        if (sessionUnavailable(error)) {
+        const denied = sessionUnavailable(error);
+        const message = denied
+          ? '无法读取会话，请检查登录状态和访问权限。'
+          : (waitingRevision === undefined ? '暂时无法确认回复状态，请勿重复发送。' : '回复已保存，暂时无法获取整理进度。')
+            + '正在自动重试查询，也可以点击“刷新会话”。';
+        onPollError(message);
+        if (denied) {
           setRecovery(null);
           return;
         }
@@ -169,7 +177,7 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, onMissing, resetDraft, recovering, waitingRevision, previous]);
+  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send };
+  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling };
 }

@@ -254,6 +254,8 @@ test('chat polls after a transient disconnect and ignores a response after chang
   const requests = [];
   const applied = [];
   const onPoll = snapshot => applied.push(snapshot);
+  const errors = [];
+  const onPollError = message => errors.push(message);
   let finishPoll;
   const held = new Promise(resolve => { finishPoll = resolve; });
   const { useCharacterChatGeneration } = loader({
@@ -265,7 +267,7 @@ test('chat polls after a transient disconnect and ignores a response after chang
   })('src/hooks/useCharacterChatGeneration.ts');
   const running = { session: { id: 'room' }, generation: { status: 'running', request_id: 'original' } };
   function Probe({ snapshot }) {
-    useCharacterChatGeneration(snapshot, { paused: false, onPoll });
+    useCharacterChatGeneration(snapshot, { paused: false, onPoll, onPollError });
     return null;
   }
   let renderer;
@@ -276,6 +278,8 @@ test('chat polls after a transient disconnect and ignores a response after chang
     await act(async () => t.mock.timers.tick(1));
     await act(async () => t.mock.timers.tick(2999));
     assert.deepEqual(requests, ['room']);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /自动重试查询/);
     await act(async () => t.mock.timers.tick(1));
     assert.deepEqual(requests, ['room', 'room']);
     await act(async () => renderer.update(React.createElement(Probe, { snapshot: { session: { id: 'other' } } })));
