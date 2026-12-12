@@ -7,6 +7,7 @@ generation-parameter contract seen by the model.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -761,7 +762,9 @@ async def generate_character_response(
         return result
 
     request = replace(request, retrieval=prepare_answer_citations(request.retrieval))
-    plan = build_generation_request(request)
+    # Tokenizing a long transcript can take seconds. Keep the request's
+    # provider-specific counter via contextvars without blocking SSE or other chats.
+    plan = await asyncio.to_thread(build_generation_request, request)
     request = replace(
         request, retrieval=plan.retrieval, character_context=plan.character_context or request.character_context
     )
@@ -840,7 +843,7 @@ async def generate_character_response(
         refreshed = await _revalidate_context(request)
         if refreshed != request:
             request = refreshed
-            plan = build_generation_request(request)
+            plan = await asyncio.to_thread(build_generation_request, request)
     messages = [dict(message) for message in plan.messages]
     generate_text = partial(_generate_text, generate, before_model_call=request.before_model_call)
     reply = await generate_text(

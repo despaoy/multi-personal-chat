@@ -226,6 +226,34 @@ def test_latest_agreement_survives_compaction_when_summary_omits_correction(conv
     assert all("赤杉码头" not in message["content"] for message in messages)
 
 
+@pytest.mark.asyncio
+async def test_long_history_counting_keeps_request_context_off_the_event_loop(conversation):
+    from threading import get_ident
+
+    from inference.generation_request import generate_character_response
+    from inference.request_context import InferenceRequestContext, use_request_context
+
+    _, _, session, turns = conversation
+    turns[0] = {**turns[0], "message": "清点库存。" * 26000}
+    request = replace(prepare_request(session, turns, "接着聊"), context_window_tokens=1_000_000)
+    loop_thread = get_ident()
+    counted_on = []
+
+    def count(text):
+        if text == turns[0]["message"]:
+            counted_on.append(get_ident())
+        return len(text)
+
+    async def generate(**kwargs):
+        assert get_ident() == loop_thread
+        assert any(m["content"] == turns[0]["message"] for m in kwargs["messages"])
+        return "好的。"
+
+    with use_request_context(InferenceRequestContext("mock", None, count)):
+        await generate_character_response(request, generate)
+    assert counted_on and loop_thread not in counted_on
+
+
 def test_long_chat_focus_uses_admitted_turns_and_only_spare_capacity(conversation):
     _, _, session, turns = conversation
     turns[0] = {**turns[0], "message": "今晚雾桥仓排的是祁苒。"}
