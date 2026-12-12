@@ -61,7 +61,7 @@ class CharacterChatPushRepository:
         return {"id": params["id"]}
 
     def registered(self, owner, session_id):
-        self.outreach.chats.get(owner, session_id)
+        self.outreach.chats.current_revision(owner, session_id)
         return [row["id"] for row in self.db.execute_sql(
             "SELECT id FROM character_chat_push_subscriptions WHERE session_id=:session", {"session": session_id},
         )]

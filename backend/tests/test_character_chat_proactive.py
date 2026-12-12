@@ -493,6 +493,8 @@ def test_outreach_context_is_available_only_to_original_ordinary_session(proacti
     turn = asyncio.run(client.generate("owner", identity, revision=1, request_id="answer", message="继续聊"))
     branch = repo.chats.create("owner", session["character_id"], "假想分支", source_session_id=identity,
                                source_revision=2, source_turn_id=turn["id"])
+    assert repo.view("owner", identity)["available"]
+    assert not repo.view("owner", branch["id"])["available"]
     asyncio.run(client.generate("owner", branch["id"], revision=1, request_id="branch-answer", message="继续聊"))
 
 

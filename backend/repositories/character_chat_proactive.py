@@ -50,6 +50,10 @@ class CharacterChatProactiveRepository:
         self.db = database
         self.chats = CharacterChatRepository(database)
 
+    def _supports_outreach(self, owner, session_id):
+        session = self.chats.current_checkpoint(owner, session_id, include_state=False)
+        return session["mode"] != "branch"
+
     def _policy(self, session_id):
         rows = self.db.execute_sql(
             "SELECT revision,enabled,cadence_hours,timezone,quiet_start,quiet_end,last_sent_at,"
@@ -89,9 +93,10 @@ class CharacterChatProactiveRepository:
         return quotes, events
 
     def candidates(self, owner, session_id):
-        session = self.chats.get(owner, session_id)
+        if not self._supports_outreach(owner, session_id):
+            return []
         policy = self._policy(session_id)
-        if session["mode"] == "branch" or not policy["enabled"]:
+        if not policy["enabled"]:
             return []
         used_quotes, used_events = self._used_candidates(session_id, policy["timezone"])
         return [
@@ -110,14 +115,14 @@ class CharacterChatProactiveRepository:
         )
 
     def view(self, owner, session_id):
-        session = self.chats.get(owner, session_id)
+        available = self._supports_outreach(owner, session_id)
         jobs = self.db.execute_sql(
             "SELECT id,kind,topic,due_at,sent_at,content,status FROM character_chat_proactive_jobs "
             "WHERE session_id=:session AND status IN ('pending','failed','sent') "
             "ORDER BY CASE WHEN status='sent' THEN 1 ELSE 0 END, COALESCE(sent_at,due_at) DESC,id LIMIT 70",
             {"session": session_id},
         )
-        return {"policy": self._public_policy(session_id), "available": session["mode"] != "branch", "jobs": jobs}
+        return {"policy": self._public_policy(session_id), "available": available, "jobs": jobs}
 
     def recent_sent(self, owner, session_id):
         rows = self.db.execute_sql(
@@ -140,8 +145,7 @@ class CharacterChatProactiveRepository:
         )
 
     def fiction_history(self, owner, session_id, before=None, limit=20):
-        session = self.chats.get(owner, session_id)
-        if session["mode"] == "branch":
+        if not self._supports_outreach(owner, session_id):
             return {"entries": [], "next_before": None}
         params = {"session": session_id, "limit": limit + 1}
         scope = "WHERE session_id=:session AND status='sent' AND kind='fiction'"
