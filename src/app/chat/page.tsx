@@ -8,13 +8,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
+import { ChatTranscript } from '@/components/chat/ChatTranscript';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
 import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions } from '@/lib/api-contracts';
-import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory, CharacterChatEvidence } from '@/lib/api-contracts';
+import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory } from '@/lib/api-contracts';
 
 const relationshipStages = { stranger: '初识', acquaintance: '认识', familiar: '熟悉', close: '亲近' };
 const relationshipTones = { restrained: '保持克制', playful: '可以轻松接梗' };
@@ -42,32 +43,6 @@ function focusTurn(turnId: string) {
   if (details) details.open = true;
   element.scrollIntoView({ behavior: 'smooth', block: 'center' });
   element.focus({ preventScroll: true });
-}
-
-function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
-  if (!evidence) return null;
-  return <div className="space-y-2 text-sm">
-    {evidence.citation_review_unavailable && <p className="text-muted-foreground">本条回答的原作出处未能核实。</p>}
-    {evidence.retrieval_status === 'character_abstention' && <p className="text-muted-foreground">
-      {evidence.reason === 'retrieval_unavailable' ? '本轮未能读取原作资料，可稍后重新提问。' : '本轮未取得足够的资料依据。'}
-    </p>}
-    {!!evidence.sources?.length && <details className="rounded-lg border p-3">
-      <summary className="cursor-pointer">本条回答的资料出处（{evidence.sources.length}）</summary>
-      <p className="my-2 text-xs text-muted-foreground">以下保存的是回答生成时的资料片段。出处可核对，不代表模型对原文的理解一定正确。</p>
-      {evidence.sources.map((source, index) => <section key={`${source.id}-${index}`} className="mt-3 space-y-1">
-        <p className="font-medium">{source.title}</p>
-        {source.answer_excerpt && source.evidence_quote && <dl className="space-y-1">
-          <dt className="text-xs text-muted-foreground">这份资料支持的回答片段</dt>
-          <dd className="whitespace-pre-wrap break-words">{source.answer_excerpt}</dd>
-          <dt className="text-xs text-muted-foreground">对应原文</dt>
-          <dd className="whitespace-pre-wrap break-words">{source.evidence_quote}</dd>
-        </dl>}
-        {source.line_start != null && <p className="text-xs text-muted-foreground">所收录资料内第 {source.line_start}{source.line_end != null ? `—${source.line_end}` : ''} 行</p>}
-        <blockquote className="whitespace-pre-wrap break-words border-l-2 pl-3">{source.excerpt || '本条记录未保存原文片段。'}</blockquote>
-        {source.truncated && <p className="text-xs text-muted-foreground">片段较长，此处保存了部分内容。</p>}
-      </section>)}
-    </details>}
-  </div>;
 }
 
 const sourceErrors: Record<string, string> = {
@@ -122,6 +97,7 @@ function ChatWorkspace() {
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryEditing, setMemoryEditing] = useState<string>();
   const memoryInput = useRef<HTMLTextAreaElement>(null);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
   // Polling may advance the relationship while the user edits a different field.
   const [stageDraft, setStageDraft] = useState<CharacterChatSession['state']['relationship']['stage']>();
   const [summaryDraft, setSummaryDraft] = useState<string>();
@@ -308,7 +284,7 @@ function ChatWorkspace() {
     }).catch(error => { if (version === loadVersion.current) setError(String(error)); });
   }, [characterId, resetDraft, open]);
 
-  async function run(operation: () => Promise<void>) {
+  const run = useCallback(async (operation: () => Promise<void>) => {
     setBusy(true);
     setError('');
     try { await operation(); }
@@ -318,7 +294,28 @@ function ChatWorkspace() {
         : error instanceof Error ? error.message : String(error));
     }
     finally { setBusy(false); }
-  }
+  }, []);
+
+  const startBranch = useCallback((turnId: string) => {
+    setBranchTurn(turnId);
+    setHypothesis('');
+  }, []);
+
+  const editTurn = useCallback((message: string, turnId: string) => {
+    resetDraft(message, turnId);
+    messageInput.current?.focus();
+  }, [resetDraft]);
+
+  const retractTurn = useCallback((turnId: string) => {
+    if (!session || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
+    void run(async () => {
+      await api.retractCharacterChat(session.id, turnId, session.revision);
+      await open(session.id);
+      await refreshSessions(characterId);
+      await refreshShared();
+      resetDraft();
+    });
+  }, [session, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
 
   function clearDeletionPreview() {
     setDeletionPreview(undefined);
@@ -574,6 +571,7 @@ function ChatWorkspace() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-medium">{session.title}</h2>
             <p className="text-sm text-muted-foreground">{session.network_policy === 'local_only' ? '仅使用本地模型 · 未配置本地辅助模型时，记忆、关系和摘要需手动管理' : '允许使用已配置的云端模型'}</p>
+            {turns.length > 0 && <Button disabled={busy} variant="outline" onClick={() => messageInput.current?.focus()}>跳到输入框</Button>}
             <Button disabled={busy} variant="outline" onClick={() => void run(async () => { await open(session.id); await refreshSessions(characterId); })}>刷新会话</Button>
             {session.mode === 'branch' && session.source_turn_id && <Button disabled={busy} variant="outline"
               onClick={() => { if (session.source_turn_id) focusTurn(session.source_turn_id); }}>查看分支起点</Button>}
@@ -732,34 +730,8 @@ function ChatWorkspace() {
             <p className="whitespace-pre-wrap">角色：{sourceExcerpt.reply}</p>
             <Button variant="ghost" onClick={() => setSourceExcerpt(undefined)}>关闭来源预览</Button>
           </aside>}
-          <div className="space-y-4" aria-label="聊天记录">
-            <p className="whitespace-pre-wrap rounded-lg bg-muted p-4">{session.character.settings.greeting}</p>
-            {session.baseline.history.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer">继承的对话经历</summary>
-              {session.baseline.history.map((turn, index) => <div key={`${turn.id}-${index}`} id={`turn-${turn.id}`} tabIndex={-1} className="mt-3 space-y-2 whitespace-pre-wrap text-sm focus:outline focus:outline-2 focus:outline-ring">
-                <p>你：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
-                  ? `角色（旧设定版本 ${turn.character_revision}）` : session.character.settings.name}：{turn.reply}</p>
-                <AnswerSources evidence={turn.evidence} />
-                {turn.character_revision !== undefined && <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setBranchTurn(turn.id); setHypothesis(''); }}>从这里创建分支</Button>}
-              </div>)}
-            </details>}
-            {turns.map(turn => <article key={turn.id} id={`turn-${turn.id}`} tabIndex={-1} className="space-y-3 rounded-xl border p-4 focus:outline focus:outline-2 focus:outline-ring">
-              <p className="whitespace-pre-wrap"><span className="font-medium">你</span><br />{turn.message}</p>
-              <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
-              <AnswerSources evidence={turn.evidence} />
-              <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => resetDraft(turn.message, turn.id)}>编辑</Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-                  if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
-                  void run(async () => {
-                    await api.retractCharacterChat(session.id, turn.id, session.revision);
-                    await open(session.id); await refreshSessions(characterId); await refreshShared();
-                    resetDraft();
-                  });
-                }}>从此处撤回</Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setBranchTurn(turn.id); setHypothesis(''); }}>创建分支</Button>
-              </div>
-            </article>)}
-          </div>
+          <ChatTranscript session={session} turns={turns} busy={busy}
+            onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
           {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onSubmit={event => {
             event.preventDefault();
             const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();
@@ -772,7 +744,7 @@ function ChatWorkspace() {
             <Label htmlFor="branch-title">分支名称（可选）</Label>
             <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle} />
             <Label htmlFor="chat-hypothesis">这个分支有什么不同？</Label>
-            <textarea id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
+            <textarea autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
           </form>}
           <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
@@ -781,7 +753,7 @@ function ChatWorkspace() {
           }}>
             <Label htmlFor="chat-message">{editing ? '编辑消息并替换后续走向' : '发送消息'}</Label>
             {editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
-            <textarea id="chat-message" required maxLength={8000} disabled={busy} rows={4} className="w-full rounded-md border bg-background p-3" value={draft} onChange={event => setDraft(event.target.value)} />
+            <textarea ref={messageInput} id="chat-message" required maxLength={8000} disabled={busy} rows={4} className="w-full rounded-md border bg-background p-3" value={draft} onChange={event => setDraft(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy || !canSend}>{busy ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
               {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => resetDraft()}>取消编辑</Button>}
             </div>

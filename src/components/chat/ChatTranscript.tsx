@@ -1,0 +1,65 @@
+import { memo } from 'react';
+import { Button } from '@/components/ui/button';
+import type { CharacterChatEvidence, CharacterChatSession, CharacterChatTurn } from '@/lib/api-contracts';
+
+function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
+  if (!evidence) return null;
+  return <div className="space-y-2 text-sm">
+    {evidence.citation_review_unavailable && <p className="text-muted-foreground">本条回答的原作出处未能核实。</p>}
+    {evidence.retrieval_status === 'character_abstention' && <p className="text-muted-foreground">
+      {evidence.reason === 'retrieval_unavailable' ? '本轮未能读取原作资料，可稍后重新提问。' : '本轮未取得足够的资料依据。'}
+    </p>}
+    {!!evidence.sources?.length && <details className="rounded-lg border p-3">
+      <summary className="cursor-pointer">本条回答的资料出处（{evidence.sources.length}）</summary>
+      <p className="my-2 text-xs text-muted-foreground">以下保存的是回答生成时的资料片段。出处可核对，不代表模型对原文的理解一定正确。</p>
+      {evidence.sources.map((source, index) => <section key={`${source.id}-${index}`} className="mt-3 space-y-1">
+        <p className="font-medium">{source.title}</p>
+        {source.answer_excerpt && source.evidence_quote && <dl className="space-y-1">
+          <dt className="text-xs text-muted-foreground">这份资料支持的回答片段</dt>
+          <dd className="whitespace-pre-wrap break-words">{source.answer_excerpt}</dd>
+          <dt className="text-xs text-muted-foreground">对应原文</dt>
+          <dd className="whitespace-pre-wrap break-words">{source.evidence_quote}</dd>
+        </dl>}
+        {source.line_start != null && <p className="text-xs text-muted-foreground">所收录资料内第 {source.line_start}{source.line_end != null ? `—${source.line_end}` : ''} 行</p>}
+        <blockquote className="whitespace-pre-wrap break-words border-l-2 pl-3">{source.excerpt || '本条记录未保存原文片段。'}</blockquote>
+        {source.truncated && <p className="text-xs text-muted-foreground">片段较长，此处保存了部分内容。</p>}
+      </section>)}
+    </details>}
+  </div>;
+}
+
+type ChatTranscriptProps = {
+  session: CharacterChatSession;
+  turns: CharacterChatTurn[];
+  busy: boolean;
+  onBranch: (turnId: string) => void;
+  onEdit: (message: string, turnId: string) => void;
+  onRetract: (turnId: string) => void;
+};
+
+// Draft changes should not render the entire conversation on every keystroke.
+export const ChatTranscript = memo(function ChatTranscript({
+  session, turns, busy, onBranch, onEdit, onRetract,
+}: ChatTranscriptProps) {
+  return <div className="space-y-4" aria-label="聊天记录">
+    <p className="whitespace-pre-wrap rounded-lg bg-muted p-4">{session.character.settings.greeting}</p>
+    {session.baseline.history.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer">继承的对话经历</summary>
+      {session.baseline.history.map((turn, index) => <div key={`${turn.id}-${index}`} id={`turn-${turn.id}`} tabIndex={-1} className="mt-3 space-y-2 whitespace-pre-wrap text-sm focus:outline focus:outline-2 focus:outline-ring">
+        <p>你：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
+          ? `角色（旧设定版本 ${turn.character_revision}）` : session.character.settings.name}：{turn.reply}</p>
+        <AnswerSources evidence={turn.evidence} />
+        {turn.character_revision !== undefined && <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>从这里创建分支</Button>}
+      </div>)}
+    </details>}
+    {turns.map(turn => <article key={turn.id} id={`turn-${turn.id}`} tabIndex={-1} className="space-y-3 rounded-xl border p-4 focus:outline focus:outline-2 focus:outline-ring">
+      <p className="whitespace-pre-wrap"><span className="font-medium">你</span><br />{turn.message}</p>
+      <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
+      <AnswerSources evidence={turn.evidence} />
+      <div className="flex flex-wrap gap-2">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(turn.message, turn.id)}>编辑</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRetract(turn.id)}>从此处撤回</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>创建分支</Button>
+      </div>
+    </article>)}
+  </div>;
+});
