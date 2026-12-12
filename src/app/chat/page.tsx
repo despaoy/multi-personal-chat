@@ -212,6 +212,7 @@ function ChatWorkspace() {
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
+    setSource('');
     setNewSession(false);
     setBranchTurn(undefined);
     return response;
@@ -539,7 +540,7 @@ function ChatWorkspace() {
             {session.mode === 'branch' && session.source_session_id && <Button disabled={busy} variant="outline"
               onClick={() => void run(() => returnToBranchSource(session))}>返回来源会话</Button>}
             {session.mode !== 'branch' && <Button disabled={busy} variant="outline" onClick={() => {
-              setSource(session.id); setAcceptChange(false); setSourceSelection('default'); setNewSession(true);
+              setSource(session.id); setNewSession(true);
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}

@@ -290,7 +290,7 @@ test('chat polls after a transient disconnect and ignores a response after chang
 
 test('continuation binds a new source edition only after user selection', async () => {
   const originalWindow = globalThis.window;
-  globalThis.window = { location: { search: '' } };
+  globalThis.window = { location: new URL('https://chat.example.invalid/chat'), history: { replaceState() {} } };
   const source = { id: 'old', character_id: character.id, title: '旧会话', revision: 3, mode: 'initial' };
   const result = {
     id: 'new-session', character, baseline: { history: [] },
@@ -310,7 +310,7 @@ test('continuation binds a new source edition only after user selection', async 
       submissions.push(body);
       return submissions.length === 1 ? Promise.reject(new Error('模拟刷新前的失败')) : result;
     },
-    getCharacterChat: async () => ({ session: result, turns: [] }),
+    getCharacterChat: async id => ({ session: { ...result, ...source, id }, turns: [] }),
     getCharacterProactive: async () => ({
       available: true, policy: { revision: 0, enabled: false, cadence_hours: 48, timezone: 'UTC', quiet_start: 1320, quiet_end: 480 },
       jobs: [],
@@ -330,6 +330,15 @@ test('continuation binds a new source edition only after user selection', async 
     await act(async () => option.findByType('input').props.onChange({ target: { checked: true } }));
     await submit();
     assert.equal(submissions[1].source_corpus_id, 'new-source');
+
+    // Reopening the same source must read its new revision and discard the prior form.
+    source.revision++;
+    const list = renderer.root.findByProps({ 'aria-label': '会话列表' });
+    await act(async () => list.findByType('button').props.onClick());
+    await click(renderer, '延续此会话');
+    await submit();
+    assert.equal(submissions[2].source_revision, source.revision);
+    assert.equal(submissions[2].source_corpus_id, undefined);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = originalWindow;
