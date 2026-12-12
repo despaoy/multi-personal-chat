@@ -260,3 +260,26 @@ def test_web_push_encrypts_generic_payload_and_disallows_redirects(monkeypatch):
     assert calls == [endpoint]
     with _PushSession() as session, pytest.raises(ValueError):
         session.post("https://127.0.0.1/private")
+
+
+@pytest.mark.parametrize("proxy", ["", "http://proxy.test:8080", "https://proxy.test"])
+def test_push_transport_only_uses_explicit_proxy(monkeypatch, proxy):
+    monkeypatch.setenv("HTTPS_PROXY", "http://ambient.test:8123")
+    monkeypatch.setenv("CHARACTER_WEB_PUSH_PROXY", proxy)
+    calls = []
+
+    def capture(client, request, **kwargs):
+        assert kwargs["verify"] is True
+        calls.append(dict(kwargs["proxies"]))
+
+    monkeypatch.setattr(requests.Session, "send", capture)
+    with _PushSession() as session:
+        session.post("https://fcm.googleapis.com/fcm/send/fixture")
+    assert calls == [{"https": proxy} if proxy else {}]
+
+
+@pytest.mark.parametrize("proxy", ["proxy.test", "http://proxy.test:bad", "https://proxy.test/path"])
+def test_invalid_push_proxy_never_falls_back_to_direct(monkeypatch, proxy):
+    monkeypatch.setenv("CHARACTER_WEB_PUSH_PROXY", proxy)
+    with pytest.raises(ValueError, match="^Invalid CHARACTER_WEB_PUSH_PROXY$"):
+        _PushSession()

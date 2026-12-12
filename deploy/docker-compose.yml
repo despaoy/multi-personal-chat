@@ -180,6 +180,7 @@ services:
     command: ["python", "-m", "workflows.run_chat_worker"]
     environment:
       <<: *backend-environment
+      CHARACTER_WEB_PUSH_PROXY: "${CHARACTER_WEB_PUSH_PROXY:-}"
       TEMPORAL_ADDRESS: "${TEMPORAL_ADDRESS:-temporal:7233}"
       TEMPORAL_NAMESPACE: "${TEMPORAL_NAMESPACE:-default}"
       TEMPORAL_CHAT_TASK_QUEUE: "${TEMPORAL_CHAT_TASK_QUEUE:-character-chat-enrichment}"

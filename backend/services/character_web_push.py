@@ -102,6 +102,17 @@ class _PushSession(requests.Session):
     def __init__(self):
         super().__init__()
         self.trust_env = False
+        proxy = os.getenv("CHARACTER_WEB_PUSH_PROXY", "").strip()
+        if proxy:
+            try:
+                url = urlsplit(proxy)
+                if (url.scheme not in {"http", "https"} or not url.hostname or url.port == 0
+                        or url.path not in {"", "/"} or url.query or url.fragment
+                        or any(char.isspace() for char in proxy)):
+                    raise ValueError
+            except ValueError:
+                raise ValueError("Invalid CHARACTER_WEB_PUSH_PROXY") from None
+            self.proxies["https"] = proxy
 
     def request(self, method, url, **kwargs):
         validate_endpoint(url)
