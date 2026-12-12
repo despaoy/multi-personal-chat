@@ -6,8 +6,23 @@ import type { CharacterChatSession } from '@/lib/api-contracts';
 type Memory = CharacterChatSession['state']['memories'][number];
 const filters = { all: '全部', pending: '待确认', confirmed: '已确认' };
 
-function isPreference(memory: Memory) {
-  return memory.fact_kind === 'like' || memory.fact_kind === 'dislike';
+function preferenceLabel(memory: Memory) {
+  if (memory.fact_kind === 'like' || memory.fact_kind === 'dislike') return ' · 喜好';
+  if (memory.fact_kind !== 'other_user_fact') return;
+  const frequency = memory.qualifiers?.frequency;
+  if ((memory.origin === 'conversation' && memory.memory_key?.startsWith('fact_habit_')) ||
+    (frequency && memory.content.includes(frequency))) return ' · 习惯';
+}
+
+function displayText({ content, evidence, qualifiers }: Memory) {
+  // Keep edits and confirmation payloads intact. Hide only a repeated, source-backed annotation.
+  if (!evidence || !qualifiers) return content;
+  const entries = Object.entries(qualifiers);
+  if (!entries.length || !entries.every(([, value]) => evidence.includes(value))) return content;
+  const suffix = `（${entries.map(([key, value]) => `${key}=${value}`).join('；')}）`;
+  if (!content.endsWith(suffix)) return content;
+  const text = content.slice(0, -suffix.length);
+  return text.includes(evidence) ? text.replace(/[，,]$/, '') : content;
 }
 
 export function eventExcerpt(memory: Memory) {
@@ -22,7 +37,7 @@ export function MemoryContent({ memory }: { memory: Memory }) {
   const excerpt = eventExcerpt(memory);
   return <span className="whitespace-pre-wrap break-words">
     {excerpt && <strong className="block">原文片段「{excerpt}」</strong>}
-    {memory.content}
+    {displayText(memory)}
   </span>;
 }
 
@@ -35,7 +50,7 @@ export function MemoryList({ memories, children }: {
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
   const matches = memories.filter(memory =>
-    (!preferencesOnly || isPreference(memory)) &&
+    (!preferencesOnly || preferenceLabel(memory)) &&
     (!query || memory.content.toLowerCase().includes(query) || memory.evidence?.toLowerCase().includes(query))
   );
   const visible = status === 'all' ? matches : matches.filter(memory => memory.status === status);
@@ -53,7 +68,7 @@ export function MemoryList({ memories, children }: {
       )}
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={preferencesOnly} onChange={event => setPreferencesOnly(event.target.checked)} />
-        只看标为喜好的记忆
+        只看喜好和习惯
       </label>
     </div>
     {!visible.length && <p role="status" className="text-sm text-muted-foreground">没有符合条件的记忆。</p>}
@@ -61,7 +76,7 @@ export function MemoryList({ memories, children }: {
       {visible.map(memory => <li key={memory.id} className="space-y-1 rounded-md border p-3">
         <p className="text-xs text-muted-foreground">
           {filters[memory.status]} · {memory.origin === 'shared' ? '共享带入' : memory.origin === 'user' ? '手动记录' : '对话提取'}
-          {isPreference(memory) && ' · 喜好'}
+          {preferenceLabel(memory)}
           {memory.fact_kind === 'shared_event' && ' · 经历或计划'}
           {memory.fact_kind === 'promise' && ' · 约定'}
         </p>

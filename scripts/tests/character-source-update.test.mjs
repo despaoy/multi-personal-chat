@@ -187,6 +187,28 @@ async function choices(renderer) {
 }
 async function unmount(renderer) { await act(async () => renderer.unmount()); }
 
+test('habit filtering includes verified and proposed habits without repeating grounded qualifiers', async () => {
+  const { MemoryList } = loader({})('src/components/chat/MemoryList.tsx');
+  const base = { origin: 'conversation', status: 'pending', fact_kind: 'other_user_fact' };
+  const memories = [
+    { ...base, id: 'coffee', status: 'confirmed', memory_key: 'fact_habit_喝_咖啡', content: '用户平时不喝咖啡' },
+    { ...base, id: 'food', evidence: '我平时只吃素食。', qualifiers: { frequency: '我平时只吃素食' },
+      content: '用户明确提到：我平时只吃素食。（frequency=我平时只吃素食）' },
+    { ...base, id: 'tea', evidence: '今天不喝茶，晚上要早睡。', qualifiers: { time: '今天不喝茶', condition: '晚上要早睡' },
+      content: '用户明确提到：今天不喝茶，晚上要早睡。（time=今天不喝茶；condition=晚上要早睡）' },
+    { ...base, id: 'note', origin: 'user', memory_key: 'fact_habit_喝_茶', evidence: '我平时喝茶',
+      content: '手写标注（time=周日）', qualifiers: { time: '周日' } },
+  ];
+  let renderer;
+  await act(async () => { renderer = create(React.createElement(MemoryList, { memories }, () => null)); });
+  const rows = () => renderer.root.findAllByType('li').map(text);
+  assert.equal(rows()[2], '待确认 · 对话提取用户明确提到：今天不喝茶，晚上要早睡。');
+  assert.match(rows()[3], /手写标注（time=周日）/);
+  await act(async () => renderer.root.findByProps({ type: 'checkbox' }).props.onChange({ target: { checked: true } }));
+  assert.deepEqual(rows(), ['已确认 · 对话提取 · 习惯用户平时不喝咖啡', '待确认 · 对话提取 · 习惯用户明确提到：我平时只吃素食。']);
+  await unmount(renderer);
+});
+
 test('event excerpts distinguish two records without relabeling corrected or shared text', async () => {
   const { MemoryList } = loader({})('src/components/chat/MemoryList.tsx');
   const evidence = '包在“星砂柜”。下周再来。';

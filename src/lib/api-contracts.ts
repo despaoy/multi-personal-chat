@@ -187,6 +187,7 @@ interface CharacterChatMemory {
   content: string;
   memory_key?: string;
   fact_kind?: string;
+  qualifiers?: Record<string, string>;
   status: 'confirmed' | 'pending';
   origin: string;
   source_session_id: string;
