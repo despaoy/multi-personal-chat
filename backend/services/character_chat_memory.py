@@ -19,6 +19,13 @@ from services.character_chat_policy import is_local_only, local_endpoint_allowed
 
 logger = logging.getLogger(__name__)
 
+_SESSION_INSTRUCTIONS = (
+    "\n本次只收到用户发言，没有角色的答复。向角色征求同意的邀请、提议及其中的分工尚未成立，"
+    "保留在对话里，不提取为长期记忆。与邀请无关的本人明确陈述仍单独判断。"
+    '只有邀请时返回 {"memories":[]}。用户明确陈述已达成的约定或自己的计划时，'
+    "value 只取原文中一段连续的短语，不拼接时间、地点和行动。"
+)
+
 _EXPLICIT_HABIT = re.compile(
     r"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向)(?:不)?"
     r"(?P<action>喝|吃|用|买|选)(?P<subject>[\w]{1,20}))[。.!！]?"
@@ -81,6 +88,7 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
             context_window_tokens=config.context_window_tokens,
             scope_authorization=authorization,
             unkeyed_as_read_only=True,
+            session_instructions=_SESSION_INSTRUCTIONS,
         )
         async with asyncio.timeout(config.timeout_seconds):
             if database is None:

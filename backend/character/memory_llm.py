@@ -1417,6 +1417,7 @@ def build_memory_llm_messages(
     erasure_records: tuple[dict[str, Any], ...] | None = None,
     memory_version_context: tuple[dict[str, Any], ...] = (),
     unkeyed_as_read_only: bool = False,
+    session_instructions: str = "",
 ) -> list[dict[str, str]]:
     reference_time = observation_clock(observed_at)
     if not context_window_tokens and len(message) > max_input_chars:
@@ -1487,7 +1488,7 @@ def build_memory_llm_messages(
         payload["partial_erasure_authorization"] = partial.model_constraints(
             source_candidates_available=bool(source_erasure_candidates)
         )
-    instruction = _SYSTEM_PROMPT
+    instruction = _SYSTEM_PROMPT + session_instructions
     if read_only:
         payload["read_only_memories"] = read_only
         instruction += (
