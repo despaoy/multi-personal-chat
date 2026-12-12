@@ -212,7 +212,25 @@ def proactive_inbox(owner=Depends(account), repo=Depends(repository)):
 
 
 @router.get("/{session_id}")
-def get_session(session_id: str, owner=Depends(account), repo=Depends(repository)):
+async def get_session(
+    session_id: str, request: Request, owner=Depends(account), repo=Depends(repository),
+    wait_for_enrichment: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+):
+    if wait_for_enrichment is not None:
+        jobs = CharacterChatEnrichmentRepository(repo.database)
+        # Wait only for this owner's observed revision. Never hold a DB connection
+        # across sleeps or rebuild the entire transcript for each status check.
+        deadline = asyncio.get_running_loop().time() + 4
+        while asyncio.get_running_loop().time() < deadline:
+            if not await asyncio.to_thread(jobs.pending_revision, owner, session_id, wait_for_enrichment):
+                break
+            if await request.is_disconnected():
+                return
+            await asyncio.sleep(0.35)
+    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id)
+
+
+def _session_snapshot(repo, owner, session_id):
     session, turns = call(repo.snapshot, owner, session_id)
     generation = call(CharacterChatGenerationRepository(repo.database).pending, owner, session_id)
     enrichment_pending = CharacterChatEnrichmentRepository(repo.database).is_pending(session)

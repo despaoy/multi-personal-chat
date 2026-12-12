@@ -20,10 +20,15 @@ class CharacterChatEnrichmentRepository:
         )
 
     def is_pending(self, session):
+        return self.pending_revision(session["owner_user_id"], session["id"], session["revision"])
+
+    def pending_revision(self, owner, session_id, revision):
         return bool(self.database.execute_sql(
-            "SELECT turn_id FROM character_chat_enrichment_jobs WHERE session_id=:session "
-            "AND expected_revision=:revision AND status IN ('pending','submitted') LIMIT 1",
-            {"session": session["id"], "revision": session["revision"]},
+            "SELECT j.turn_id FROM character_chat_enrichment_jobs j "
+            "JOIN character_chat_sessions s ON s.id=j.session_id AND s.revision=j.expected_revision "
+            "WHERE s.owner_user_id=:owner AND s.id=:session AND s.revision=:revision "
+            "AND j.status IN ('pending','submitted') LIMIT 1",
+            {"owner": owner, "session": session_id, "revision": revision},
         ))
 
     def load(self, turn_id, expected_revision=None):

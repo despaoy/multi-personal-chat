@@ -114,6 +114,8 @@ export function useCharacterChatGeneration(
     : generation?.status === 'running' ? generation.request_id : undefined;
 
   const recovering = recovery?.sessionId === sessionId ? recovery : null;
+  const waitingRevision = enrichmentPending && !recovering && generationStatus !== 'running'
+    ? snapshot.session.revision : undefined;
   useEffect(() => {
     if (!sessionId || (generationStatus !== 'running' && !enrichmentPending && !recovering) || paused) return;
     const controller = new AbortController();
@@ -121,7 +123,7 @@ export function useCharacterChatGeneration(
     const poll = async () => {
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(STATUS_READ_TIMEOUT_MS)]);
-        const response = await api.getCharacterChat(sessionId, signal);
+        const response = await api.getCharacterChat(sessionId, signal, waitingRevision);
         if (controller.signal.aborted) return;
         const saved = recovering && includesTurn(response, recovering.body.request_id);
         onPoll(response, saved ? recovering.error : undefined);
@@ -139,6 +141,10 @@ export function useCharacterChatGeneration(
           return;
         }
         if (!recovering && response.generation?.status !== 'running' && !response.enrichment_pending) return;
+        if (waitingRevision !== undefined && response.enrichment_pending) {
+          timer = setTimeout(poll, 500);
+          return;
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
@@ -152,12 +158,12 @@ export function useCharacterChatGeneration(
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
     };
-    timer = setTimeout(poll, 1500);
+    timer = setTimeout(poll, waitingRevision === undefined ? 1500 : 500);
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering]);
+  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering, waitingRevision]);
 
   return { draft, setDraft, editing, editDraft, clearDraft, restoreDraft, watchedRequest, send };
 }

@@ -24,6 +24,41 @@ from repositories.character_library import CharacterNotFoundError
 from services.character_chat import CharacterChatService, prepare_request
 
 
+def test_enrichment_wait_reads_only_the_current_owners_revision(repo, monkeypatch):
+    from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+
+    session = repo.create("1", character(repo)["id"], "等待整理")
+    turn = repo.commit_turn(session, "request", "你好", "已保存", "test", enqueue_enrichment=True)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[repository] = lambda: repo
+    url = f"/api/character-chats/{session['id']}"
+    checks = []
+    pending = CharacterChatEnrichmentRepository.pending_revision
+
+    def finish_during_wait(jobs, owner, session_id, revision):
+        result = pending(jobs, owner, session_id, revision)
+        checks.append((owner, revision, result))
+        if result and revision == 2 and len(checks) == 1:
+            assert jobs.fail(turn["id"], revision) == "failed"
+        return result
+
+    monkeypatch.setattr(CharacterChatEnrichmentRepository, "pending_revision", finish_during_wait)
+    with TestClient(app) as client:
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+        assert client.get(url, params={"wait_for_enrichment": 2}).status_code == 404
+        assert checks == [("2", 2, False)]
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+        checks.clear()
+        assert client.get(url, params={"wait_for_enrichment": 1}).json()["enrichment_pending"]
+        assert checks[0] == ("1", 1, False)
+        checks.clear()
+        result = client.get(url, params={"wait_for_enrichment": 2}).json()
+        assert checks[:2] == [("1", 2, True), ("1", 2, False)]
+        assert result["session"]["revision"] == 3 and result["enrichment_retryable"]
+        assert not result["enrichment_pending"] and len(result["turns"]) == 1
+
+
 def test_enrichment_retry_http_ownership_and_revision(repo):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
