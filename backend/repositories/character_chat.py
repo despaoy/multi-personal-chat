@@ -142,6 +142,7 @@ class CharacterChatRepository:
         for row in rows:
             baseline = json.loads(row["baseline_json"])
             parents = {row["source_session_id"], *origins[row["id"]]}
+            parents.update(baseline.get("relationship_lineage", ()))
             for ancestry in baseline.get("shared_memory_lineage", {}).values():
                 parents.update(ancestry)
             states = [json.loads(row["state_json"]), baseline.get("state", {})]
@@ -450,6 +451,9 @@ class CharacterChatRepository:
         session_id, now = uuid.uuid4().hex, timestamp()
         shared_lineage = {}
         if source_session_id:
+            # A relationship can outlive both the transcript and an intermediate session.
+            if state["relationship"] != initial_state()["relationship"] or state.get("relationship_proposal"):
+                baseline["relationship_lineage"] = [*source["baseline"].get("relationship_lineage", ()), source_session_id]
             retained_ids = {memory.get("id") for memory in state["memories"] if isinstance(memory, dict)}
             shared_lineage = {
                 identity: ancestry for identity, ancestry in source["baseline"].get("shared_memory_lineage", {}).items()

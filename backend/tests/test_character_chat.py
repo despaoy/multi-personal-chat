@@ -468,6 +468,22 @@ def test_deletion_preview_finds_memory_only_continuation_after_intermediate_dele
     assert [item["id"] for item in preview["related"]] == [retained["id"]]
 
 
+def test_deletion_preview_keeps_relationship_only_copies_across_deleted_sessions(repo):
+    entry = character(repo)
+    original = repo.create("1", entry["id"], "原会话")
+    original = repo.update_relationship("1", original["id"], original["revision"], "close", "共同保管钥匙")
+    middle = repo.create("1", entry["id"], "中间会话", source_session_id=original["id"],
+                         source_revision=original["revision"], inherit_history=False)
+    source = dict(source_session_id=middle["id"], source_revision=middle["revision"], inherit_history=False)
+    full = repo.create("1", entry["id"], "只带入关系", **source)
+    settings = repo.create("1", entry["id"], "只带入相处设置", relationship_settings_only=True, **source)
+    fresh = repo.create("1", entry["id"], "重置关系", reset_relationship=True, **source)
+    repo.delete_sessions("1", [middle])
+    assert {item["id"] for item in repo.preview_deletion("1", [original])["related"]} == {full["id"], settings["id"]}
+    repo.delete_sessions("1", [original])
+    assert {item["id"] for item in repo.list("1")} == {full["id"], settings["id"], fresh["id"]}
+
+
 def test_deletion_preview_keeps_provenance_across_removed_intermediate_copies(repo):
     owner = "1"
     characters = [
