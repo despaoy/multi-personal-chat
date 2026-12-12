@@ -192,7 +192,9 @@ def test_postgres_proactive_delivery_respects_session_consent_and_is_idempotent(
     for number in (1, 2):
         send_at = due + number * 86400
         repo.schedule(owner, identity, 2, f"fiction-{number}", "fiction", f"scene-{number}", send_at, now=due)
-        assert repo.deliver_due(now=send_at) == 1
+        assert repo.deliver_due(now=send_at) == 0
+        claim = repo.claim_fiction(now=send_at)
+        assert repo.finish_fiction(claim, f"story-{number}", now=send_at)
     page = repo.fiction_history(owner, identity, limit=1)
     assert page["next_before"] == "fiction-2"
     earlier = repo.fiction_history(owner, identity, before=page["next_before"], limit=1)

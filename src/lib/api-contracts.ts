@@ -147,7 +147,7 @@ export interface CharacterProactiveState {
     due_at: number;
     sent_at: number | null;
     content: string | null;
-    status: 'pending' | 'sent';
+    status: 'pending' | 'failed' | 'sent';
   }[];
 }
 

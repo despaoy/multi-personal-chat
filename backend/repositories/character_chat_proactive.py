@@ -26,7 +26,6 @@ FICTION_LABEL = "【角色虚构日常】"
 _TEXT = {
     "follow_up": "上次说到「{topic}」，如果你想继续，我还在听。",
     "event": "你之前提过「{topic}」。如果愿意聊，后来怎么样了？",
-    "fiction": FICTION_LABEL + "今天翻开旧日记，想到「{topic}」。下次见面时想听听你的想法。",
 }
 _FICTION_LEASE_SECONDS = 90
 
@@ -76,7 +75,7 @@ class CharacterChatProactiveRepository:
         rows = self.db.execute_sql(
             "SELECT j.source_turn_id,j.kind,j.topic,j.event_key,t.created_at FROM character_chat_proactive_jobs j "
             "LEFT JOIN character_chat_turns t ON t.id=j.source_turn_id AND t.session_id=j.session_id "
-            "WHERE j.session_id=:session AND j.source_turn_id IS NOT NULL AND j.status IN ('pending','sent')",
+            "WHERE j.session_id=:session AND j.source_turn_id IS NOT NULL AND j.status IN ('pending','failed','sent')",
             {"session": session_id},
         )
         quotes, events = set(), set()
@@ -114,8 +113,8 @@ class CharacterChatProactiveRepository:
         session = self.chats.get(owner, session_id)
         jobs = self.db.execute_sql(
             "SELECT id,kind,topic,due_at,sent_at,content,status FROM character_chat_proactive_jobs "
-            "WHERE session_id=:session AND status IN ('pending','sent') "
-            "ORDER BY CASE WHEN status='pending' THEN 0 ELSE 1 END, COALESCE(sent_at,due_at) DESC,id LIMIT 70",
+            "WHERE session_id=:session AND status IN ('pending','failed','sent') "
+            "ORDER BY CASE WHEN status='sent' THEN 1 ELSE 0 END, COALESCE(sent_at,due_at) DESC,id LIMIT 70",
             {"session": session_id},
         )
         return {"policy": self._public_policy(session_id), "available": session["mode"] != "branch", "jobs": jobs}
@@ -193,7 +192,7 @@ class CharacterChatProactiveRepository:
         statements = [
             self._session_guard(session), (statement, params, 1),
             ("UPDATE character_chat_proactive_jobs SET status='cancelled',topic='' "
-             "WHERE session_id=:session AND status='pending'", params, None),
+             "WHERE session_id=:session AND status IN ('pending','failed')", params, None),
         ]
         if not settings["enabled"]:
             statements.extend([
@@ -227,7 +226,7 @@ class CharacterChatProactiveRepository:
 
         if saved := existing():
             return saved
-        if not now <= due_at <= now + 366 * 86400 or kind not in _TEXT or not topic.strip():
+        if not now <= due_at <= now + 366 * 86400 or kind not in (*_TEXT, "fiction") or not topic.strip():
             raise ValueError("请填写有效话题和未来一年内的提醒时间")
         params["event_key"] = None
         if source_turn_id is not None:
@@ -250,9 +249,9 @@ class CharacterChatProactiveRepository:
             ("INSERT INTO character_chat_proactive_jobs "
              "(session_id,id,policy_revision,kind,topic,due_at,next_attempt_at,status,source_turn_id,event_key) "
              "SELECT :session,:id,:revision,:kind,:topic,:due,:due,'pending',CAST(:source AS TEXT),:event_key "
-             "WHERE (SELECT COUNT(*) FROM character_chat_proactive_jobs WHERE session_id=:session AND status='pending')<20 "
+             "WHERE (SELECT COUNT(*) FROM character_chat_proactive_jobs WHERE session_id=:session AND status IN ('pending','failed'))<20 "
              "AND NOT EXISTS (SELECT 1 FROM character_chat_proactive_jobs WHERE session_id=:session "
-             "AND kind=:kind AND status IN ('pending','sent') "
+             "AND kind=:kind AND status IN ('pending','failed','sent') "
              "AND (event_key=:event_key OR (topic=:topic AND (due_at=:due OR source_turn_id=CAST(:source AS TEXT))))) "
              "ON CONFLICT (session_id,id) DO NOTHING", params, None),
         ])
@@ -260,37 +259,44 @@ class CharacterChatProactiveRepository:
             return saved
         raise ValueError("该话题和时间已安排，或待发送消息已达 20 条")
 
-    def change_schedule(self, owner, session_id, job_id, expected_due_at, due_at, *, now=None):
+    def change_schedule(self, owner, session_id, job_id, expected_due_at, due_at, *, retry=False, now=None):
         session = self.chats.get(owner, session_id)
         params = {"session": session_id, "id": job_id, "expected_due": expected_due_at, "due": due_at}
         rows = self.db.execute_sql(
-            "SELECT status,due_at,policy_revision FROM character_chat_proactive_jobs WHERE session_id=:session AND id=:id",
+            "SELECT status,kind,due_at,policy_revision FROM character_chat_proactive_jobs WHERE session_id=:session AND id=:id",
             params,
         )
         if not rows:
             raise CharacterNotFoundError("安排不存在")
         job = rows[0]
-        if due_at is None and job["status"] == "cancelled":
+        now = time() if now is None else now
+        if retry:
+            if due_at is not None or job["kind"] != "fiction" or job["status"] != "failed":
+                raise RevisionConflictError()
+            due_at = now
+            params["due"] = now
+        elif due_at is None and job["status"] == "cancelled":
             return {"status": "cancelled"}
-        if job["status"] != "pending":
+        elif job["status"] == "pending":
+            if due_at == job["due_at"]:
+                return {"status": "pending"}
+        elif job["status"] != "failed" or due_at is not None:
             raise RevisionConflictError()
-        if due_at == job["due_at"]:
-            return {"status": "pending"}
         if job["due_at"] != expected_due_at:
             raise RevisionConflictError()
 
         params["revision"] = job["policy_revision"]
-        match = " WHERE session_id=:session AND id=:id AND status='pending' AND due_at=:expected_due"
+        params["status"] = job["status"]
+        match = " WHERE session_id=:session AND id=:id AND status=:status AND due_at=:expected_due"
         if due_at is None:
             statement = "UPDATE character_chat_proactive_jobs SET status='cancelled',topic=''" + match
         else:
-            now = time() if now is None else now
             if not now <= due_at <= now + 366 * 86400:
                 raise ValueError("请填写未来一年内的提醒时间")
             statement = (
-                "UPDATE character_chat_proactive_jobs SET due_at=:due,next_attempt_at=:due" + match
+                "UPDATE character_chat_proactive_jobs SET status='pending',due_at=:due,next_attempt_at=:due" + match
                 + " AND NOT EXISTS (SELECT 1 FROM character_chat_proactive_jobs other "
-                "WHERE other.session_id=:session AND other.id<>:id AND other.status IN ('pending','sent') "
+                "WHERE other.session_id=:session AND other.id<>:id AND other.status IN ('pending','failed','sent') "
                 "AND other.kind=character_chat_proactive_jobs.kind AND other.topic=character_chat_proactive_jobs.topic "
                 "AND other.due_at=:due)"
             )
@@ -311,22 +317,22 @@ class CharacterChatProactiveRepository:
             + _INACTIVITY_READY + " LIMIT 1", {"now": now},
         ))
 
-    def _due_jobs(self, now, *, fiction=None):
-        kind = {True: " AND j.kind='fiction'", False: " AND j.kind<>'fiction'", None: ""}
+    def _due_jobs(self, now, *, fiction):
+        kind = " AND j.kind='fiction'" if fiction else " AND j.kind<>'fiction'"
         return self.db.execute_sql(
             "SELECT j.session_id,j.id,j.kind,j.topic,j.policy_revision,j.due_at,j.next_attempt_at,s.owner_user_id "
             "FROM character_chat_proactive_jobs j JOIN character_chat_sessions s ON s.id=j.session_id "
-            "WHERE j.status='pending' AND j.next_attempt_at<=:now" + kind[fiction]
+            "WHERE j.status='pending' AND j.next_attempt_at<=:now" + kind
             + " ORDER BY j.next_attempt_at,j.id LIMIT 100", {"now": now},
         )
 
-    def deliver_due(self, *, now=None, include_fiction=True):
+    def deliver_due(self, *, now=None):
         """Run a restart-safe worker sweep. No private text leaves the database worker."""
         def clock():
             return time() if now is None else now
 
         ready_at = clock()
-        jobs = self._due_jobs(ready_at, fiction=None if include_fiction else False)
+        jobs = self._due_jobs(ready_at, fiction=False)
         sent = 0
         for job in jobs:
             try:
@@ -398,9 +404,15 @@ class CharacterChatProactiveRepository:
         job, session, _ = claim
         if now >= job["next_attempt_at"]:
             return False
-        content = f"{FICTION_LABEL}{text}" if text else None
         try:
-            return self._deliver(job, now, session=session, content=content)
+            if not text:
+                self.db.revision_transaction([
+                    ("UPDATE character_chat_proactive_jobs SET status='failed' "
+                     "WHERE session_id=:session_id AND id=:id AND policy_revision=:policy_revision "
+                     "AND status='pending' AND due_at=:due_at AND next_attempt_at=:next_attempt_at", job, 1),
+                ])
+                return False
+            return self._deliver(job, now, session=session, content=FICTION_LABEL + text)
         except (RevisionConflictError, CharacterNotFoundError):
             return False
 

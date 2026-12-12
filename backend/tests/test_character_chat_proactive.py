@@ -180,7 +180,11 @@ def test_fiction_history_is_scoped_paginated_and_preserved_after_revocation(proa
     for number, (request_id, kind, topic) in enumerate(scheduled):
         repo.schedule(owner, identity, 1, request_id, kind, topic, 101 + number * 86400, now=100)
     for number in range(3):
-        assert repo.deliver_due(now=101 + number * 86400) == 1
+        now = 101 + number * 86400
+        if claim := repo.claim_fiction(now=now):
+            assert repo.finish_fiction(claim, claim[0]["topic"], now=now)
+        else:
+            assert repo.deliver_due(now=now) == 1
     repo.set_policy(owner, identity, 1, **{**settings, "enabled": False})
     app = FastAPI()
     app.include_router(router)
@@ -208,7 +212,7 @@ def test_pending_schedule_changes_are_scoped_replayable_and_fence_delivery(proac
     repo.set_policy("owner", identity, 0, **policy(quiet_start=None, quiet_end=None))
     repo.schedule("owner", identity, 1, "first", "event", "面试", 101, now=100)
     repo.schedule("owner", identity, 1, "second", "event", "面试", 201, now=100)
-    stale, = repo._due_jobs(101)
+    stale, = repo._due_jobs(101, fiction=False)
     monkeypatch.setattr(character_chat_proactive, "time", lambda: 100)
     app = FastAPI()
     app.include_router(router)
@@ -271,7 +275,8 @@ def test_app_delivery_respects_quiet_hours_frequency_and_is_replay_safe(proactiv
     with ThreadPoolExecutor(2) as pool:
         assert sum(pool.map(lambda _: repo.deliver_due(now=morning), range(2))) == 1
     assert repo.deliver_due(now=morning + 60) == 0
-    assert repo.deliver_due(now=morning + 86400) == 1
+    later = morning + 86400
+    assert repo.finish_fiction(repo.claim_fiction(now=later), "窗外下雪了。", now=later)
     assert repo.deliver_due(now=morning + 172800) == 0
     messages = {job["id"]: job for job in repo.view("owner", identity)["jobs"]}
     assert "面试" in messages["first"]["content"]
@@ -499,7 +504,7 @@ def test_worker_writes_role_specific_fiction_and_keeps_prior_story(proactive, mo
     settings = policy(quiet_start=None, quiet_end=None)
     repo.set_policy("owner", identity, 0, **settings)
     repo.schedule("owner", identity, 1, "old", "fiction", "旧地图", 101, now=100)
-    assert repo.deliver_due(now=101) == 1
+    assert repo.finish_fiction(repo.claim_fiction(now=101), "我找到一张旧地图。", now=101)
     repo.schedule("owner", identity, 1, "new", "fiction", "起雾的码头", 86502, now=100)
     monkeypatch.setattr(character_chat_proactive, "time", lambda: 86502)
     monkeypatch.setattr(WebPushConfig, "from_env", staticmethod(lambda: None))
@@ -537,7 +542,7 @@ def test_fiction_claim_recovers_and_cannot_publish_after_consent_changes(proacti
     assert not repo.fiction_history("owner", identity)["entries"]
 
 
-def test_fiction_falls_back_if_model_is_unavailable(proactive, monkeypatch):
+def test_fiction_failure_requires_manual_retry(proactive, monkeypatch):
     from repositories import character_chat_proactive
 
     repo, session = proactive
@@ -550,9 +555,18 @@ def test_fiction_falls_back_if_model_is_unavailable(proactive, monkeypatch):
     async def unavailable(*args):
         raise TimeoutError()
 
-    assert asyncio.run(ChatProactiveActivities(repo.db, unavailable).deliver()) == 1
+    assert repo.deliver_due(now=101) == 0
+    assert asyncio.run(ChatProactiveActivities(repo.db, unavailable).deliver()) == 0
+    failed, = repo.view("owner", identity)["jobs"]
+    assert failed["status"] == "failed" and failed["content"] is None
+    assert not repo.inbox("owner") and not repo.fiction_history("owner", identity)["entries"]
+    assert not repo.has_due(100000) and repo.claim_fiction(now=100000) is None
+    assert repo.change_schedule("owner", identity, "fiction", 101, None, retry=True, now=102)["status"] == "pending"
+    with pytest.raises(RevisionConflictError):
+        repo.change_schedule("owner", identity, "fiction", 101, None, retry=True, now=103)
+    assert repo.finish_fiction(repo.claim_fiction(now=103), "找到了旧地图。", now=104)
     entry, = repo.fiction_history("owner", identity)["entries"]
-    assert entry["content"].startswith("【角色虚构日常】") and "旧地图" in entry["content"]
+    assert entry["content"] == "【角色虚构日常】找到了旧地图。"
 
 
 def test_fiction_result_is_deferred_if_quiet_hours_start_during_generation(proactive):

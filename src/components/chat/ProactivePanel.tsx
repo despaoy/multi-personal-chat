@@ -91,10 +91,10 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
     }
   }
 
-  function changeSchedule(jobId: string, expectedDueAt: number, dueAt: number | null) {
+  function changeSchedule(jobId: string, expectedDueAt: number, dueAt: number | null, retry = false) {
     void run(async () => {
       try {
-        await api.changeCharacterProactiveSchedule(sessionId, jobId, expectedDueAt, dueAt);
+        await api.changeCharacterProactiveSchedule(sessionId, jobId, expectedDueAt, dueAt, retry);
         setScheduleDraft(undefined);
       } catch (error) {
         if (error instanceof ApiRequestError && [404, 409].includes(error.status)) {
@@ -107,6 +107,13 @@ export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: strin
   }
 
   return <section aria-label="主动联系" className="space-y-3">
+    {view?.jobs.filter(job => job.status === 'failed').map(job => <div key={job.id} className="space-y-2 rounded-lg border p-4 text-sm">
+      <p role="alert">虚构日常生成失败，未发送。话题为「{job.topic}」。</p>
+      <Button type="button" variant="outline" size="sm" disabled={busy}
+        onClick={() => changeSchedule(job.id, job.due_at, null, true)}>重试生成</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={busy}
+        onClick={() => changeSchedule(job.id, job.due_at, null)}>取消安排</Button>
+    </div>)}
     {!!view?.jobs.some(job => job.status === 'sent') && <div className="space-y-2 rounded-lg border p-4 text-sm">
       <h2 className="font-medium">角色主动消息</h2>
       <ul className="space-y-2">{view.jobs.filter(job => job.status === 'sent').map(job => <li key={job.id} className="rounded border p-2">

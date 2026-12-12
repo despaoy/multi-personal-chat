@@ -133,6 +133,7 @@ class ProactiveScheduleChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_due_at: float = Field(gt=0, le=1e10)
     due_at: float | None = Field(gt=0, le=1e10)
+    retry: bool = False
 
 
 class BrowserSubscription(BaseModel):
@@ -351,8 +352,9 @@ def schedule_proactive_job(session_id: str, body: ProactiveJob, owner=Depends(ac
 def change_proactive_schedule(session_id: str, job_id: Annotated[str, Field(min_length=1, max_length=100)],
                               body: ProactiveScheduleChange, owner=Depends(account), repo=Depends(repository)):
     try:
-        return call(CharacterChatProactiveRepository(repo.database).change_schedule,
-                    owner, session_id, job_id, body.expected_due_at, body.due_at)
+        return call(lambda: CharacterChatProactiveRepository(repo.database).change_schedule(
+            owner, session_id, job_id, **body.model_dump(),
+        ))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

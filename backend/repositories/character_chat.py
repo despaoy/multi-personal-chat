@@ -690,7 +690,7 @@ class CharacterChatRepository:
         params = {"id": session_id, "position": position}
         return (
             ("UPDATE character_chat_proactive_jobs SET status='cancelled',topic='',content=NULL "
-             "WHERE session_id=:id AND status IN ('pending','sent') AND source_turn_id IN ("
+             "WHERE session_id=:id AND status IN ('pending','failed','sent') AND source_turn_id IN ("
              "SELECT id FROM character_chat_turns WHERE session_id=:id AND position>=:position AND active=1)",
              params, None),
             ("UPDATE character_chat_turns SET active=0 WHERE session_id=:id AND position>=:position AND active=1",

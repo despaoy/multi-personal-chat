@@ -584,10 +584,10 @@ class ApiClient {
     });
   }
 
-  changeCharacterProactiveSchedule(id: string, jobId: string, expectedDueAt: number, dueAt: number | null) {
+  changeCharacterProactiveSchedule(id: string, jobId: string, expectedDueAt: number, dueAt: number | null, retry = false) {
     return this.request<{ status: 'pending' | 'cancelled' }>(
       `/character-chats/${encodeURIComponent(id)}/proactive/jobs/${encodeURIComponent(jobId)}`, {
-        method: 'PATCH', body: JSON.stringify({ expected_due_at: expectedDueAt, due_at: dueAt }),
+        method: 'PATCH', body: JSON.stringify({ expected_due_at: expectedDueAt, due_at: dueAt, retry: retry || undefined }),
       },
     );
   }

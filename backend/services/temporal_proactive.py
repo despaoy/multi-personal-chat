@@ -52,9 +52,9 @@ class ChatProactiveActivities:
     @activity.defn(name="deliver_character_chat_proactive")
     async def deliver(self) -> int:
         try:
-            delivered = await asyncio.to_thread(self.repository.deliver_due, include_fiction=self.fiction_complete is None)
-            if self.fiction_complete is not None and (claim := await asyncio.to_thread(self.repository.claim_fiction)):
-                text = await render_fiction(self.fiction_complete, claim)
+            delivered = await asyncio.to_thread(self.repository.deliver_due)
+            if claim := await asyncio.to_thread(self.repository.claim_fiction):
+                text = await render_fiction(self.fiction_complete, claim) if self.fiction_complete else None
                 delivered += await asyncio.to_thread(self.repository.finish_fiction, claim, text)
         except Exception:
             delivered = None
