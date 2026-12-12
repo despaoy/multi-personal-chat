@@ -1,6 +1,6 @@
 # 当前实现与阅读入口
 
-本项目采用模块化单体：FastAPI 承担 HTTP 边界，业务编排、持久化、模型协议和知识检索各自有明确入口。本页只维护当前结构与有效约定，不继续追加阶段过程。更新日期：2026-11-06。
+本项目采用模块化单体：FastAPI 承担 HTTP 边界，业务编排、持久化、模型协议和知识检索各自有明确入口。本页只维护当前结构与有效约定，不继续追加阶段过程。更新日期：2026-12-13。
 
 ## 先读什么
 
@@ -16,6 +16,8 @@
 | --- | --- |
 | [app/main.py](../backend/app/main.py)、[app/runtime.py](../backend/app/runtime.py) | 创建应用、装配依赖、管理启动和退出。 |
 | [app/dependencies.py](../backend/app/dependencies.py)、`api/` | 身份与权限、请求数据库、协议校验及响应转换。 |
+| [api/character_chat.py](../backend/api/character_chat.py)、[services/character_chat.py](../backend/services/character_chat.py) | `/chat` 按账号和会话版本读取状态，使用当前应用的推理队列、数据库和模型 HTTP 连接池。正式回复和启用的整理任务一起保存。 |
+| [workflows/run_chat_worker.py](../backend/workflows/run_chat_worker.py) | 独立进程处理 Temporal 任务，连接同一业务数据库，自行管理模型 HTTP 资源。 |
 | [services/chat_generation.py](../backend/services/chat_generation.py)、[api/generate.py](../backend/api/generate.py) | 会话准入、实际生成接线、用量、存档与完成状态。 |
 | [services/character_context.py](../backend/services/character_context.py)、[services/chat_answer.py](../backend/services/chat_answer.py) | 本轮画像、历史、记忆、动态上下文和回答编排。 |
 | `repositories/`、`db/` | 持久化接口、SQLite/PostgreSQL 实现及必要事务。 |

@@ -58,7 +58,7 @@ chmod 600 backend/.env
 - `EMBEDDING_MODEL_PATH="$MULTIPERSONAL_LAB_ROOT"/runtime/models/paraphrase-multilingual-MiniLM-L12-v2`
 - `RERANKER_MODEL_PATH="$MULTIPERSONAL_LAB_ROOT"/runtime/models/bge-reranker-v2-m3`
 - `RERANKER_DEVICE=auto` 默认按可用设备选择。需要把重排留在 CPU 时设为 `cpu`，也可显式指定 `cuda:0` 等设备。
-- 原作资料启用模型重排时，每个 API 进程最多同时执行两次。`CHARACTER_SOURCE_RERANK_TIMEOUT_SECONDS` 默认 25 秒，限制这一轮等待模型重排的时间。名额已满或超时时，按已核实原文的字面覆盖率排序并继续回复。
+- 原作资料启用模型重排时，每个 API 进程最多同时执行两次。`CHARACTER_SOURCE_RERANK_TIMEOUT_SECONDS` 默认 25 秒，限制这一轮等待模型重排的时间。名额已满、超时或结果无效时，本轮停止并提示重排失败原因。主动关闭重排时，按字面匹配和混合检索顺序选择已核实原文。
 - `CHARACTER_RAG_INDEX_ROOT="$MULTIPERSONAL_LAB_ROOT"/runtime/rag/character_knowledge_index_v3`
 - `CHARACTER_RAG_ABSTAIN_THRESHOLD=0.25`
 
@@ -225,9 +225,9 @@ python -m workflows.run_chat_worker
 
 - Worker 通过 `TEMPORAL_ADDRESS`、`TEMPORAL_NAMESPACE` 和 `TEMPORAL_CHAT_TASK_QUEUE` 连接 Temporal，可按部署配置 TLS 和 API key。
 - API 开启 `CHARACTER_CHAT_BACKGROUND_ENABLED` 后，正式回复会生成记忆、关系及摘要的后台处理任务。准备好 worker 后再开启。私人记忆向量、摘要和模型分别配置。
-- 原作资料索引由 worker 的 `CHARACTER_SOURCE_INDEXING_ENABLED` 开启。API 和 worker 使用相同的 `CHARACTER_SEARCH_URL`、`CHARACTER_SEARCH_INDEX` 和本地嵌入模型配置。OpenSearch 认证配置可以在两端分别注入。
+- 原作资料索引由 worker 的 `CHARACTER_SOURCE_INDEXING_ENABLED` 开启。API 和 worker 使用相同的 `CHARACTER_SEARCH_URL`、`CHARACTER_SEARCH_INDEX` 和本地嵌入模型配置。OpenSearch 认证配置可以在两端分别注入。已启用检索的会话绑定有效资料时，索引未就绪或检索失败会停止本轮。先检查索引任务、模型和 OpenSearch，再恢复输入重试。正常无命中或绑定版本已撤销时，仍可在没有该资料的情况下聊天。
 - 应用内主动联系由 worker 的 `CHARACTER_CHAT_PROACTIVE_ENABLED` 开启，实际发送仍需要会话授权。浏览器提醒还需向 API 和 worker 注入同一套 VAPID 配置，并通过浏览器的安全上下文访问网页。配置格式见 [浏览器提醒交付记录](../development/MODULE_DELIVERY.md#浏览器提醒)。
-- 虚构日常由聊天 worker 使用后端模型配置生成。独立启动时为 worker 配置所选模型和后端运行环境，沿用会话的本地模型限制。生成超时或模型不可用时，应用内记录采用带虚构标识的模板。
+- 虚构日常由聊天 worker 使用后端模型配置生成。独立启动时为 worker 配置所选模型和后端运行环境，沿用会话的本地模型限制。生成失败时任务标为失败，不写入剧情、不推送。用户可在会话中选择“重试生成”或“取消安排”。重试仍受会话授权、发送间隔和免打扰时段限制。
 
 #### 关系和摘要的模型配置
 
