@@ -124,12 +124,20 @@ function ChatWorkspace() {
   const sourceRevoked = Boolean(preview?.source_corpus_id && preview.source_corpus_available === false);
   const needsSourceChoice = sourceRevoked && sourceSelection === 'default';
   const loadVersion = useRef(0);
+  const lastTurn = useRef<{ sessionId: string; index: number; id: string } | null>(null);
+  const [historyRewrite, setHistoryRewrite] = useState(0);
   const requestedSession = useRef<{ characterId: string; sessionId: string } | null>(null);
 
   const applySnapshot = useCallback((response: CharacterChatSnapshot, recoveredError?: string) => {
     if (recoveredError) setError(current => current === recoveredError ? '' : current);
     setSnapshot(response);
     const { id, revision } = response.session;
+    const previous = lastTurn.current;
+    if (previous?.sessionId === id && response.turns[previous.index]?.id !== previous.id) {
+      setHistoryRewrite(value => value + 1);
+    }
+    const index = response.turns.length - 1;
+    lastTurn.current = index < 0 ? null : { sessionId: id, index, id: response.turns[index].id };
     setSessions(previous => previous.map(item => item.id === id ? { ...item, revision } : item));
   }, []);
   const { draft, setDraft, editing, editDraft, clearDraft, restoreDraft, watchedRequest, send } =
@@ -307,7 +315,7 @@ function ChatWorkspace() {
       <Button asChild variant="outline"><Link href="/character-library">管理角色</Link></Button>
     </div>
     {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{error}</p>}
-    <ProactiveInbox hiddenSessions={deletedInboxSessions} />
+    <ProactiveInbox key={historyRewrite} hiddenSessions={deletedInboxSessions} />
     <div className="grid gap-5 md:grid-cols-[240px_1fr]">
       <aside className="space-y-3">
         <Label htmlFor="chat-character">角色</Label>
@@ -495,7 +503,7 @@ function ChatWorkspace() {
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
-          {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id} />}
+          {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id} historyRewrite={historyRewrite} />}
           {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
           {enrichmentPending && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
           {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">

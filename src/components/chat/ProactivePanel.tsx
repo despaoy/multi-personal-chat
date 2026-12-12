@@ -24,7 +24,7 @@ function localDateTime(timestamp: number) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export function ProactivePanel({ sessionId }: { sessionId: string }) {
+export function ProactivePanel({ sessionId, historyRewrite }: { sessionId: string; historyRewrite: number }) {
   const [view, setView] = useState<CharacterProactiveState>();
   const [edits, setDraft] = useState<CharacterProactivePolicy>();
   const policy = view?.policy;
@@ -43,6 +43,17 @@ export function ProactivePanel({ sessionId }: { sessionId: string }) {
   const flight = useRef(false);
   const readGeneration = useRef(0);
   const retry = useRef<{ key: string; id: string } | null>(null);
+  const [loadedHistory, setLoadedHistory] = useState(historyRewrite);
+  if (loadedHistory !== historyRewrite) {
+    setLoadedHistory(historyRewrite);
+    setView(current => current && { ...current, jobs: [] });
+    setCandidates(undefined);
+    if (source) {
+      setSource(undefined);
+      setTopic('');
+      setTime('');
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -59,7 +70,7 @@ export function ProactivePanel({ sessionId }: { sessionId: string }) {
     void refresh();
     const interval = setInterval(() => { if (!flight.current) void refresh(); }, 30000);
     return () => { active = false; clearInterval(interval); };
-  }, [sessionId]);
+  }, [sessionId, historyRewrite]);
 
   async function run(operation: () => Promise<void>) {
     if (flight.current) return;
@@ -69,7 +80,9 @@ export function ProactivePanel({ sessionId }: { sessionId: string }) {
     setBusy(true);
     try {
       await operation();
-      setView(await api.getCharacterProactive(sessionId));
+      const generation = ++readGeneration.current;
+      const result = await api.getCharacterProactive(sessionId);
+      if (generation === readGeneration.current) setView(result);
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -166,7 +179,9 @@ export function ProactivePanel({ sessionId }: { sessionId: string }) {
     </form>}
     {view?.policy.enabled && <section className="space-y-2" aria-label="从对话选取话题">
       <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
-        setCandidates((await api.getCharacterProactiveCandidates(sessionId)).candidates);
+        const generation = readGeneration.current;
+        const result = await api.getCharacterProactiveCandidates(sessionId);
+        if (generation === readGeneration.current) setCandidates(result.candidates);
       })}>从最近对话查找候选</Button>
       {candidates?.length === 0 && <p className="text-sm text-muted-foreground">最近对话没有可选话题。</p>}
       {!!candidates?.length && <ul className="space-y-2 text-sm">{candidates.map(candidate => <li
