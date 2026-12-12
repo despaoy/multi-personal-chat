@@ -901,5 +901,7 @@ async def close_shared_vllm_client() -> None:
         if client is not None:
             from app.config import circuit_breaker_registry
 
-            await client.close()
-            await circuit_breaker_registry.remove("vllm")
+            try:
+                await client.close()
+            finally:
+                await circuit_breaker_registry.remove("vllm")

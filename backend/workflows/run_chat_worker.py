@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from contextlib import AsyncExitStack
 from functools import partial
 from time import monotonic, time
 
@@ -69,12 +70,18 @@ async def run(database, client, task_queue, http_client_pool=None):
 async def main():
     load_backend_env()
     from db.adapter import db
-    from infra.environment import read_bool
+    from inference.vllm_client import close_shared_vllm_client
 
-    if hasattr(db, "init"):
-        await asyncio.to_thread(db.init)
-    pool = HttpClientPool()
-    try:
+    async with AsyncExitStack() as resources:
+        close = getattr(db, "close", None) or getattr(db, "close_connection", None)
+        if close:
+            resources.push_async_callback(asyncio.to_thread, close)
+        if hasattr(db, "init"):
+            await asyncio.to_thread(db.init)
+        pool = HttpClientPool()
+        resources.push_async_callback(pool.close)
+        # Fictional outreach can lazily open a separate process-wide vLLM pool.
+        resources.push_async_callback(close_shared_vllm_client)
         client = await Client.connect(
             os.getenv("TEMPORAL_ADDRESS", "127.0.0.1:7233"),
             namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
@@ -82,13 +89,6 @@ async def main():
             api_key=os.getenv("TEMPORAL_API_KEY") or None,
         )
         await run(db, client, os.getenv("TEMPORAL_CHAT_TASK_QUEUE", "character-chat-enrichment"), pool)
-    finally:
-        try:
-            await pool.close()
-        finally:
-            close = getattr(db, "close", None) or getattr(db, "close_connection", None)
-            if close:
-                await asyncio.to_thread(close)
 
 
 if __name__ == "__main__":

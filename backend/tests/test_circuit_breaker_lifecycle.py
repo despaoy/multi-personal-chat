@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 
 from api import enhanced
 from infra.circuit_breaker import CircuitBreaker, CircuitBreakerRegistry
@@ -95,11 +100,46 @@ def test_managed_vllm_registration_follows_client_lifecycle(monkeypatch):
     asyncio.run(exercise())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_failure", [False, True])
+async def test_worker_releases_model_and_database_resources_on_shutdown(monkeypatch, close_failure):
+    from app import config
+    from inference import vllm_client
+    from workflows import run_chat_worker as worker
+
+    db = SimpleNamespace(close=Mock())
+    registry = CircuitBreakerRegistry()
+    monkeypatch.setitem(sys.modules, "db.adapter", SimpleNamespace(db=db))
+    monkeypatch.setattr(config, "circuit_breaker_registry", registry)
+    monkeypatch.setattr(vllm_client, "_shared_client", None)
+    monkeypatch.setattr(worker, "load_backend_env", lambda: None)
+    monkeypatch.setattr(worker.Client, "connect", AsyncMock())
+    clients = []
+
+    async def stop(database, client, queue, pool):
+        async with pool.acquire() as http:
+            clients.append(http)
+        model = await vllm_client.get_vllm_client()
+        clients.append(await model._ensure_client())
+        if close_failure:
+            monkeypatch.setattr(model, "close", AsyncMock(side_effect=RuntimeError("close failed")))
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(worker, "run", stop)
+    try:
+        with pytest.raises(RuntimeError if close_failure else asyncio.CancelledError):
+            await worker.main()
+        db.close.assert_called_once_with()
+        assert clients[0].is_closed
+        assert close_failure or clients[1].is_closed
+        assert vllm_client._shared_client is None
+        assert await registry.get("vllm") is None
+    finally:
+        for client in clients:
+            await client.aclose()
+
+
 def test_registration_failure_keeps_shared_slot_empty_for_next_request(monkeypatch):
-    from unittest.mock import AsyncMock
-
-    import pytest
-
     from app import config
     from inference import vllm_client
 
