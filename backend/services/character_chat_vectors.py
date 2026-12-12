@@ -45,7 +45,8 @@ def select_memories(session, message, *, database, provider=None, limit=8):
     from repositories.character_chat_vectors import CharacterChatVectorRepository
 
     repo = CharacterChatVectorRepository(database)
-    current = repo.chats.get(session["owner_user_id"], session["id"])
+    owner, session_id = session["owner_user_id"], session["id"]
+    current = repo.chats.current_checkpoint(owner, session_id)
     if current["revision"] != session["revision"] or current["state"] != session["state"]:
         raise RevisionConflictError()
     if not any(m.get("status") == "confirmed" for m in current["state"]["memories"]):
@@ -62,8 +63,8 @@ def select_memories(session, message, *, database, provider=None, limit=8):
     query = query.tolist() if hasattr(query, "tolist") else list(query)
     if len(query) != provider.dimension:
         raise ValueError("Query embedding dimension mismatch")
-    result = repo.search(session["owner_user_id"], session["id"], identity, query, limit)
-    if repo.chats.get(session["owner_user_id"], session["id"])["revision"] != session["revision"]:
+    result = repo.search(owner, session_id, identity, query, limit)
+    if repo.chats.current_revision(owner, session_id) != session["revision"]:
         raise RevisionConflictError()
     return result
 

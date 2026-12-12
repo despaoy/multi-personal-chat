@@ -381,7 +381,7 @@ async def generate_message(
     try:
         key = f"character-chat:{owner}:{session_id}"
         # Confirm ownership before queueing work or invoking a model.
-        await asyncio.to_thread(chat.repository.get, owner, session_id)
+        await asyncio.to_thread(chat.repository.current_revision, owner, session_id)
         await runtime.check_rate_limits("web", key, owner)
         return await container.character_chat_tasks.run(
             (owner, session_id, body.request_id),
@@ -428,7 +428,7 @@ def generation_status(session_id: str, request_id: str, owner=Depends(account), 
 @router.get("/{session_id}/generations/{request_id}/events")
 async def generation_event_stream(session_id: str, request_id: str, owner=Depends(account), repo=Depends(repository)):
     try:
-        await asyncio.to_thread(repo.get, owner, session_id)
+        await asyncio.to_thread(repo.current_revision, owner, session_id)
     except CharacterNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
     return StreamingResponse(

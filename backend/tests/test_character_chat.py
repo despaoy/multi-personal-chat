@@ -667,6 +667,9 @@ def test_http_session_generation_and_scope(repo):
         reply = client.post(url + "/messages", json=body)
         assert reply.status_code == 200, reply.text
         assert reply.json()["reply"] == "你好，旅行者。"
+        events = url + "/generations/test/events"
+        assert reply.json()["id"] in client.get(events).text
+        assert client.post(url + "/messages", json=body).json() == reply.json()
         assert len(client.get(url).json()["turns"]) == 1
         added = client.post(url + "/memories", json={"revision": 2, "content": "喜欢茶"})
         assert added.status_code == 201, added.text
@@ -683,6 +686,10 @@ def test_http_session_generation_and_scope(repo):
         assert client.get(local_path).json()["turns"] == []
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
         assert client.get(url).status_code == 404
+        assert client.get(events).status_code == 404
+        assert client.post(url + "/messages", json=body).status_code == 404
+        with pytest.raises(CharacterNotFoundError):
+            repo.current_checkpoint("2", session["id"])
         assert client.request("DELETE", url + "/memories/" + memory_id, json={"revision": 3}).status_code == 404
         assert (
             client.post(url + "/messages", json={"revision": 2, "request_id": "hack", "message": "hi"}).status_code

@@ -63,7 +63,7 @@ class CharacterChatVectorRepository:
     def search(self, owner, session_id, model_id, vector, limit=8):
         if not 1 <= limit <= 100:
             raise ValueError("Invalid retrieval limit")
-        session = self.chats.get(owner, session_id)
+        revision = self.chats.current_revision(owner, session_id)
         query = vector_literal(vector)
         rows = self.database.execute_sql(
             "SELECT v.memory_id,v.content_digest FROM character_chat_memory_vectors v "
@@ -71,11 +71,11 @@ class CharacterChatVectorRepository:
             "WHERE s.owner_user_id=:owner AND s.id=:session AND s.revision=:revision "
             "AND v.model_id=:model AND v.dimensions=:dimensions "
             "ORDER BY v.embedding <=> CAST(:query AS vector),v.memory_id LIMIT :limit",
-            {"owner": owner, "session": session_id, "revision": session["revision"], "model": model_id,
+            {"owner": owner, "session": session_id, "revision": revision, "model": model_id,
              "dimensions": len(vector), "query": query, "limit": limit},
         )
-        current = self.chats.get(owner, session_id)
-        if current["revision"] != session["revision"]:
+        current = self.chats.current_checkpoint(owner, session_id)
+        if current["revision"] != revision:
             raise RevisionConflictError()
         memories = {m["id"]: m for m in current["state"]["memories"] if m.get("status") == "confirmed"}
         return [memories[row["memory_id"]] for row in rows

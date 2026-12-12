@@ -219,14 +219,24 @@ class CharacterChatRepository:
         return {"deleted_session_ids": ids}
 
     def current_revision(self, owner, session_id):
-        """Check ownership and revision without reconstructing inherited history."""
+        return self.current_checkpoint(owner, session_id, include_state=False)["revision"]
+
+    def current_checkpoint(self, owner, session_id, *, include_state=True):
+        """Check the owner and bound character version without loading the branch path."""
+        columns = "s.id,s.owner_user_id,s.revision,s.state_json" if include_state else "s.revision"
         rows = self.database.execute_sql(
-            "SELECT revision FROM character_chat_sessions WHERE id=:id AND owner_user_id=:owner",
+            f"SELECT {columns} FROM character_chat_sessions s "
+            "JOIN character_library c ON c.id=s.character_id AND c.owner_user_id=s.owner_user_id "
+            "JOIN character_library_versions v ON v.character_id=c.id AND v.revision=s.character_revision "
+            "WHERE s.id=:id AND s.owner_user_id=:owner",
             {"id": session_id, "owner": owner},
         )
         if not rows:
             raise CharacterNotFoundError("会话不存在")
-        return rows[0]["revision"]
+        row = dict(rows[0])
+        if include_state:
+            row["state"] = json.loads(row.pop("state_json"))
+        return row
 
     def snapshot(self, owner, session_id, *, include_active_states=True, from_turn=None):
         session = self.get(owner, session_id)
@@ -582,7 +592,7 @@ class CharacterChatRepository:
         )
 
     def prior(self, owner, session_id, request_id):
-        self.get(owner, session_id)
+        self.current_revision(owner, session_id)
         rows = self.database.execute_sql(
             "SELECT t.*,e.payload_json FROM character_chat_turns t LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
             "WHERE t.session_id=:id AND t.request_id=:request",
