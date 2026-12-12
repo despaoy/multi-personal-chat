@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { Button } from '@/components/ui/button';
@@ -12,15 +13,17 @@ import { LogIn, ShieldAlert } from 'lucide-react';
  * - loading期间显示骨架屏，不渲染子组件（避免用localStorage缓存的无效user触发API调用）
  * - 未登录时显示登录提示
  * - 已登录且验证通过时渲染子组件
- * - requireAdmin=true 时额外检查 role === 'admin'，非 admin 用户显示无权访问提示
+ * - 管理页面仅对管理员开放，普通用户按页面指定的路径跳转，默认显示无权访问提示
  *   M1 fix: 此前 adminOnly 页面仅靠 Sidebar 过滤可见性，用户直接输入 URL 仍可访问页面 UI
  */
 export function AuthGuard({
   children,
   requireAdmin = false,
+  nonAdminRedirect,
 }: {
   children: React.ReactNode;
   requireAdmin?: boolean;
+  nonAdminRedirect?: string;
 }) {
   const { user, loading } = useAuth();
 
@@ -67,6 +70,7 @@ export function AuthGuard({
 
   // M1 fix: adminOnly 页面的纵深防御
   if (requireAdmin && user.role !== 'admin') {
+    if (nonAdminRedirect) redirect(nonAdminRedirect);
     return (
       <AppLayout>
         <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">

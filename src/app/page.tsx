@@ -31,7 +31,7 @@ export const metadata = {
  */
 export default function Dashboard() {
   return (
-    <AuthGuard requireAdmin>
+    <AuthGuard requireAdmin nonAdminRedirect="/chat">
       <AppLayout>
         <DashboardClient />
       </AppLayout>
