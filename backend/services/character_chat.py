@@ -137,6 +137,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             "用角色自己的语气说明不知道的部分，"
             "不要把新想象的地点细节、物件特征或过去行动说成已经记得的事实。"
         )
+    if proactive_messages:
+        persona += (
+            "\nprevious_assistant_outreach 按时间从早到晚记录你已在本会话主动发给对方的消息。"
+            "对方接着其中的虚构日常问后来怎样时，沿用已讲的细节继续故事。"
+            "虚构日常只属于这段剧情，不能当作用户经历或现实操作。"
+            "问到出处时说明这段是你创作的，不能据此断言原作中有或没有类似情节。"
+        )
     if session.get("source_corpus_id"):
         persona += (
             "\n原作问题中的人物、事件或时间线无法确定时，本轮只问一个聚焦的澄清问题。"
