@@ -111,10 +111,15 @@ function ChatWorkspace() {
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryEditing, setMemoryEditing] = useState<string>();
   const memoryInput = useRef<HTMLTextAreaElement>(null);
-  const [relationshipStage, setRelationshipStage] = useState<CharacterChatSession['state']['relationship']['stage']>('stranger');
-  const [relationshipSummary, setRelationshipSummary] = useState('');
-  const [relationshipDimensions, setRelationshipDimensions] = useState<CharacterChatRelationshipDimensions>({});
+  // Polling may advance the relationship while the user edits a different field.
+  const [stageDraft, setStageDraft] = useState<CharacterChatSession['state']['relationship']['stage']>();
+  const [summaryDraft, setSummaryDraft] = useState<string>();
+  const [dimensionDraft, setDimensionDraft] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
+  const relationship = session?.state.relationship;
+  const relationshipStage = stageDraft ?? relationship?.stage ?? 'stranger';
+  const relationshipSummary = summaryDraft ?? relationship?.summary ?? '';
+  const relationshipDimensions = { ...relationship?.dimensions, ...dimensionDraft };
   const editingMemory = memoryEditing ? session?.state.memories.find(item => item.id === memoryEditing) : undefined;
   const editingExcerpt = editingMemory && eventExcerpt(editingMemory);
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
@@ -186,9 +191,9 @@ function ChatWorkspace() {
     if (initial && response.session.character_id !== initial.characterId) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
     applySnapshot(response);
-    setRelationshipStage(response.session.state.relationship.stage);
-    setRelationshipSummary(response.session.state.relationship.summary || '');
-    setRelationshipDimensions(response.session.state.relationship.dimensions || {});
+    setStageDraft(undefined);
+    setSummaryDraft(undefined);
+    setDimensionDraft({});
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
@@ -563,14 +568,14 @@ function ChatWorkspace() {
               await open(session.id); await refreshSessions(characterId);
             }); }}>
               <Label htmlFor="relationship-stage">熟悉程度</Label>
-              <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => setRelationshipStage(event.target.value as typeof relationshipStage)}>
+              <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => setStageDraft(event.target.value as typeof relationshipStage)}>
                 {Object.entries(relationshipStages).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <Label htmlFor="relationship-tone">交流语气</Label>
               <select id="relationship-tone" className="w-full rounded-md border bg-background p-2" disabled={busy}
                 value={relationshipDimensions.tone ?? ''} onChange={event => {
                   const tone = (event.target.value || null) as CharacterChatRelationshipDimensions['tone'];
-                  setRelationshipDimensions(previous => ({ ...previous, tone }));
+                  setDimensionDraft(previous => ({ ...previous, tone }));
                 }}>
                 <option value="">随人物和情境</option>
                 {Object.entries(relationshipTones).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -579,13 +584,13 @@ function ChatWorkspace() {
               <select id="relationship-initiative" className="w-full rounded-md border bg-background p-2" disabled={busy}
                 value={relationshipDimensions.initiative ?? ''} onChange={event => {
                   const initiative = (event.target.value || null) as CharacterChatRelationshipDimensions['initiative'];
-                  setRelationshipDimensions(previous => ({ ...previous, initiative }));
+                  setDimensionDraft(previous => ({ ...previous, initiative }));
                 }}>
                 <option value="">随人物和情境</option>
                 {Object.entries(relationshipInitiatives).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <Label htmlFor="relationship-summary">关系摘要</Label>
-              <textarea id="relationship-summary" disabled={busy} maxLength={2000} rows={3} className="w-full rounded-md border bg-background p-2" value={relationshipSummary} onChange={event => setRelationshipSummary(event.target.value)} />
+              <textarea id="relationship-summary" disabled={busy} maxLength={2000} rows={3} className="w-full rounded-md border bg-background p-2" value={relationshipSummary} onChange={event => setSummaryDraft(event.target.value)} />
               <Button disabled={busy}>保存关系记录</Button>
             </form>
           </details>
