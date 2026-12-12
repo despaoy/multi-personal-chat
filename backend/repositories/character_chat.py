@@ -125,8 +125,8 @@ class CharacterChatRepository:
             states.extend(step.get("state_after", {}) for step in baseline["history_states"])
             for state in states:
                 for memory in state.get("memories", []):
-                    if memory.get("shared_memory_id"):
-                        parents.update((memory.get("shared_from_session_id"), memory.get("source_session_id")))
+                    # A continuation can retain the original memory without a share or a history path.
+                    parents.update((memory.get("source_session_id"), memory.get("shared_from_session_id")))
             for parent in parents - {None, row["id"]}:
                 children[parent].add(row["id"])
 

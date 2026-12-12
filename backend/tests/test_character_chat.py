@@ -341,6 +341,21 @@ def test_deletion_preview_finds_transitive_branches_and_unshared_cross_character
         assert {item["id"] for item in repo.list("1")} == {unrelated["id"], continuation["id"], nested["id"]}
 
 
+def test_deletion_preview_finds_memory_only_continuation_after_intermediate_deletion(repo):
+    entry = character(repo)
+    original = repo.create("1", entry["id"], "原会话")
+    original = repo.manage_memory("1", original["id"], original["revision"], content="取件代号是松风七号")
+    middle = repo.create("1", entry["id"], "中间会话", source_session_id=original["id"],
+                         source_revision=original["revision"], inherit_history=False)
+    source = dict(source_session_id=middle["id"], source_revision=middle["revision"], inherit_history=False)
+    retained = repo.create("1", entry["id"], "只带入记忆", **source)
+    repo.create("1", entry["id"], "排除记忆", excluded_memory_ids=[middle["state"]["memories"][0]["id"]], **source)
+    repo.delete_sessions("1", [{"id": middle["id"], "revision": middle["revision"]}])
+
+    preview = repo.preview_deletion("1", [{"id": original["id"], "revision": original["revision"]}])
+    assert [item["id"] for item in preview["related"]] == [retained["id"]]
+
+
 def test_deletion_preview_keeps_provenance_across_removed_intermediate_copies(repo):
     owner = "1"
     characters = [
