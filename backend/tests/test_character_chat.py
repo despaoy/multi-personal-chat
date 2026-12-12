@@ -855,6 +855,43 @@ def test_continuation_without_history_withholds_embedded_quotes_from_models(repo
         assert "星砂柜" not in json.dumps([memory, relation], ensure_ascii=False)
 
 
+def test_relationship_settings_only_filters_each_checkpoint_and_keeps_manual_ownership(repo):
+    entry = character(repo)
+    source = repo.create("1", entry["id"], "来源")
+    state = source["state"]
+    state["relationship"] = {
+        "stage": "close", "origin": "user", "summary": "每周三喝桂花茶",
+        "dimensions": {"tone": "playful", "initiative": "offer"},
+        "evidence": [{"role": "user", "quote": "桂花茶"}],
+    }
+    state["relationship_proposal"] = {"id": "old", "summary": "桂花茶"}
+    state["summaries"] = [{"summary": "桂花茶"}]
+    source, first = turn(repo, source, "原始文字", state=state)
+    state = source["state"]
+    state["relationship"]["stage"] = "familiar"
+    source, _ = turn(repo, source, "第二轮", state=state)
+    choices = dict(source_session_id=source["id"], source_revision=source["revision"], relationship_settings_only=True)
+    child = repo.create("1", entry["id"], "只带设置", **choices)
+    assert child["baseline"]["inheritance_choices"]["relationship_settings_only"]
+    assert "桂花茶" not in str(child["baseline"])
+    assert child["baseline"]["history"][0]["message"] == "原始文字"
+    branch = repo.create("1", entry["id"], "从旧节点分支", source_session_id=child["id"],
+                         source_revision=child["revision"], source_turn_id=first["id"])
+    for session, stage in ((child, "familiar"), (branch, "close")):
+        assert session["state"]["relationship"] == {
+            "stage": stage, "summary": "", "origin": "user",
+            "dimensions": {"tone": "playful", "initiative": "offer"},
+        }
+        assert "relationship_proposal" not in session["state"]
+        assert "summaries" not in session["state"]
+        assert "桂花茶" not in prepare_request(session, [], "你好").character_context.conversation_reference_context
+    assert repo.get("1", source["id"])["state"]["relationship"]["summary"] == "每周三喝桂花茶"
+    with pytest.raises(ValueError, match="不能同时"):
+        repo.create("1", entry["id"], "冲突", reset_relationship=True, **choices)
+    with pytest.raises(ValueError, match="仅适用于延续"):
+        repo.create("1", entry["id"], "分支", source_turn_id=first["id"], **choices)
+
+
 def test_continuation_choices_isolate_memory_relationship_and_raw_history(repo):
     from services.character_chat import prepare_request
 

@@ -254,6 +254,7 @@ class CharacterChatRepository:
         expected_character_revision=None,
         excluded_memory_ids=None,
         reset_relationship=False,
+        relationship_settings_only=False,
         inherit_history=True,
         shared_memory_ids=None,
         network_policy=None,
@@ -334,9 +335,11 @@ class CharacterChatRepository:
         if hypothesis and mode != "branch":
             raise ValueError("剧情假设仅能用于假想分支")
         excluded = set(excluded_memory_ids or [])
-        if excluded or reset_relationship or not inherit_history:
+        if excluded or reset_relationship or relationship_settings_only or not inherit_history:
             if mode != "continuation":
                 raise ValueError("继承调整仅适用于延续关系")
+            if reset_relationship and relationship_settings_only:
+                raise ValueError("重置关系和保留关系设置不能同时选择")
             known = {item.get("id") for item in state["memories"] if isinstance(item, dict)}
             if not excluded.issubset(known):
                 raise ValueError("所选记忆已变化，请刷新继承预览")
@@ -348,9 +351,16 @@ class CharacterChatRepository:
                 result.pop("summaries", None)
                 result.pop("summary_processing", None)
                 result["memories"] = [item for item in result["memories"] if item.get("id") not in excluded]
-                if reset_relationship:
-                    result["relationship"] = initial_state()["relationship"]
+                if reset_relationship or relationship_settings_only:
                     result.pop("relationship_proposal", None)
+                    relationship = initial_state()["relationship"]
+                    if relationship_settings_only:
+                        # Keep manual ownership so enrichment still requires approval.
+                        previous = result["relationship"]
+                        for key in ("stage", "dimensions", "origin"):
+                            if key in previous:
+                                relationship[key] = previous[key]
+                    result["relationship"] = relationship
                 return result
 
             state = adjusted(state)
@@ -364,6 +374,7 @@ class CharacterChatRepository:
             baseline["inheritance_choices"] = {
                 "excluded_memory_ids": sorted(excluded),
                 "reset_relationship": reset_relationship,
+                **({"relationship_settings_only": True} if relationship_settings_only else {}),
                 "inherit_history": inherit_history,
             }
         if mode != "branch":

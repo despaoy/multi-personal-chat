@@ -51,6 +51,7 @@ class CreateSession(BaseModel):
     expected_character_revision: int | None = Field(default=None, ge=1)
     excluded_memory_ids: list[str] = Field(default_factory=list, max_length=1000)
     reset_relationship: bool = False
+    relationship_settings_only: bool = False
     inherit_history: bool = True
     shared_memory_ids: list[str] = Field(default_factory=list, max_length=50)
     network_policy: Literal["cloud_allowed", "local_only"] | None = None

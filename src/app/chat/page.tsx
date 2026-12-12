@@ -97,7 +97,7 @@ function ChatWorkspace() {
   const previewRequest = useRef(0);
   const [sourceSelection, setSourceSelection] = useState<'default' | 'latest' | 'none'>('default');
   const [excludedMemories, setExcludedMemories] = useState<string[]>([]);
-  const [resetRelationship, setResetRelationship] = useState(false);
+  const [relationshipScope, setRelationshipScope] = useState<'full' | 'settings' | 'reset'>('full');
   const [inheritHistory, setInheritHistory] = useState(true);
   const [sharedMemories, setSharedMemories] = useState<CharacterSharedMemory[]>([]);
   const [selectedShared, setSelectedShared] = useState<string[]>([]);
@@ -169,7 +169,7 @@ function ChatWorkspace() {
     setSelectedShared([]);
     setAcceptChange(false);
     setExcludedMemories([]);
-    setResetRelationship(false);
+    setRelationshipScope('full');
     setInheritHistory(true);
     if (source) api.getContinuationPreview(source).then(result => { if (active && request === previewRequest.current) setPreview(result); })
       .catch(error => { if (active && request === previewRequest.current) setError(String(error)); });
@@ -411,7 +411,9 @@ function ChatWorkspace() {
             ...(preview && sourceSelection === 'none' ? { without_original_sources: true }
               : latestEdition && (sourceSelection === 'latest' || settingsChanged) ? { source_corpus_id: latestEdition.id } : {}),
             ...(preview ? { source_session_id: preview.source_session_id, source_revision: preview.source_revision, accept_settings_change: acceptChange,
-              excluded_memory_ids: excludedMemories, reset_relationship: resetRelationship, inherit_history: inheritHistory } : {}) });
+              excluded_memory_ids: excludedMemories, reset_relationship: relationshipScope === 'reset',
+              ...(relationshipScope === 'settings' ? { relationship_settings_only: true } : {}),
+              inherit_history: inheritHistory } : {}) });
           await refreshSessions(characterId); await open(created.id); clearDraft();
         }); }}>
           <h2 className="text-lg font-medium">开始新的对话</h2>
@@ -478,7 +480,7 @@ function ChatWorkspace() {
             <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。' : '索引尚未就绪，暂时无法核对原文。'}原会话继续使用原来的版本。</p>
           </div>}
           {preview && <details className="rounded-lg border p-3" open={settingsChanged}>
-            <summary className="cursor-pointer">查看设定差异与将继承的记忆</summary>
+            <summary className="cursor-pointer">查看设定差异，选择要带入的关系、记忆和对话</summary>
             {Object.entries(preview.changes).map(([field, change]) => <div key={field} className="my-3 space-y-1">
               <p className="font-medium">{({ name: '名字', persona: '人物设定', greeting: '开场白', scenario: '初始场景', relationships: '人物关系', examples: '示范对话', reference_text: '参考资料' } as Record<string, string>)[field] || field}</p>
               <pre className="whitespace-pre-wrap break-words text-sm">原设定：{typeof change.previous === 'string' ? change.previous : JSON.stringify(change.previous, null, 2)}</pre>
@@ -487,13 +489,18 @@ function ChatWorkspace() {
             {!Object.keys(preview.changes).length && <p className="my-2 text-sm">设定内容没有变化。</p>}
             <p className="text-sm">关系记录：{preview.relationship.summary || '暂无关系摘要'}</p>
             {preview.relationship.dimensions && <p className="text-sm">{describeRelationshipDimensions(preview.relationship.dimensions)}</p>}
-            <label className="my-2 flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={resetRelationship} onChange={event => setResetRelationship(event.target.checked)} />重置关系状态</label>
+            <fieldset disabled={busy} className="my-3 space-y-2 text-sm">
+              <legend className="font-medium">关系继承范围（当前为{relationshipStages[preview.relationship.stage]}）</legend>
+              <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'full'} onChange={() => setRelationshipScope('full')} />保留完整关系，包括摘要、引文和待确认建议</label>
+              <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'settings'} onChange={() => setRelationshipScope('settings')} />只保留熟悉程度、语气和话题偏好</label>
+              <label className="flex items-start gap-2"><input type="radio" name="relationship-scope" checked={relationshipScope === 'reset'} onChange={() => setRelationshipScope('reset')} />重置关系状态</label>
+            </fieldset>
             <p className="my-2 text-sm">选择要带入的记忆，可取消与新设定冲突的内容：</p>
             <ul className="space-y-2 text-sm">{preview.memories.map(memory => <li key={memory.id}>
               <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={!excludedMemories.includes(memory.id)} onChange={event => setExcludedMemories(previous => event.target.checked ? previous.filter(id => id !== memory.id) : [...previous, memory.id])} /><MemoryContent memory={memory} /></label>
             </li>)}</ul>
             <label className="my-2 flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={inheritHistory} onChange={event => setInheritHistory(event.target.checked)} />带入原始对话文字</label>
-            <p className="text-sm text-muted-foreground">原始文字可能仍提及被取消的记忆或旧关系。如不希望新会话读取这些内容，请取消带入原始对话。调整仅影响新会话。</p>
+            <p className="text-sm text-muted-foreground">关系、记忆和原始对话分别选择。{relationshipScope === 'full' && '完整关系里的摘要和引文可能提及未勾选的记忆。'}{inheritHistory && '原始对话仍可能提及旧关系或未勾选的记忆。'}这些选择只影响新会话。</p>
           </details>}
           {settingsChanged && <label className="flex items-start gap-2 rounded-lg border p-3 text-sm">
             <input type="checkbox" checked={acceptChange} disabled={busy} onChange={event => setAcceptChange(event.target.checked)} />
