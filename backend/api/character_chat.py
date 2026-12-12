@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.character_library import account, call
 from app.runtime import get_runtime_container
-from character.chat_habits import habit_replacements
+from character.chat_habits import HabitReplacementRequired, habit_replacements
 from character.chat_relationship import RelationshipDimensions, RelationshipStage
 from db.errors import RevisionConflictError
 from db.schemas import MessageText
@@ -475,5 +475,9 @@ def delete_memory(session_id: str, memory_id: str, body: Revision, owner=Depends
 def memory_change(repo, owner, session_id, revision, **kwargs):
     try:
         return call(lambda: repo.manage_memory(owner, session_id, revision, **kwargs))
+    except HabitReplacementRequired as exc:
+        raise HTTPException(422, {
+            "code": "habit_replacement_required", "message": str(exc), "replace_ids": exc.replace_ids,
+        }) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

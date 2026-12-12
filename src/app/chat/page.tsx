@@ -331,6 +331,31 @@ function ChatWorkspace() {
     });
   }
 
+  async function saveMemory(session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) {
+    const save = (ids?: string[]) => api.saveCharacterChatMemory(session.id, session.revision, content, memoryId, ids);
+    if (!replaceIds?.length) {
+      try {
+        await save();
+      } catch (error) {
+        // Corrections may conflict with different habits than the original proposal.
+        if (!memoryId || !(error instanceof ApiRequestError) || error.status !== 422) throw error;
+        const detail = error.detail as { code?: string; replace_ids?: unknown } | null;
+        if (detail?.code !== 'habit_replacement_required' || !Array.isArray(detail.replace_ids)
+          || !detail.replace_ids.length) throw error;
+        replaceIds = detail.replace_ids;
+      }
+    }
+    if (replaceIds?.length) {
+      const previous = session.state.memories.filter(item => item.status === 'confirmed' && replaceIds.includes(item.id));
+      if (previous.length !== replaceIds.length) throw new Error('记忆已变化，请刷新会话后重新核对。');
+      if (!window.confirm(`确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`)) return;
+      await save(replaceIds);
+    }
+    await open(session.id);
+    await refreshSessions(characterId);
+    if (memoryId) await refreshShared();
+  }
+
   function clearDeletionPreview() {
     setDeletionPreview(undefined);
     setRelatedDeletionIds([]);
@@ -684,12 +709,8 @@ function ChatWorkspace() {
                   const prompt = memory.fact_kind === 'shared_event'
                     ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
                     : '';
-                  const previous = session.state.memories.filter(item => memory.replace_ids?.includes(item.id));
-                  const question = previous.length
-                    ? `确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`
-                    : prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。';
-                  if (!window.confirm(question)) return;
-                  void run(async () => { await api.saveCharacterChatMemory(session.id, session.revision, content, memory.id, memory.replace_ids); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
+                  if (!memory.replace_ids?.length && !window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
+                  void run(() => saveMemory(session, content, memory.id, memory.replace_ids));
                 }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
                   setMemoryEditing(memory.id);
@@ -706,11 +727,10 @@ function ChatWorkspace() {
                 }}>删除</Button>
               </>}
             </MemoryList>
-            <form className="mt-3 space-y-2" onSubmit={event => { event.preventDefault(); void run(async () => {
-              await api.saveCharacterChatMemory(session.id, session.revision, memoryDraft, memoryEditing);
-              await open(session.id); await refreshSessions(characterId);
-              if (memoryEditing) await refreshShared();
-            }); }}>
+            <form className="mt-3 space-y-2" onSubmit={event => {
+              event.preventDefault();
+              void run(() => saveMemory(session, memoryDraft, memoryEditing));
+            }}>
               <Label htmlFor="memory-content">{memoryEditing ? '纠正记忆内容' : '添加会话记忆'}{editingExcerpt && ` · 「${editingExcerpt}」`}</Label>
               <textarea ref={memoryInput} id="memory-content" required maxLength={2000} disabled={busy} rows={2} className="w-full rounded-md border bg-background p-2" value={memoryDraft} onChange={event => setMemoryDraft(event.target.value)} />
               <Button disabled={busy || !memoryDraft.trim()}>保存记忆</Button>

@@ -9,6 +9,12 @@ _EXPLICIT_HABIT = re.compile(
 _SAVED_HABIT = re.compile(rf"(?:我|用户)?(?:现在|平时|通常|一向)?{_HABIT_CHOICE}[。.!！]?")
 
 
+class HabitReplacementRequired(ValueError):
+    def __init__(self, replace_ids):
+        super().__init__("请先确认要替换的习惯")
+        self.replace_ids = replace_ids
+
+
 def explicit_habit(message, session):
     text = message.strip()
     name = session.get("character", {}).get("settings", {}).get("name")

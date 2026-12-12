@@ -6,7 +6,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from character.chat_habits import habit_replacements
+from character.chat_habits import HabitReplacementRequired, habit_replacements
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -819,6 +819,8 @@ class CharacterChatRepository:
                 raise CharacterNotFoundError("记忆不存在")
             if content is not None:
                 replacements = habit_replacements({**current, "content": content}, memories)
+        if replacements and not replace_ids:
+            raise HabitReplacementRequired(replacements)
         if set(replace_ids) != set(replacements or ()):
             raise ValueError("待替换的习惯与确认范围不一致，请刷新会话，核对后再确认")
         now = timestamp()

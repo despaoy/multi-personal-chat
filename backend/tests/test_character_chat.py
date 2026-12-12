@@ -1172,6 +1172,13 @@ def test_habit_confirmation_requires_exact_replacement_scope(repo):
         url = path + "/memories/milk"
         body = {"revision": session["revision"], "content": proposed["content"]}
         assert client.put(url, json=body).status_code == 422
+        # The correction can target a different habit from the original suggestion.
+        correction = {**body, "content": "我平时不吃苹果。"}
+        review = client.put(url, json=correction)
+        assert review.status_code == 422
+        assert review.json()["detail"]["code"] == "habit_replacement_required"
+        assert review.json()["detail"]["replace_ids"] == ["fruit"]
+        assert client.put(url, json={**correction, "replace_ids": proposed["replace_ids"]}).status_code == 422
         assert client.put(url, json={**body, "replace_ids": [old["id"], "fruit"]}).status_code == 422
         assert repo.get("1", sid)["state"]["memories"] == state["memories"]
         accepted = client.put(url, json={**body, "replace_ids": proposed["replace_ids"]})
