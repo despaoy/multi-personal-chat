@@ -149,7 +149,7 @@ function ChatWorkspace() {
   const canStart = !busy && !!selectedCharacter && (!source || (preview && !previewNeedsRefresh))
     && !needsSourceChoice && (!settingsChanged || acceptChange) && revisedSummary?.trim() !== '';
   const loadVersion = useRef(0);
-  const lastTurn = useRef<{ sessionId: string; index: number; id: string } | null>(null);
+  const activeChat = useRef<{ sessionId: string; index: number; id?: string } | null>(null);
   const [historyRewrite, setHistoryRewrite] = useState(0);
   const requestedSession = useRef<{ characterId: string; sessionId: string } | null>(null);
 
@@ -157,16 +157,39 @@ function ChatWorkspace() {
     if (recoveredError) setError(current => current === recoveredError ? '' : current);
     setSnapshot(response);
     const { id, revision } = response.session;
-    const previous = lastTurn.current;
+    const previous = activeChat.current;
     if (previous?.sessionId === id && response.turns[previous.index]?.id !== previous.id) {
       setHistoryRewrite(value => value + 1);
     }
     const index = response.turns.length - 1;
-    lastTurn.current = index < 0 ? null : { sessionId: id, index, id: response.turns[index].id };
+    activeChat.current = { sessionId: id, index, id: response.turns[index]?.id };
     setSessions(previous => previous.map(item => item.id === id ? { ...item, revision } : item));
   }, []);
+  const removeSessions = useCallback((ids: string[]) => {
+    const removed = new Set(ids);
+    setDeletedInboxSessions(previous => new Set([...previous, ...ids]));
+    setSessions(previous => previous.filter(item => !removed.has(item.id)));
+    setSharedMemories(previous => previous.filter(item => !removed.has(item.source_session_id)));
+    setDeleteSelection([]);
+    setDeletionPreview(undefined);
+    setRelatedDeletionIds([]);
+    setSourceExcerpt(undefined);
+    if (!activeChat.current || !removed.has(activeChat.current.sessionId)) return false;
+    activeChat.current = null;
+    rememberChatLocation(characterId);
+    setSnapshot(undefined);
+    setNewSession(true);
+    setSource('');
+    setBranchTurn(undefined);
+    return true;
+  }, [characterId]);
+
+  const onMissing = useCallback((id: string) => {
+    if (removeSessions([id])) setError('会话已删除或不可访问。');
+  }, [removeSessions]);
+
   const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send } =
-    useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot });
+    useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onMissing });
 
   const refreshShared = useCallback(async () => {
     const result = await api.listSharedChatMemories();
@@ -202,7 +225,14 @@ function ChatWorkspace() {
     initial?: { version: number; characterId: string }; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
   } = {}) => {
-    const response = await api.getCharacterChat(id, signal, undefined, previous);
+    const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
+      if (error instanceof ApiRequestError && error.status === 404 && activeChat.current?.sessionId === id) {
+        onMissing(id);
+        resetDraft();
+        throw new Error('会话已删除或不可访问。');
+      }
+      throw error;
+    });
     if (initial && initial.version !== loadVersion.current) return response;
     if (initial && response.session.character_id !== initial.characterId) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
@@ -217,7 +247,7 @@ function ChatWorkspace() {
     setNewSession(false);
     setBranchTurn(undefined);
     return response;
-  }, [applySnapshot]);
+  }, [applySnapshot, onMissing, resetDraft]);
 
   useEffect(() => {
     if (branchOrigin) focusTurn(branchOrigin);
@@ -250,6 +280,7 @@ function ChatWorkspace() {
     setDeletionPreview(undefined);
     setRelatedDeletionIds([]);
     setSessionOffset(0); setMoreSessions(false); setSourceExcerpt(undefined);
+    activeChat.current = null;
     setSelectedShared([]);
     setSnapshot(undefined);
     setSource('');
@@ -301,12 +332,8 @@ function ChatWorkspace() {
     const selected = [...deletionPreview.selected, ...deletionPreview.related.filter(item => relatedDeletionIds.includes(item.id))];
     try {
       const result = await api.deleteCharacterChats(selected.map(({ id, revision }) => ({ id, revision })));
-      setDeletedInboxSessions(previous => new Set([...previous, ...result.deleted_session_ids]));
-      setDeleteSelection([]); setSource(''); setSourceExcerpt(undefined);
-      if (session && result.deleted_session_ids.includes(session.id)) {
-        rememberChatLocation(characterId);
-        setSnapshot(undefined); setNewSession(true); resetDraft(); setBranchTurn(undefined);
-      }
+      if (removeSessions(result.deleted_session_ids)) resetDraft();
+      setSource('');
       await refreshSessions(characterId); await refreshShared();
     } catch (error) {
       if (error instanceof ApiRequestError && [404, 409].includes(error.status)) await refreshSessions(characterId);

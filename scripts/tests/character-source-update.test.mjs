@@ -446,6 +446,7 @@ test('inbox on a different character opens the linked session even outside the f
   };
   const receiving = { ...character, id: 'other-role' };
   const opened = [];
+  let deleted = false;
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     getLibraryCharacter: async id => {
@@ -463,6 +464,7 @@ test('inbox on a different character opens the linked session even outside the f
     }] }),
     getCharacterChat: async id => {
       opened.push(id);
+      if (deleted) throw new ErrorClass(404);
       return { session: { id, character_id: receiving.id, character: receiving, title: id === 'wanted' ? '已打开的会话' : '列表里的会话', mode: 'initial',
         baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [] } }, turns: [] };
     },
@@ -478,6 +480,11 @@ test('inbox on a different character opens the linked session even outside the f
     await click(renderer, '列表里的会话');
     assert.deepEqual(opened, ['wanted', 'listed']);
     assert.deepEqual(replaced, ['?character=other-role&session=listed']);
+    deleted = true;
+    await click(renderer, '刷新会话');
+    assert.equal(globalThis.window.location.search, '?character=other-role');
+    assert.equal(renderer.root.findAllByProps({ id: 'chat-message' }).length, 0);
+    assert.ok(renderer.root.findAllByProps({ role: 'alert' }).some(node => text(node).includes('会话已删除')));
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = originalWindow;

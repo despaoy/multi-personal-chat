@@ -19,7 +19,11 @@ function sessionUnavailable(error: unknown) {
 
 export function useCharacterChatGeneration(
   snapshot: CharacterChatSnapshot | undefined,
-  { paused, onPoll }: { paused: boolean; onPoll: (snapshot: CharacterChatSnapshot, recoveredError?: string) => void },
+  { paused, onPoll, onMissing }: {
+    paused: boolean;
+    onPoll: (snapshot: CharacterChatSnapshot, recoveredError?: string) => void;
+    onMissing: (sessionId: string) => void;
+  },
 ) {
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState<string>();
@@ -144,6 +148,11 @@ export function useCharacterChatGeneration(
         }
       } catch (error) {
         if (controller.signal.aborted) return;
+        if (error instanceof ApiRequestError && error.status === 404) {
+          resetDraft();
+          onMissing(sessionId);
+          return;
+        }
         if (sessionUnavailable(error)) {
           setRecovery(null);
           return;
@@ -160,7 +169,7 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering, waitingRevision, previous]);
+  }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, onMissing, resetDraft, recovering, waitingRevision, previous]);
 
   return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send };
 }
