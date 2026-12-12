@@ -11,6 +11,7 @@ import pytest
 from character.library import CharacterSettings
 from db.database import SQLiteDB
 from db.errors import RevisionConflictError
+from inference.chat_stream import CompletionLengthError
 from inference.generation_request import RetrievalResult
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository, GenerationInProgressError
@@ -213,7 +214,11 @@ def test_concurrent_claims_allow_only_one_provider_attempt(setup):
     assert sum(item is not None for item in outcomes) == 1
 
 
-def test_failure_retries_same_identity_and_replay_skips_provider(setup):
+@pytest.mark.parametrize(("failure", "code"), [
+    (RuntimeError("provider unavailable"), "generation_failed"),
+    (CompletionLengthError("output limit"), "completion_length"),
+])
+def test_failure_retries_same_identity_and_replay_skips_provider(setup, failure, code):
     db, repo, session, jobs = setup
     calls = 0
 
@@ -221,7 +226,7 @@ def test_failure_retries_same_identity_and_replay_skips_provider(setup):
         nonlocal calls
         calls += 1
         if calls == 1:
-            raise RuntimeError("provider unavailable")
+            raise failure
         return "你好", "test"
 
     service = CharacterChatService(db, complete)
@@ -229,9 +234,10 @@ def test_failure_retries_same_identity_and_replay_skips_provider(setup):
     def generate(message="你好"):
         return asyncio.run(service.generate("1", session["id"], revision=1, request_id="request", message=message))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(type(failure)):
         generate()
-    assert jobs.get("1", session["id"], "request")["status"] == "failed"
+    failed = jobs.pending("1", session["id"])
+    assert failed["status"] == "failed" and failed["error_code"] == code
     with pytest.raises(RevisionConflictError):
         generate("偷偷替换消息")
     first = generate()

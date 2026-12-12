@@ -14,6 +14,7 @@ from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, p
 from character.memory_extractor import memory_write_allowed
 from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
+from inference.chat_stream import CompletionLengthError
 from inference.generation_options import read_generation_options
 from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
 from infra.environment import read_positive_float
@@ -333,9 +334,12 @@ class CharacterChatService:
             async with asyncio.timeout(600):
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token)
         except BaseException as exc:
-            code = "interrupted" if isinstance(exc, asyncio.CancelledError) else "generation_failed"
             if isinstance(exc, (SourceFailure, LocalOnlyPolicyError)):
                 code = exc.code
+            elif isinstance(exc, CompletionLengthError):
+                code = "completion_length"
+            else:
+                code = "interrupted" if isinstance(exc, asyncio.CancelledError) else "generation_failed"
             await asyncio.shield(asyncio.to_thread(self.generations.fail, session_id, request_id, token, code))
             raise
 

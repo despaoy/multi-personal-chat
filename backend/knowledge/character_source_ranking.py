@@ -18,6 +18,7 @@ class SourceFailure(RuntimeError):
     messages = {
         "source_index_pending": "原作资料索引尚未就绪，请等待索引完成后重试。",
         "source_index_failed": "原作资料索引处理失败，请在“我的角色”中找到该资料版本并选择“重试处理”。",
+        "source_search_unconfigured": "原作资料检索已启用，但未配置 CHARACTER_SEARCH_URL。请联系管理员配置检索地址后重试。",
         "source_search_failed": "原作资料检索失败，请稍后重试。",
         "source_rerank_failed": "原作资料重排失败，请稍后重试。",
         "source_rerank_busy": "原作资料重排服务繁忙，请稍后重试。",

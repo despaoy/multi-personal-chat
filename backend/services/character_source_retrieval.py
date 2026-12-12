@@ -26,11 +26,6 @@ from services.character_chat_policy import require_local_endpoint
 from services.character_chat_vectors import embedding_identity
 
 
-class MissingSourceSearchURLError(ValueError):
-    def __init__(self):
-        super().__init__("原作资料检索已启用，但未配置 CHARACTER_SEARCH_URL。请联系管理员配置检索地址后重试。")
-
-
 def _revoked(request):
     return replace(request, retrieval=RetrievalResult(
         status='character_abstention', reason='source_version_revoked',
@@ -130,7 +125,7 @@ async def retrieve_configured_sources(request, session, *, database, prior_passa
 
     url = os.getenv('CHARACTER_SEARCH_URL', '').strip()
     if not url:
-        raise MissingSourceSearchURLError()
+        raise SourceFailure("source_search_unconfigured")
     require_local_endpoint(session, url, service="原作资料检索")
     try:
         provider = get_default_embedding_provider()
