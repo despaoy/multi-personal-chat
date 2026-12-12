@@ -984,6 +984,40 @@ def test_web_memory_auto_confirmation_requires_user_assertion(repo, message, evi
         assert pending["status"] == "pending" and pending["memory_key"] == candidate["memory_key"]
 
 
+def test_habit_identity_survives_addressing_temporary_choices_and_writer_variants(repo):
+    import json
+
+    from character.memory_llm import MemoryLlmConfig
+    from services.character_chat_memory import enrich_state
+
+    session = repo.create("1", character(repo)["id"], "饮品")
+    config = MemoryLlmConfig(True, "https://test.invalid", "test")
+
+    def add(message, evidence, value, qualifier="frequency"):
+        class Writer:
+            async def complete(self, messages):
+                return json.dumps({"memories": [{
+                    "operation": "ADD", "kind": "other_user_fact", "value": value,
+                    "evidence": evidence, "qualifiers": {qualifier: evidence},
+                    "confidence": 0.99, "attributed_to": "user",
+                }]})
+
+        session["state"] = asyncio.run(enrich_state(
+            message, session, str(len(session["state"]["memories"])), config=config, completion=Writer(),
+        ))
+        assert session["state"]["memory_processing"] == "completed"
+        return session["state"]["memories"][-1]
+
+    assert add("今天不想喝咖啡", "今天不想喝咖啡", "喝咖啡", "time")["status"] == "pending"
+    first = add("旅人，记住，我平时不喝咖啡。", "我平时不喝咖啡", "喝咖啡")
+    assert first["status"] == "confirmed" and first["content"] == "用户平时不喝咖啡"
+    assert add("旅人，记住，我平时只喝桂花茶。", "我平时只喝桂花茶", "桂花茶")["status"] == "confirmed"
+    change = add("我平时喝咖啡。", "我平时喝咖啡", "咖啡")
+    assert change["status"] == "pending" and change["memory_key"] == first["memory_key"]
+    assert add("我平时喝牛奶。", "我平时喝牛奶", "牛奶")["status"] == "pending"
+    assert add("假如，记住，我平时吃苹果。", "我平时吃苹果", "苹果")["status"] == "pending"
+
+
 @pytest.mark.parametrize(("qualifiers", "expected"), [
     ({"frequency": {"source_unit": "q1"}}, "confirmed"),
     ({"frequency": "平时"}, "confirmed"),

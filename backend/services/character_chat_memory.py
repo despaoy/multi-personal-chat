@@ -27,9 +27,46 @@ _SESSION_INSTRUCTIONS = (
 )
 
 _EXPLICIT_HABIT = re.compile(
-    r"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向)(?:不)?"
+    r"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向)(?P<modifier>不|只)?"
     r"(?P<action>喝|吃|用|买|选)(?P<subject>[\w]{1,20}))[。.!！]?"
 )
+
+
+def _explicit_habit(message, session):
+    text = message.strip()
+    name = session.get("character", {}).get("settings", {}).get("name")
+    if name:
+        text = re.sub(rf"^{re.escape(name)}[，,]\s*(?=(?:请)?记住)", "", text, count=1)
+    habit = _EXPLICIT_HABIT.fullmatch(text)
+    if habit and not habit["subject"].endswith(("吗", "呢", "吧", "么")):
+        return habit
+
+
+def _habit_keys(habit):
+    action, subject = habit["action"], habit["subject"]
+    # The writer can identify either the object or the whole verb phrase.
+    # Polarity belongs to the claim, never to the identity of the habit.
+    return {f"fact_{subject}", f"fact_{action}{subject}", f"fact_habit_{action}_{subject}",
+            f"fact_{habit['modifier'] or ''}{action}{subject}"}
+
+
+def _needs_habit_review(habit, memories):
+    aliases = _habit_keys(habit)
+    action = habit["action"]
+    aliases.update(f"fact_{prefix}{action}{habit['subject']}" for prefix in ("不", "只"))
+    for item in memories:
+        if item.get("status") == "pending" and (item.get("qualifiers") or {}).get("time"):
+            continue
+        key = item.get("memory_key") or ""
+        if key in aliases:
+            return True
+        if not key.startswith(f"fact_habit_{action}_"):
+            continue
+        # Two different positive choices can conflict if either is exclusive.
+        exclusive = habit["modifier"] == "只" or f"只{action}" in item["content"]
+        if exclusive and habit["modifier"] != "不" and f"不{action}" not in item["content"]:
+            return True
+    return False
 
 
 def _write_blocker(config, session, message):
@@ -125,7 +162,7 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
             scope_authorization=authorization,
         )
         assertions = extract_memories(message)
-        habit = _EXPLICIT_HABIT.fullmatch(message.strip())
+        habit = _explicit_habit(message, session)
         for proposal in proposals:
             memory = proposal.memory
             # Erasure is handled by the explicit user-facing memory controls.
@@ -146,7 +183,7 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
                 and proposal.qualifiers in (
                     (), (("frequency", habit["frequency"]),), (("frequency", habit["claim"]),),
                 )
-                and key in {"fact_" + habit["subject"], f"fact_habit_{habit['action']}_{habit['subject']}"}
+                and key in _habit_keys(habit)
                 and habit["claim"] in proposal.evidence
             )
             if verified_habit:
@@ -159,7 +196,10 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
             if any(item["content"] == content for item in same_key):
                 continue
             confirmed = (
-                proposal.operation == "ADD" and ((preference is not None and unqualified) or verified_habit)
+                proposal.operation == "ADD" and (
+                    (preference is not None and unqualified)
+                    or (verified_habit and not _needs_habit_review(habit, state["memories"]))
+                )
                 and not same_key
                 and not any(not item.get("memory_key") for item in state["memories"])
             )
