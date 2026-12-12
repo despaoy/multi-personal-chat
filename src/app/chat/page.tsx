@@ -150,7 +150,7 @@ function ChatWorkspace() {
     lastTurn.current = index < 0 ? null : { sessionId: id, index, id: response.turns[index].id };
     setSessions(previous => previous.map(item => item.id === id ? { ...item, revision } : item));
   }, []);
-  const { draft, setDraft, editing, editDraft, clearDraft, restoreDraft, watchedRequest, send } =
+  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot });
 
   const refreshShared = useCallback(async () => {
@@ -238,7 +238,7 @@ function ChatWorkspace() {
     setSource('');
     setAcceptChange(false);
     setNewSession(true);
-    clearDraft();
+    resetDraft();
     setBranchTurn(undefined);
     if (!characterId) return;
     const initial = requestedSession.current;
@@ -249,7 +249,7 @@ function ChatWorkspace() {
         if (initial?.characterId === characterId) await open(initial.sessionId, { initial: { version, characterId } });
       }
     }).catch(error => { if (version === loadVersion.current) setError(String(error)); });
-  }, [characterId, clearDraft, open]);
+  }, [characterId, resetDraft, open]);
 
   async function run(operation: () => Promise<void>) {
     setBusy(true);
@@ -288,7 +288,7 @@ function ChatWorkspace() {
       setDeleteSelection([]); setSource(''); setSourceExcerpt(undefined);
       if (session && result.deleted_session_ids.includes(session.id)) {
         rememberChatLocation(characterId);
-        setSnapshot(undefined); setNewSession(true); clearDraft(); setBranchTurn(undefined);
+        setSnapshot(undefined); setNewSession(true); resetDraft(); setBranchTurn(undefined);
       }
       await refreshSessions(characterId); await refreshShared();
     } catch (error) {
@@ -304,7 +304,7 @@ function ChatWorkspace() {
     setBranchOrigin(undefined);
     try {
       const parent = await open(branch.source_session_id);
-      clearDraft();
+      resetDraft();
       if (branch.source_turn_id) {
         if ([...parent.turns, ...parent.session.baseline.history].some(turn => turn.id === branch.source_turn_id)) {
           setBranchOrigin(branch.source_turn_id);
@@ -350,7 +350,7 @@ function ChatWorkspace() {
         }}>新会话</Button>
         <nav aria-label="会话列表" className="space-y-2">
           {sessions.map(item => <button key={item.id} disabled={busy} onClick={() => void run(async () => {
-            await open(item.id); clearDraft();
+            await open(item.id); resetDraft();
           })} className={`w-full rounded-lg border p-3 text-left ${session?.id === item.id && !newSession ? 'bg-muted' : ''}`}>
             <span className="block">{item.title}</span>
             <span className="text-xs text-muted-foreground">{item.mode === 'branch' ? '假想分支' : item.mode === 'continuation' ? '延续关系' : '初识'} · 角色版本 {item.character_revision}</span>
@@ -414,7 +414,7 @@ function ChatWorkspace() {
               excluded_memory_ids: excludedMemories, reset_relationship: relationshipScope === 'reset',
               ...(relationshipScope === 'settings' ? { relationship_settings_only: true } : {}),
               inherit_history: inheritHistory } : {}) });
-          await refreshSessions(characterId); await open(created.id); clearDraft();
+          await refreshSessions(characterId); await open(created.id); resetDraft();
         }); }}>
           <h2 className="text-lg font-medium">开始新的对话</h2>
           <label className="flex items-center gap-2"><input type="checkbox" checked={localOnly} disabled={busy} onChange={event => setLocalOnly(event.target.checked)} />仅使用本地模型</label>
@@ -675,13 +675,13 @@ function ChatWorkspace() {
               <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
               <AnswerSources evidence={turn.evidence} />
               <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => editDraft(turn.id, turn.message)}>编辑</Button>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => resetDraft(turn.message, turn.id)}>编辑</Button>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
                   if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
                   void run(async () => {
                     await api.retractCharacterChat(session.id, turn.id, session.revision);
                     await open(session.id); await refreshSessions(characterId); await refreshShared();
-                    clearDraft();
+                    resetDraft();
                   });
                 }}>从此处撤回</Button>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setBranchTurn(turn.id); setHypothesis(''); }}>创建分支</Button>
@@ -694,7 +694,7 @@ function ChatWorkspace() {
             void run(async () => {
               const branch = await api.createCharacterChat({ character_id: characterId, title: branchTitle || defaultBranchTitle,
                 source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis });
-              await refreshSessions(characterId); await open(branch.id); clearDraft();
+              await refreshSessions(characterId); await open(branch.id); resetDraft();
             });
           }}>
             <Label htmlFor="branch-title">分支名称（可选）</Label>
@@ -710,8 +710,8 @@ function ChatWorkspace() {
             <Label htmlFor="chat-message">{editing ? '编辑消息并替换后续走向' : '发送消息'}</Label>
             {editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
             <textarea id="chat-message" required maxLength={8000} disabled={busy} rows={4} className="w-full rounded-md border bg-background p-3" value={draft} onChange={event => setDraft(event.target.value)} />
-            <div className="flex gap-2"><Button disabled={busy || generation?.status === 'running' || (enrichmentPending && !editing) || !draft.trim()}>{busy ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
-              {editing && <Button type="button" variant="ghost" disabled={busy} onClick={clearDraft}>取消编辑</Button>}
+            <div className="flex gap-2"><Button disabled={busy || !canSend}>{busy ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
+              {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => resetDraft()}>取消编辑</Button>}
             </div>
           </form>
         </>}

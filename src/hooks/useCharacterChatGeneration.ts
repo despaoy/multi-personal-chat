@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiRequestError } from '@/lib/api';
 import type { SendCharacterChatMessage } from '@/lib/api-contracts';
@@ -13,6 +11,10 @@ const STATUS_READ_TIMEOUT_MS = 10_000;
 
 function includesTurn(snapshot: CharacterChatSnapshot, requestId: string) {
   return snapshot.turns.some(turn => turn.request_id === requestId);
+}
+
+function sessionUnavailable(error: unknown) {
+  return error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
 }
 
 export function useCharacterChatGeneration(
@@ -30,25 +32,18 @@ export function useCharacterChatGeneration(
   const enrichmentPending = snapshot?.enrichment_pending;
   const previous = snapshot?.turns?.length ? snapshot.turns : undefined;
 
-  const clearDraft = useCallback(() => {
-    setRecovery(null);
-    pending.current = null;
-    setDraft('');
-    setEditing(undefined);
-  }, []);
+  const canSend = !!draft.trim() && generationStatus !== 'running' && (!enrichmentPending || !!editing);
 
-  function editDraft(turnId: string, message: string) {
+  const resetDraft = useCallback((message = '', turnId?: string) => {
     setRecovery(null);
     pending.current = null;
     setDraft(message);
     setEditing(turnId);
-  }
+  }, []);
 
   function restoreDraft(sessionId: string, body: SendCharacterChatMessage) {
-    setRecovery(null);
+    resetDraft(body.message, body.replace_turn_id || undefined);
     pending.current = { sessionId, body };
-    setDraft(body.message);
-    setEditing(body.replace_turn_id || undefined);
   }
 
   async function send({
@@ -61,7 +56,8 @@ export function useCharacterChatGeneration(
     refreshShared: () => Promise<void>;
   }) {
     const session = snapshot?.session;
-    if (!session || !draft.trim() || generationStatus === 'running' || (enrichmentPending && !editing)) return;
+    if (!session || !canSend) return;
+    const reloadSession = () => reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
     const existing = pending.current;
     const body = existing?.sessionId === session.id
       && existing.body.message === draft
@@ -78,14 +74,14 @@ export function useCharacterChatGeneration(
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
     try {
       await api.sendCharacterChat(session.id, body);
-      await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
-      clearDraft();
+      await reloadSession();
+      resetDraft();
     } catch (error) {
       // The server may have saved the reply before the connection failed.
       try {
-        const response = await reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
+        const response = await reloadSession();
         if (includesTurn(response, body.request_id)) {
-          clearDraft();
+          resetDraft();
           if (body.replace_turn_id) await refreshShared();
           return;
         }
@@ -93,7 +89,7 @@ export function useCharacterChatGeneration(
           pending.current = null;
         }
       } catch (readError) {
-        if (readError instanceof ApiRequestError && [401, 403, 404].includes(readError.status)) throw error;
+        if (sessionUnavailable(readError)) throw error;
       }
       if (pending.current?.body === body && (!(error instanceof ApiRequestError) || error.status >= 500)) {
         setRecovery({
@@ -148,7 +144,7 @@ export function useCharacterChatGeneration(
         }
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (error instanceof ApiRequestError && [401, 403, 404].includes(error.status)) {
+        if (sessionUnavailable(error)) {
           setRecovery(null);
           return;
         }
@@ -166,5 +162,5 @@ export function useCharacterChatGeneration(
     };
   }, [sessionId, generationStatus, enrichmentPending, paused, onPoll, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, editing, editDraft, clearDraft, restoreDraft, watchedRequest, send };
+  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send };
 }
