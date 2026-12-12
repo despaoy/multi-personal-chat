@@ -66,28 +66,35 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
-    def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None):
+    def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None, through_turn=None):
         # A rewind snapshot can contain every memory and summary accumulated so far.
         columns = "t.*" if include_states else (
             "t.id,t.session_id,t.position,t.request_id,t.request_revision,t.replaces_turn_id,"
             "t.message,t.reply,t.model,t.active,t.created_at"
         )
         params = {"id": session_id, "owner": owner}
-        lower_bound = ""
+        bounds = ""
         if from_turn:
             # Include the cursor as proof the cached prefix survived. A missing or
             # retracted cursor falls back to the full path (positions start at 1).
-            lower_bound = (
+            bounds = (
                 "AND t.position >= COALESCE((SELECT position FROM character_chat_turns "
                 "WHERE session_id=:id AND id=:cursor AND active=1), 0) "
             )
             params["cursor"] = from_turn
+        if through_turn:
+            # A missing or retracted branch point must not select the full path.
+            bounds += (
+                "AND t.position <= (SELECT position FROM character_chat_turns "
+                "WHERE session_id=:id AND id=:endpoint AND active=1) "
+            )
+            params["endpoint"] = through_turn
         rows = self.database.execute_sql(
             f"SELECT {columns},e.payload_json FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "
             "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
             "WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 "
-            f"{lower_bound}ORDER BY t.position",
+            f"{bounds}ORDER BY t.position",
             params,
         )
         return [self.decode_turn(row) for row in rows]
@@ -270,6 +277,36 @@ class CharacterChatRepository:
             "memories": source["state"]["memories"],
         }
 
+    def _inheritance_history(self, source, through_turn):
+        inherited = source["baseline"]["history"]
+        if through_turn:
+            for index, point in enumerate(inherited):
+                if point["id"] == through_turn:
+                    return inherited[:index + 1]
+
+        owner, session_id = source["owner_user_id"], source["id"]
+        turns = self._active_turns(owner, session_id, through_turn=through_turn)
+        if self.current_revision(owner, session_id) != source["revision"]:
+            raise RevisionConflictError()
+        if through_turn and (not turns or turns[-1]["id"] != through_turn):
+            raise CharacterNotFoundError("分支起点不存在或已撤回")
+
+        history = list(inherited)
+        for turn in turns:
+            history.append({
+                "id": turn["id"],
+                "session_id": session_id,
+                "created_at": turn["created_at"],
+                "message": turn["message"],
+                "reply": turn["reply"],
+                "evidence": turn["evidence"],
+                "state_after": json.loads(turn["state_after_json"]),
+                "character_revision": source["character_revision"],
+                "hypothesis": source["hypothesis"],
+                "source_corpus_id": source["source_corpus_id"],
+            })
+        return history
+
     def create(
         self,
         owner,
@@ -301,7 +338,7 @@ class CharacterChatRepository:
         settings_changed = False
         statements = []
         if source_session_id:
-            source, turns = self.snapshot(owner, source_session_id)
+            source = self.get(owner, source_session_id)
             if source["network_policy"] == "local_only":
                 if network_policy == "cloud_allowed":
                     raise ValueError("仅本地会话的继承与分支必须保留仅本地策略")
@@ -313,31 +350,11 @@ class CharacterChatRepository:
             mode = "branch" if source_turn_id else "continuation"
             if source["mode"] == "branch" and mode == "continuation":
                 raise ValueError("假想分支只能继续原分支或创建子分支，不能作为普通会话的关系起点")
-            history = [
-                *source["baseline"]["history"],
-                *[
-                    {
-                        "id": turn["id"],
-                        "session_id": source_session_id,
-                        "created_at": turn["created_at"],
-                        "message": turn["message"],
-                        "reply": turn["reply"],
-                        "evidence": turn["evidence"],
-                        "state_after": json.loads(turn["state_after_json"]),
-                        "character_revision": source["character_revision"],
-                        "hypothesis": source["hypothesis"],
-                        "source_corpus_id": source["source_corpus_id"],
-                    }
-                    for turn in turns
-                ],
-            ]
+            history = self._inheritance_history(source, source_turn_id) if inherit_history or source_turn_id else []
             if source_turn_id:
-                selected = next((turn for turn in history if turn["id"] == source_turn_id), None)
-                if selected is None:
-                    raise CharacterNotFoundError("分支起点不存在或已撤回")
+                selected = history[-1]
                 if "state_after" not in selected or "character_revision" not in selected:
                     raise ValueError("这段旧版继承记录未保存逐轮状态，无法准确创建分支")
-                history = history[: history.index(selected) + 1]
                 state = selected["state_after"]
                 character = self.characters.get(owner, character_id, selected["character_revision"])
                 # Preserve the premise at the selected point when branching again.
@@ -407,12 +424,9 @@ class CharacterChatRepository:
                     summary=revised_relationship_summary.strip(), origin="user", source_turn_id=None,
                 )
             baseline["state"] = state
-            if not inherit_history:
-                baseline["history"] = []
-            else:
-                for turn in baseline["history"]:
-                    if "state_after" in turn:
-                        turn["state_after"] = adjusted(turn["state_after"])
+            for turn in baseline["history"]:
+                if "state_after" in turn:
+                    turn["state_after"] = adjusted(turn["state_after"])
             baseline["inheritance_choices"] = {
                 "excluded_memory_ids": sorted(excluded),
                 "reset_relationship": reset_relationship,
