@@ -26,10 +26,11 @@ _SESSION_INSTRUCTIONS = (
     "value 只取原文中一段连续的短语，不拼接时间、地点和行动。"
 )
 
+_HABIT_CHOICE = r"(?P<modifier>不|只)?(?P<action>喝|吃|用|买|选)(?P<subject>\w{1,20})"
 _EXPLICIT_HABIT = re.compile(
-    r"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向)(?P<modifier>不|只)?"
-    r"(?P<action>喝|吃|用|买|选)(?P<subject>[\w]{1,20}))[。.!！]?"
+    rf"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向){_HABIT_CHOICE})[。.!！]?"
 )
+_SAVED_HABIT = re.compile(rf"(?:我|用户)?(?:现在|平时|通常|一向)?{_HABIT_CHOICE}[。.!！]?")
 
 
 def _explicit_habit(message, session):
@@ -58,6 +59,14 @@ def _needs_habit_review(habit, memories):
         if item.get("status") == "pending" and (item.get("qualifiers") or {}).get("time"):
             continue
         key = item.get("memory_key") or ""
+        # Corrections and shared copies can retain the original extraction key.
+        # Check the approved text without changing its evidence or persisted identity.
+        if item.get("origin") in {"user", "shared"} and item.get("status") == "confirmed":
+            saved = _SAVED_HABIT.fullmatch(item["content"].strip())
+            if saved and saved["action"] == action:
+                modifiers = (habit["modifier"], saved["modifier"])
+                if saved["subject"] == habit["subject"] or ("只" in modifiers and "不" not in modifiers):
+                    return True
         if key in aliases:
             return True
         if not key.startswith(f"fact_habit_{action}_"):

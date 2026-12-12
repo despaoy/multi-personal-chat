@@ -1021,6 +1021,42 @@ def test_web_memory_auto_confirmation_requires_user_assertion(repo, message, evi
         assert pending["status"] == "pending" and pending["memory_key"] == candidate["memory_key"]
 
 
+@pytest.mark.parametrize(("correction", "claim", "value", "expected"), [
+    ("我现在只喝桂花乌龙", "我平时喝牛奶", "牛奶", "pending"),
+    ("我现在喝牛奶", "我平时只喝茶", "茶", "pending"),
+    ("我不喝牛奶", "我平时喝牛奶", "牛奶", "pending"),
+    ("我现在只喝桂花乌龙", "我平时吃苹果", "苹果", "confirmed"),
+    ("我现在只喝桂花乌龙", "我平时不喝牛奶", "牛奶", "confirmed"),
+])
+def test_corrected_habit_conflict_uses_current_text(repo, correction, claim, value, expected):
+    from character.memory_llm import MemoryLlmConfig
+    from services.character_chat_memory import enrich_state
+
+    session = repo.create("1", character(repo)["id"], "纠正偏好")
+    state = session["state"]
+    state["memories"] = [{
+        "id": "drink", "memory_key": "fact_咖啡", "status": "pending", "origin": "conversation",
+        "content": "用户平时不喝咖啡", "evidence": "我平时不喝咖啡", "qualifiers": {"frequency": "我平时不喝咖啡"},
+    }]
+    session, _ = turn(repo, session, "我平时不喝咖啡", state=state)
+    session = repo.manage_memory("1", session["id"], session["revision"], memory_id="drink", content=correction)
+
+    class Writer:
+        async def complete(self, messages):
+            return json.dumps({"memories": [{
+                "operation": "ADD", "kind": "other_user_fact", "value": value,
+                "evidence": claim, "confidence": 0.99, "attributed_to": "user",
+            }]})
+
+    result = asyncio.run(enrich_state(
+        "记住，" + claim + "。", session, "next", config=MemoryLlmConfig(True, "https://test.invalid", "test"),
+        completion=Writer(),
+    ))
+    prior, proposed = result["memories"]
+    assert prior == session["state"]["memories"][0]
+    assert proposed["status"] == expected
+
+
 def test_habit_identity_survives_addressing_temporary_choices_and_writer_variants(repo):
     import json
 
