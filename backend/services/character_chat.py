@@ -173,10 +173,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     for item in memories:
         if item.get("status") != "confirmed":
             continue
-        if item.get("origin") == "user":
-            # Keep the original evidence in the UI. Only the approved text is current.
-            record = {"content": item["content"], "origin": "user"}
-            if item.get("evidence") and item.get("source_turn_id"):
+        if item.get("origin") in {"user", "shared"}:
+            # Keys and qualifiers can still describe the statement before correction.
+            record = {"content": item["content"], "origin": item["origin"]}
+            if item["origin"] == "user" and item.get("evidence") and item.get("source_turn_id"):
                 revised_turns.add(item["source_turn_id"])
                 record["revision_note"] = "用户在来源对话之后手动确认的当前版本。"
             confirmed_memories.append(record)

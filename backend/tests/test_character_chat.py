@@ -1009,6 +1009,46 @@ def test_memory_extraction_failure_preserves_reply(repo):
     assert saved["state"]["memory_processing"] == "failed" and saved["state"]["memories"] == []
 
 
+def test_shared_correction_only_sends_selected_text_to_chat_and_memory_writer(repo):
+    from character.memory_llm import MemoryLlmConfig
+    from services.character_chat import prepare_request
+    from services.character_chat_memory import enrich_state
+
+    source = repo.create("1", character(repo)["id"], "来源")
+    other = repo.characters.create("1", CharacterSettings(name="店主", persona="健谈", greeting="你好"))
+    original = "我平时最爱热乌龙茶"
+    candidate = {
+        "id": "drink", "origin": "conversation", "status": "pending", "content": original,
+        "memory_key": "preference_乌龙茶", "qualifiers": {"frequency": original}, "evidence": original,
+        "source_session_id": source["id"], "source_request_id": str(source["revision"]),
+    }
+    source, _ = turn(repo, source, original, {**source["state"], "memories": [candidate]})
+    chosen = "我偏爱少糖冰豆浆"
+    source = repo.manage_memory("1", source["id"], source["revision"], memory_id="drink", content=chosen)
+    repo.share_memory("1", source["id"], "drink", source["revision"])
+    shared_id = repo.shared_memories("1")[0]["id"]
+    recipient = repo.create("1", other["id"], "明确带入", shared_memory_ids=[shared_id])
+    question = "我平时偏爱什么？"
+    request = prepare_request(recipient, [], question)
+    context = request.character_context.conversation_reference_context
+    assert chosen in context and "乌龙" not in context and source["id"] not in context
+
+    class Writer:
+        async def complete(self, messages):
+            payload = json.loads(messages[-1]["content"])
+            assert payload["read_only_memories"] == [chosen]
+            assert "乌龙" not in json.dumps(payload, ensure_ascii=False)
+            return '{"memories":[]}'
+
+    state = asyncio.run(enrich_state(
+        question, recipient, "new", config=MemoryLlmConfig(True, "https://test.invalid", "test"),
+        completion=Writer(),
+    ))
+    assert state["memory_processing"] == "completed"
+    assert state["memories"] == recipient["state"]["memories"]
+    assert repo.get("1", source["id"])["state"]["memories"][0]["evidence"] == original
+
+
 def test_shared_memory_is_explicit_scoped_and_revoked_when_source_changes(repo):
     entry = character(repo)
     other = repo.characters.create("1", CharacterSettings(name="另一个人", persona="热情", greeting="嗨"))

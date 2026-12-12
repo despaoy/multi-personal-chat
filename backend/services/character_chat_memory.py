@@ -66,17 +66,22 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
         return state
     writer = completion or OpenAICompatibleMemoryCompletion(config, local_only=is_local_only(session))
     try:
-        existing = tuple(
-            {
+        records = []
+        for item in state["memories"]:
+            if item.get("origin") in {"shared", "user"}:
+                # Only approved text is visible. Unkeyed records are read-only to the writer.
+                if item["status"] == "confirmed":
+                    records.append({"id": item["id"], "content": item["content"]})
+                continue
+            records.append({
                 **item,
                 "memory_id": item["id"],
                 "status": "active" if item["status"] == "confirmed" else "pending",
                 "evidence": [item["evidence"]] if item.get("evidence") else [],
                 "source_message_ids": [item["source_turn_id"]] if item.get("source_turn_id") else [],
                 "metadata": {"qualifiers": item.get("qualifiers", {}), "fact_kind": item.get("fact_kind")},
-            }
-            for item in state["memories"]
-        )
+            })
+        existing = tuple(records)
         authorization = MemoryScopeAuthorization(message)
         messages = build_memory_llm_messages(
             message,
