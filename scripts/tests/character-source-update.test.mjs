@@ -434,6 +434,32 @@ test('push control requests permission only after a click and supports disabling
   }
 });
 
+test('an unavailable chat link never starts a conversation with a substitute character', async () => {
+  const originalWindow = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=missing&session=private'), history: { replaceState() {} } };
+  const requested = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    getLibraryCharacter: async () => { throw new ErrorClass(404); },
+    listCharacterChats: async id => { requested.push(id); return { sessions: [] }; },
+    listSharedChatMemories: async () => ({ memories: [] }),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const selector = renderer.root.findByProps({ id: 'chat-character' });
+    assert.equal(selector.props.value, '');
+    assert.equal(button(renderer, '开始聊天').props.disabled, true);
+    assert.deepEqual(requested, []);
+    await change(selector, character.id);
+    assert.deepEqual(requested, [character.id]);
+    assert.equal(button(renderer, '开始聊天').props.disabled, false);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = originalWindow;
+  }
+});
+
 test('inbox on a different character opens the linked session even outside the first page', async () => {
   const originalWindow = globalThis.window;
   const replaced = [];

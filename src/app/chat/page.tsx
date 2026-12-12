@@ -259,16 +259,23 @@ function ChatWorkspace() {
       const query = new URLSearchParams(window.location.search);
       const requested = query.get('character');
       const sessionId = query.get('session');
-      let requestedCharacter: CharacterLibraryRecord | undefined;
-      if (requested && !response.characters.some(item => item.id === requested)) {
-        try { requestedCharacter = await api.getLibraryCharacter(requested); }
-        catch (error) { if (active) setError(error instanceof Error ? error.message : String(error)); }
+      const { characters } = response;
+      let linked: CharacterLibraryRecord | undefined;
+      if (requested && !characters.some(item => item.id === requested)) {
+        try { linked = await api.getLibraryCharacter(requested); }
+        catch (error) {
+          if (active) setError(error instanceof ApiRequestError && error.status === 404
+            ? '链接中的角色不存在或不可访问，请选择其他角色。'
+            : error instanceof Error ? error.message : String(error));
+        }
       }
       if (!active) return;
-      setCharacters(requestedCharacter ? [requestedCharacter, ...response.characters] : response.characters);
-      setCharacterOffset(response.characters.length); setMoreCharacters(response.characters.length === 100);
-      if (requested && sessionId) requestedSession.current = { characterId: requested, sessionId };
-      setCharacterId(requestedCharacter?.id || response.characters.find(item => item.id === requested)?.id || response.characters[0]?.id || '');
+      const choices = linked ? [linked, ...characters] : characters;
+      setCharacters(choices);
+      setCharacterOffset(characters.length); setMoreCharacters(characters.length === 100);
+      const selected = requested ? choices.find(item => item.id === requested) : choices[0];
+      if (requested && selected && sessionId) requestedSession.current = { characterId: requested, sessionId };
+      setCharacterId(selected?.id ?? '');
     }).catch(error => { if (active) setError(String(error)); });
     return () => { active = false; };
   }, []);
@@ -377,6 +384,7 @@ function ChatWorkspace() {
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
           const nextCharacter = event.target.value;
           rememberChatLocation(nextCharacter);
+          setError('');
           setCharacterId(nextCharacter);
         }}>
           <option value="" disabled>选择角色</option>
