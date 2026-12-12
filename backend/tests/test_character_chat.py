@@ -959,6 +959,21 @@ def test_semantic_memory_is_committed_with_turn_and_conflicts_need_confirmation(
         prompt_context = prepare_request(saved, [], "喝什么？").character_context.conversation_reference_context
         assert "用户偏好清淡饮料" in prompt_context
         assert candidate["evidence"] not in prompt_context
+        [current] = json.loads(prompt_context)["memories"]
+        assert current["revision_note"] and current["origin"] == "user"
+        assert "revision_note" not in corrected
+        turns = repo.turns("1", session["id"])
+        history = prepare_request(saved, turns, "喝什么？").history
+        assert history[-4]["content"] == turns[0]["message"]
+        assert history[-2]["content"].startswith("【历史原话")
+        assert history[-2]["content"].endswith(turns[1]["message"])
+        assert repo.turns("1", session["id"])[1]["message"] == "我讨厌咖啡"
+        manual = {"content": "用户喜欢散步", "origin": "user", "status": "confirmed"}
+        request = prepare_request(saved, turns, "去哪里？", [manual, candidate])
+        assert request.history[-2]["content"] == turns[1]["message"]
+        assert json.loads(request.character_context.conversation_reference_context)["memories"] == [
+            {"content": manual["content"], "origin": "user"}
+        ]
         saved = repo.retract("1", session["id"], second["id"], saved["revision"])
         assert saved["state"]["memories"][0]["id"] == memory["id"]
         repo.retract("1", session["id"], first["id"], saved["revision"])

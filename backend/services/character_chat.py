@@ -167,19 +167,28 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             "询问过去时，按当时的原话说明。比较现在和过去时，分别给出两者，"
             "不要用旧对话、继承记忆或旧摘要覆盖当前角色设定，也不要把当前设定写回过去。"
         )
-    confirmed_memories = [
-        {"content": item["content"], "origin": "user"} if item.get("origin") == "user" else item
-        for item in (session["state"]["memories"] if retrieved_memories is None else retrieved_memories)
-        if item.get("status") == "confirmed"
-    ]
+    memories = session["state"]["memories"] if retrieved_memories is None else retrieved_memories
+    confirmed_memories = []
+    revised_turns = set()
+    for item in memories:
+        if item.get("status") != "confirmed":
+            continue
+        if item.get("origin") == "user":
+            # Keep the original evidence in the UI. Only the approved text is current.
+            record = {"content": item["content"], "origin": "user"}
+            if item.get("evidence") and item.get("source_turn_id"):
+                revised_turns.add(item["source_turn_id"])
+                record["revision_note"] = "用户在来源对话之后手动确认的当前版本。"
+            confirmed_memories.append(record)
+        else:
+            confirmed_memories.append(item)
     if any(item.get("origin") == "user" for item in confirmed_memories):
         persona += (
             "\n本轮 conversation_reference 的 memories 中，origin 为 user 的 content 是用户手动确认的当前记录。"
-            "被问到手动保存了什么时，按该条 content 原意回答，保留肯定或否定；聊天原话只说明当时说过什么。"
-            "被问到用户当时在聊天里说了什么时，依据历史对话中用户自己的发言。"
-            "手动记录可能在聊天之后被纠正，不能据此倒推当时的原话。两者都被问到时，分别说明。"
+            "按当前偏好作选择时直接采用适用的手动记录。已被取代的说法不构成待澄清的矛盾。"
+            "问到当时的原话，引用用户当时的发言；问到手动保存的内容，按当前记录回答。两者都问到时分别说明。"
             "当天的临时选择就按当天的意思回应。"
-            "新的长期说法与手动记录冲突时，可按新说法继续聊，同时说明保存的仍是原来的内容。"
+            "用户本轮提出新的长期说法与手动记录冲突时，可按新说法继续聊，同时说明保存的仍是原来的内容。"
             "只有实际修改成功后，才能说旧记忆已经更改或失效。"
         )
     folded_sources = {}
@@ -197,6 +206,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 complete_history.append(greeting)
         turn_revision = turn.get("character_revision")
         prefix = f"【旧设定版本 {turn_revision} 时】" if mixed_settings and turn_revision not in {None, revision} else ""
+        if turn["id"] in revised_turns:
+            prefix += "【历史原话，用户后来已手动更新其中的记忆项，该项现以手动记录为准】"
         pair = ({"role": "user", "content": prefix + turn["message"]},
                 {"role": "assistant", "content": prefix + turn["reply"]})
         folded = turn["id"] in covered and turn["id"] not in recent
