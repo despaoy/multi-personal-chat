@@ -751,7 +751,7 @@ class CharacterChatRepository:
             **({"dimensions": choices} if choices else {}),
         }
         state.pop("relationship_proposal", None)
-        return self.save_relationship_state(session, latest_id, state)
+        return self._save_at_latest_turn(session, latest_id, state)
 
     def resolve_relationship_proposal(self, owner, session_id, revision, proposal_id, accept):
         session, latest_id = self.session_with_latest_turn_id(owner, session_id, revision)
@@ -762,11 +762,13 @@ class CharacterChatRepository:
         if accept:
             proposal.pop("id")
             state["relationship"] = {**proposal, "origin": "user"}
-        return self.save_relationship_state(session, latest_id, state)
+        return self._save_at_latest_turn(session, latest_id, state)
 
-    def save_relationship_state(self, session, latest_id, state):
+    def _save_at_latest_turn(self, session, latest_id, state):
         owner, session_id = session["owner_user_id"], session["id"]
         statements = [self.cas(session, state)]
+        if state["memories"] != session["state"]["memories"]:
+            statements.extend(self.revoke_changed_shares(session_id, state))
         if latest_id is not None:
             statements.append(
                 (
@@ -776,8 +778,7 @@ class CharacterChatRepository:
                 )
             )
         else:
-            baseline = copy.deepcopy(session["baseline"])
-            baseline["state"] = state
+            baseline = {**session["baseline"], "state": state}
             statements.append(
                 (
                     "UPDATE character_chat_sessions SET baseline_json=:baseline WHERE id=:id",
@@ -801,37 +802,45 @@ class CharacterChatRepository:
             if not content or len(content) > 2000:
                 raise ValueError("记忆内容需要为 1 至 2000 个字符")
         memories = session["state"].get("memories", [])
-        current = next((item for item in memories if memory_id and item.get("id") == memory_id), None)
-        if memory_id and current is None:
-            raise CharacterNotFoundError("记忆不存在")
         replacements = None
-        if current and content is not None:
-            replacements = habit_replacements({**current, "content": content}, memories)
+        if memory_id is not None:
+            current = next((item for item in memories if item.get("id") == memory_id), None)
+            if current is None:
+                raise CharacterNotFoundError("记忆不存在")
+            if content is not None:
+                replacements = habit_replacements({**current, "content": content}, memories)
         if set(replace_ids) != set(replacements or ()):
             raise ValueError("待替换的习惯与确认范围不一致，请刷新会话，核对后再确认")
-        if memory_id is None and content is None:
-            raise ValueError("新增记忆需要提供内容")
-        adding = memory_id is None
-        memory_id = memory_id or uuid.uuid4().hex
         now = timestamp()
+        if memory_id is None:
+            if content is None:
+                raise ValueError("新增记忆需要提供内容")
+            memory = {
+                "id": uuid.uuid4().hex,
+                "content": content,
+                "status": "confirmed",
+                "origin": "user",
+                "source_session_id": session_id,
+                "source_turn_id": latest_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            state = {**session["state"], "memories": [*memories, memory]}
+            return self._save_at_latest_turn(session, latest_id, state)
 
+        # A corrected/deleted fact must not survive in generated summaries, including on rewind.
         excluded_summary_sources = set(session["state"].get("summary_excluded_turn_ids", []))
-        if not adding:
-            # A corrected/deleted fact must not survive in generated summaries, including on rewind.
-            excluded_summary_sources.update(
-                source["turn_id"] for segment in session["state"].get("summaries", [])
-                for source in segment.get("sources", [])
-            )
-            excluded_summary_sources.update(
-                item["source_turn_id"] for item in memories
-                if item.get("id") == memory_id and item.get("source_turn_id")
-            )
+        excluded_summary_sources.update(
+            source["turn_id"] for segment in session["state"].get("summaries", [])
+            for source in segment.get("sources", [])
+        )
+        if current.get("source_turn_id"):
+            excluded_summary_sources.add(current["source_turn_id"])
 
-        def changed(state, *, anchor=False):
+        def changed(state):
             result = copy.deepcopy(state)
-            if not adding:
-                result.pop("summaries", None)
-                result["summary_excluded_turn_ids"] = sorted(excluded_summary_sources)
+            result.pop("summaries", None)
+            result["summary_excluded_turn_ids"] = sorted(excluded_summary_sources)
             target = next((item for item in result.get("memories", []) if item.get("id") == memory_id), None)
             confirming = target and target.get("status") == "pending" and content is not None
             confirmed_key = target.get("memory_key") if confirming and replacements is None else None
@@ -845,26 +854,13 @@ class CharacterChatRepository:
                     items.append(item)
                 elif content is not None:
                     items.append({**item, "content": content, "status": "confirmed", "origin": "user", "updated_at": now})
-            if adding and anchor:
-                items.append(
-                    {
-                        "id": memory_id,
-                        "content": content,
-                        "status": "confirmed",
-                        "origin": "user",
-                        "source_session_id": session_id,
-                        "source_turn_id": latest_id,
-                        "created_at": now,
-                        "updated_at": now,
-                    }
-                )
             result["memories"] = items
             return result
 
-        current_state = changed(session["state"], anchor=True)
+        current_state = changed(session["state"])
         statements = [self.cas(session, current_state), *self.revoke_changed_shares(session_id, current_state)]
         baseline = copy.deepcopy(session["baseline"])
-        baseline["state"] = changed(baseline["state"], anchor=latest_id is None)
+        baseline["state"] = changed(baseline["state"])
         for inherited in baseline["history"]:
             if "state_after" in inherited:
                 inherited["state_after"] = changed(inherited["state_after"])
@@ -880,7 +876,7 @@ class CharacterChatRepository:
             "SELECT id,state_after_json FROM character_chat_turns WHERE session_id=:id", {"id": session_id}
         )
         for row in snapshots:
-            state = changed(json.loads(row["state_after_json"]), anchor=row["id"] == latest_id)
+            state = changed(json.loads(row["state_after_json"]))
             statements.append(
                 (
                     "UPDATE character_chat_turns SET state_after_json=:state WHERE id=:id AND session_id=:session",

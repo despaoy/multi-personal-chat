@@ -728,18 +728,27 @@ def test_manual_memory_anchor_and_prompt_admission(repo):
 
     entry = character(repo)
     session = repo.create("1", entry["id"], "记忆起点")
-    session, first = turn(repo, session)
+    session, _ = turn(repo, session)
+    session, anchor = turn(repo, session, "现在喝茶")
+    session, discarded = turn(repo, session, "取消这轮")
+    session = repo.retract("1", session["id"], discarded["id"], session["revision"])
     stale = session
+    connection = repo.database.get_connection()
+    before = connection.total_changes
     session = repo.manage_memory("1", session["id"], session["revision"], content="喜欢茶")
+    assert connection.total_changes - before == 2  # Session and its latest active checkpoint only.
     with pytest.raises(RevisionConflictError):
         repo.commit_turn(stale, "stale-generation", "旧请求", "旧回答", "test")
     memory = session["state"]["memories"][0]
-    assert memory["source_turn_id"] == first["id"]
+    assert memory["source_turn_id"] == anchor["id"]
+    earlier, latest = repo.turns("1", session["id"])
+    assert json.loads(earlier["state_after_json"])["memories"] == []
+    assert json.loads(latest["state_after_json"])["memories"] == [memory]
     session["state"]["memories"].append({"id": "pending", "content": "不确定的偏好", "status": "pending"})
     request = prepare_request(session, [], "你好")
     assert "喜欢茶" in request.character_context.conversation_reference_context
     assert "不确定的偏好" not in request.character_context.conversation_reference_context
-    session = repo.retract("1", session["id"], first["id"], session["revision"])
+    session = repo.retract("1", session["id"], anchor["id"], session["revision"])
     assert session["state"]["memories"] == []
 
 
