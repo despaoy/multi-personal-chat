@@ -59,6 +59,30 @@ def test_enrichment_wait_reads_only_the_current_owners_revision(repo, monkeypatc
         assert not result["enrichment_pending"] and len(result["turns"]) == 1
 
 
+def test_sharing_preserves_pending_work_and_retry_until_enrichment_completes(repo):
+    from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+
+    jobs = CharacterChatEnrichmentRepository(repo.database)
+    session = repo.create("1", character(repo)["id"], "共享")
+    sid = session["id"]
+    session = repo.manage_memory("1", sid, session["revision"], content="喜欢白茶")
+    memory_id = session["state"]["memories"][0]["id"]
+    turn = repo.commit_turn(session, "request", "消息", "回复", "test", enqueue_enrichment=True)
+    pending = repo.get("1", sid)
+    with pytest.raises(ValueError, match="正在整理"):
+        repo.share_memory("1", sid, memory_id, pending["revision"])
+    assert jobs.fail(turn["id"], pending["revision"]) == "failed"
+    failed = repo.get("1", sid)
+    with pytest.raises(ValueError, match="先重试"):
+        repo.share_memory("1", sid, memory_id, failed["revision"])
+    jobs.retry("1", sid, failed["revision"])
+    current, latest = jobs.load(turn["id"])
+    jobs.commit(current, latest, session["state"])
+    ready = repo.get("1", sid)
+    repo.share_memory("1", sid, memory_id, ready["revision"])
+    assert len(repo.shared_memories("1")) == 1
+
+
 def test_enrichment_retry_http_ownership_and_revision(repo):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 

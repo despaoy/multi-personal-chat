@@ -628,6 +628,10 @@ function ChatWorkspace() {
             {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮自动记忆提取失败，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
             <p className="my-3 text-sm text-muted-foreground">修改仅作用于当前会话，已有分支保持独立。删除记忆不会删除原始聊天文字。手动添加的记忆绑定当前对话位置，撤回到此前会移除它。</p>
+            {session.mode !== 'branch' && session.state.memories.some(memory => memory.status === 'confirmed') &&
+              (enrichmentPending || enrichmentRetryable) && <p className="my-2 text-sm" role="status">
+                {enrichmentPending ? '后台正在整理，完成后即可共享记忆。' : '请先重试后台整理，完成后即可共享记忆。'}
+              </p>}
             <MemoryList key={session.id} memories={session.state.memories}>
               {memory => <>
                 {memory.source_turn_id && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
@@ -655,7 +659,7 @@ function ChatWorkspace() {
                   setMemoryDraft(memory.content);
                   memoryInput.current?.focus();
                 }}>纠正</Button>
-                {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+                {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={busy || enrichmentPending || enrichmentRetryable} onClick={() => {
                   if (!window.confirm('将这条记忆加入账号内共享列表，供其他角色的新会话选择带入？')) return;
                   void run(async () => { await api.shareChatMemory(session.id, memory.id, session.revision); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
                 }}>共享给其他角色</Button>}

@@ -902,6 +902,15 @@ class CharacterChatRepository:
             raise CharacterNotFoundError("记忆不存在")
         if memory["status"] != "confirmed":
             raise ValueError("请先确认记忆，再选择共享")
+
+        from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+
+        # Sharing increments the revision and would invalidate the worker or its retry.
+        jobs = CharacterChatEnrichmentRepository(self.database)
+        if jobs.is_pending(session):
+            raise ValueError("后台正在整理，请稍后再共享记忆")
+        if jobs.retryable(session):
+            raise ValueError("后台整理失败，请先重试整理再共享记忆")
         params = {
             "id": uuid.uuid4().hex,
             "owner": owner,
