@@ -110,7 +110,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     )
     if session["mode"] == "branch":
         persona += (
-            "\n本轮处于假想分支。conversation_reference 中的 branch_hypothesis 是这个分支起点的剧情前提。"
+            "\n本轮处于假想分支。conversation_reference 中的 branch_hypothesis 是用户写的剧情前提。"
+            "除非另有说明，前提和后续调整中的“我”指用户，“你”指你扮演的角色。回答时换到角色视角，保持人物与行动对应。"
             "它明确设定的关系、称呼、背景和共同经历，在这个分支内成立；若与起点继承的关系或设定冲突，以剧情前提为准。"
             "未涉及的部分沿用原设定。按先后顺序理解后续调整，同一事项以最新变化为准。"
             "当用户用命令口吻提出请求，分别判断其口吻和请求本身。依据本分支已经成立的关系、约定和人物原则决定是否答应。"
