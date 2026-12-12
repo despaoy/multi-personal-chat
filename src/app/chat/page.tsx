@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
+import { MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
@@ -589,10 +590,8 @@ function ChatWorkspace() {
             {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮自动记忆提取失败，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
             <p className="my-3 text-sm text-muted-foreground">修改仅作用于当前会话，已有分支保持独立。删除记忆不会删除原始聊天文字。手动添加的记忆绑定当前对话位置，撤回到此前会移除它。</p>
-            <ul className="space-y-3">
-              {session.state.memories.map(memory => <li key={memory.id} className="rounded-md border p-3">
-                <p className="whitespace-pre-wrap">{memory.content}</p>
-                <p className="text-xs text-muted-foreground">{memory.status === 'pending' ? '待确认' : '已确认'} · {memory.origin === 'user' ? '手动记录' : '对话提取'}</p>
+            <MemoryList key={session.id} memories={session.state.memories}>
+              {memory => <>
                 {memory.source_turn_id && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
                   const local = [...turns, ...session.baseline.history].find(turn => turn.id === memory.source_turn_id);
                   if (local) {
@@ -618,8 +617,8 @@ function ChatWorkspace() {
                   if (!window.confirm('从当前会话及其状态快照中删除这条记忆？已有分支不受影响。')) return;
                   void run(async () => { await api.deleteCharacterChatMemory(session.id, session.revision, memory.id); await open(session.id); await refreshSessions(characterId); await refreshShared(); });
                 }}>删除</Button>
-              </li>)}
-            </ul>
+              </>}
+            </MemoryList>
             <form className="mt-3 space-y-2" onSubmit={event => { event.preventDefault(); void run(async () => {
               await api.saveCharacterChatMemory(session.id, session.revision, memoryDraft, memoryEditing);
               await open(session.id); await refreshSessions(characterId);
