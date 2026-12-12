@@ -108,8 +108,10 @@ def test_unfinished_index_allows_reply_without_source_admission(tmp_path):
         assert result.retrieval.reason == 'retrieval_unavailable'
         assert not result.retrieval.citations and not result.retrieval.evidence
         sources.revoke('owner', corpus['id'])
-        with pytest.raises(CharacterNotFoundError):
-            asyncio.run(retrieve_source_context(request, session, database=db, index=Index(), provider=Provider()))
+        revoked = asyncio.run(retrieve_source_context(request, session, database=db, index=Index(),
+                                                     provider=UninstalledProvider()))
+        assert revoked.retrieval.reason == 'source_version_revoked'
+        assert not revoked.retrieval.has_evidence
     finally:
         db.close_connection()
 
@@ -191,7 +193,7 @@ def test_source_lookup_reaches_prompt_and_commits_only_live_authority(tmp_path, 
             assert branch['source_corpus_id'] == corpus['id']
 
             def unexpected_embedding(*args):
-                pytest.fail('A revoked branch source must not run embedding or search')
+                pytest.fail('A revoked source must not run embedding or search')
 
             monkeypatch.setattr(Provider, 'embed_query', unexpected_embedding)
             monkeypatch.delenv('CHARACTER_SEARCH_URL', raising=False)
@@ -205,12 +207,15 @@ def test_source_lookup_reaches_prompt_and_commits_only_live_authority(tmp_path, 
                 assert not request.retrieval.documents
                 return '现在没有可核对的原文。', 'controlled'
 
-            branch_chat = CharacterChatService(db, reply_without_sources,
-                                               sources=partial(retrieve_configured_sources, database=db))
-            resumed = asyncio.run(branch_chat.generate(
-                'owner', branch['id'], revision=1, request_id='branch-revoked', message='接下来呢？',
-            ))
-            assert resumed['reply'] == '现在没有可核对的原文。' and resumed['evidence'] == {}
+            chat = CharacterChatService(db, reply_without_sources,
+                                        sources=partial(retrieve_configured_sources, database=db))
+            for target in (updated, branch):
+                resumed = asyncio.run(chat.generate(
+                    'owner', target['id'], revision=target['revision'], request_id='revoked', message='接下来呢？',
+                ))
+                assert resumed['reply'] == '现在没有可核对的原文。' and resumed['evidence'] == {}
+                assert chats.get('owner', target['id'])['source_corpus_id'] == corpus['id']
+            assert chats.turns('owner', session['id'])[0]['evidence'] == turn['evidence']
     finally:
         db.close_connection()
 

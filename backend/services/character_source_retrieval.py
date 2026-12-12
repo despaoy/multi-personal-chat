@@ -38,8 +38,8 @@ def _unavailable(request, reason='retrieval_unavailable'):
     ))
 
 
-def _revoked_branch_edition(repo, session):
-    return session.get('mode') == 'branch' and repo.has_edition(
+def _bound_edition_revoked(repo, session):
+    return repo.has_edition(
         session['owner_user_id'], session['character_id'], session['character_revision'],
         session['source_corpus_id'], revoked=True,
     )
@@ -60,7 +60,9 @@ async def retrieve_source_context(request, session, *, database, index, provider
         try:
             corpus = repo.completed_edition(owner, corpus_id)
         except CharacterNotFoundError:
-            if initial and _revoked_branch_edition(repo, session):
+            # Only a fresh request can proceed without sources. Never downgrade
+            # a response that already used evidence withdrawn during generation.
+            if initial and _bound_edition_revoked(repo, session):
                 return None
             raise
         if corpus['character_id'] != session['character_id'] or corpus['character_revision'] != session['character_revision']:
@@ -110,9 +112,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
 async def retrieve_configured_sources(request, session, *, database):
     if not session.get('source_corpus_id'):
         return request
-    if session.get('mode') == 'branch' and await asyncio.to_thread(
-        _revoked_branch_edition, CharacterSourceRepository(database), session,
-    ):
+    if await asyncio.to_thread(_bound_edition_revoked, CharacterSourceRepository(database), session):
         return _unavailable(request, 'source_version_revoked')
     from knowledge.retrieval_core.embedding import get_default_embedding_provider
 
