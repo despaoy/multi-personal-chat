@@ -9,6 +9,26 @@ type PendingMessage = { sessionId: string; body: SendCharacterChatMessage };
 type Recovery = PendingMessage & { deadline: number; error: string; previousAttempt?: number };
 const STATUS_READ_TIMEOUT_MS = 10_000;
 
+const generationErrors: Record<string, string> = {
+  local_model_required: '此会话仅允许本地模型，请先配置本地模型服务。',
+  local_search_required: '此会话仅允许本地原作资料检索，请先配置本地检索服务。',
+  source_index_pending: '原作资料索引尚未就绪，请等待索引完成。',
+  source_index_failed: '原作资料索引处理失败，请在“我的角色”中找到该资料版本并选择“重试处理”。',
+  source_search_failed: '原作资料检索失败。',
+  source_rerank_failed: '原作资料重排失败。',
+  source_rerank_busy: '原作资料重排服务繁忙。',
+  source_rerank_timeout: '原作资料重排超时。',
+};
+
+export function generationFailure(code?: string | null) {
+  return code && generationErrors[code];
+}
+
+function stoppedAttempt({ generation }: CharacterChatSnapshot, body: SendCharacterChatMessage, previousAttempt?: number) {
+  return generation?.request_id === body.request_id && generation.status !== 'running' && generation.attempt !== previousAttempt
+    ? generation : undefined;
+}
+
 function includesTurn(snapshot: CharacterChatSnapshot, requestId: string) {
   return snapshot.turns.some(turn => turn.request_id === requestId);
 }
@@ -74,6 +94,7 @@ export function useCharacterChatGeneration(
         message: draft,
         ...(editing ? { replace_turn_id: editing } : {}),
       };
+    const previousAttempt = generation?.request_id === body.request_id ? generation.attempt : undefined;
     pending.current = { sessionId: session.id, body };
     setRecovery(null);
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
@@ -90,6 +111,8 @@ export function useCharacterChatGeneration(
           if (body.replace_turn_id) await refreshShared();
           return;
         }
+        // The recovery card already explains this failure. A prior attempt cannot explain a new transport error.
+        if (generationFailure(stoppedAttempt(response, body, previousAttempt)?.error_code)) return;
         if (response.session.revision !== body.revision) {
           pending.current = null;
         }
@@ -100,7 +123,7 @@ export function useCharacterChatGeneration(
         setRecovery({
           sessionId: session.id, body, deadline: Date.now() + 60_000,
           error: error instanceof Error ? error.message : String(error),
-          previousAttempt: generation?.request_id === body.request_id ? generation.attempt : undefined,
+          previousAttempt,
         });
       }
       throw error;
@@ -129,16 +152,14 @@ export function useCharacterChatGeneration(
         const response = await api.getCharacterChat(sessionId, signal, waitingRevision, previous);
         if (controller.signal.aborted) return;
         const saved = recovering && includesTurn(response, recovering.body.request_id);
-        onPoll(response, saved ? recovering.error : undefined);
+        const stopped = recovering ? stoppedAttempt(response, recovering.body, recovering.previousAttempt) : undefined;
+        onPoll(response, saved || generationFailure(stopped?.error_code) ? recovering?.error : undefined);
         const waiting = pending.current;
         if (waiting?.sessionId === sessionId && includesTurn(response, waiting.body.request_id)) {
           pending.current = null;
           setDraft(current => current === waiting.body.message ? '' : current);
           setEditing(undefined);
         }
-        const attempt = response.generation;
-        const stopped = recovering && attempt && attempt.request_id === recovering.body.request_id
-          && attempt.status !== 'running' && attempt.attempt !== recovering.previousAttempt;
         if (recovering && (saved || stopped || response.session.revision !== recovering.body.revision)) {
           setRecovery(null);
           return;

@@ -37,7 +37,8 @@ class ModelHistoryScope:
 
 
 class LocalOnlyPolicyError(ValueError):
-    def __init__(self, service="模型"):
+    def __init__(self, service: Literal["模型", "原作资料检索"] = "模型"):
+        self.code = "local_model_required" if service == "模型" else "local_search_required"
         super().__init__(f"此会话仅允许本地{service}；请配置本地{service}服务后重试")
 
 

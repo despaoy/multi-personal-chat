@@ -23,6 +23,7 @@ from repositories.character_chat_generation import CharacterChatGenerationReposi
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot, followup_passage_id
 from services.character_chat_memory import memory_write_enabled
 from services.character_chat_policy import (
+    LocalOnlyPolicyError,
     ModelHistoryScope,
     is_local_only,
     require_local_endpoint,
@@ -333,7 +334,7 @@ class CharacterChatService:
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token)
         except BaseException as exc:
             code = "interrupted" if isinstance(exc, asyncio.CancelledError) else "generation_failed"
-            if isinstance(exc, SourceFailure):
+            if isinstance(exc, (SourceFailure, LocalOnlyPolicyError)):
                 code = exc.code
             await asyncio.shield(asyncio.to_thread(self.generations.fail, session_id, request_id, token, code))
             raise

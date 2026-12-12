@@ -247,9 +247,10 @@ test('event excerpts distinguish two records without relabeling corrected or sha
   }
 });
 
-test('chat restores the original edit request and recovers a committed reply after a timeout', async () => {
+test('chat distinguishes a prior failure, a new explained failure and a committed edit after a timeout', async () => {
   const body = { request_id: 'original', revision: 4, message: '上一次编辑', replace_turn_id: 'turn' };
-  const snapshot = { session: { id: 'room', revision: 4 }, turns: [], generation: { status: 'failed', body } };
+  const generation = { status: 'failed', request_id: body.request_id, attempt: 1, error_code: 'local_model_required', body };
+  const snapshot = { session: { id: 'room', revision: 4 }, turns: [], generation };
   const submissions = [];
   const timeout = new Error('send timed out');
   const { useCharacterChatGeneration } = loader({
@@ -264,7 +265,11 @@ test('chat restores the original edit request and recovers a committed reply aft
     return null;
   }
   const send = () => chat.send({
-    reload: async () => submissions.length === 1 ? snapshot : { ...snapshot, turns: [{ request_id: 'original' }] },
+    reload: async () => {
+      if (submissions.length === 1) return snapshot;
+      if (submissions.length === 2) return { ...snapshot, generation: { ...generation, attempt: 2 } };
+      return { ...snapshot, turns: [{ request_id: 'original' }] };
+    },
     refreshSessions: async () => assert.fail('Recovery already loaded the committed turn'),
     refreshShared: async () => { sharedRefreshes++; },
   });
@@ -275,7 +280,10 @@ test('chat restores the original edit request and recovers a committed reply aft
     await act(async () => assert.rejects(send, error => error === timeout));
     assert.equal(chat.draft, body.message);
     await act(send);
-    assert.deepEqual(submissions, [['room', body], ['room', body]]);
+    assert.equal(chat.draft, body.message);
+    assert.equal(chat.polling, false);
+    await act(send);
+    assert.deepEqual(submissions, [['room', body], ['room', body], ['room', body]]);
     assert.equal(chat.draft, '');
     assert.equal(chat.editing, undefined);
     assert.equal(sharedRefreshes, 1);

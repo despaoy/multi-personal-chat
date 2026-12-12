@@ -13,7 +13,7 @@ import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
-import { useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
+import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
 import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions } from '@/lib/api-contracts';
 import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory } from '@/lib/api-contracts';
 
@@ -44,15 +44,6 @@ function focusTurn(turnId: string) {
   element.scrollIntoView({ behavior: 'smooth', block: 'center' });
   element.focus({ preventScroll: true });
 }
-
-const sourceErrors: Record<string, string> = {
-  source_index_pending: '原作资料索引尚未就绪，请等待索引完成。',
-  source_index_failed: '原作资料索引处理失败，请在“我的角色”中找到该资料版本并选择“重试处理”。',
-  source_search_failed: '原作资料检索失败。',
-  source_rerank_failed: '原作资料重排失败。',
-  source_rerank_busy: '原作资料重排服务繁忙。',
-  source_rerank_timeout: '原作资料重排超时。',
-};
 
 export default function ChatPage() {
   return <AuthGuard><AppLayout><ChatWorkspace /></AppLayout></AuthGuard>;
@@ -117,7 +108,7 @@ function ChatWorkspace() {
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
   const generation = snapshot?.generation;
-  const sourceFailure = generation?.error_code && sourceErrors[generation.error_code];
+  const failure = generationFailure(generation?.error_code);
   const enrichmentPending = snapshot?.enrichment_pending;
   const enrichmentRetryable = snapshot?.enrichment_retryable;
   const selectedCharacter = characters.find(item => item.id === characterId);
@@ -589,7 +580,7 @@ function ChatWorkspace() {
               在新会话中使用最新资料版本
             </label>}
             <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。'
-              : latestEdition.index_status === 'failed' ? sourceErrors.source_index_failed
+              : latestEdition.index_status === 'failed' ? generationFailure('source_index_failed')
               : '索引尚未就绪，使用该版本的会话需等待索引完成后才能发送。'}原会话继续使用原来的版本。</p>
           </div>}
           {preview && <details className="rounded-lg border p-3" open={settingsChanged}>
@@ -797,10 +788,10 @@ function ChatWorkspace() {
               await open(session.id);
             }, setMessageError)}>重试后台整理</Button>
           </div>}
-          {generation && <div role={sourceFailure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
+          {generation && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
             <p>{generation.status === 'running'
               ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
-              : `${sourceFailure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
+              : `${failure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
             {generation.body && <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm">{generation.body.message}</p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;

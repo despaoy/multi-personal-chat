@@ -683,7 +683,10 @@ def test_http_session_generation_and_scope(repo):
         local_path = f"/api/character-chats/{local.json()['id']}"
         blocked = client.post(local_path + "/messages", json=body)
         assert blocked.status_code == 422 and "仅允许本地模型" in blocked.json()["detail"]
-        assert client.get(local_path).json()["turns"] == []
+        recovery = client.get(local_path).json()
+        assert recovery["turns"] == []
+        assert recovery["generation"]["error_code"] == "local_model_required"
+        assert recovery["generation"]["body"]["message"] == body["message"]
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
         assert client.get(url).status_code == 404
         assert client.get(events).status_code == 404
