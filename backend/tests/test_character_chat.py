@@ -167,6 +167,14 @@ def test_provider_path_compiles_prompt_and_records_usage(repo, monkeypatch):
     )
     assert len(records) == 1 and records[0]["totalTokens"] == 20
 
+    # The cloud window admits a complete passage beyond the local character cap.
+    monkeypatch.setenv("OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS", "32768")
+    request = prepare_request(session, [], "信末写了什么？")
+    evidence = "旧信正文。" * 1250 + "落款是守钟人。"
+    request = replace(request, retrieval=RetrievalResult(status="ok", evidence=evidence))
+    asyncio.run(complete(request, session, "provider-evidence"))
+    assert "落款是守钟人。" in calls[-1][-1]["content"]
+
 
 @pytest.fixture
 def repo(tmp_path):

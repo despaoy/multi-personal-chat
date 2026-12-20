@@ -485,6 +485,7 @@ async def complete_with_provider(
             max_tokens=max_tokens,
             top_p=options["topP"],
             context_window_tokens=budget.window_tokens,
+            evidence_max_chars=budget.evidence_max_chars,
         )
         async with account_usage(database, metadata), asyncio.timeout(timeout) as inference_timeout:
             request = replace(request, citation_review_deadline=inference_timeout.when())
