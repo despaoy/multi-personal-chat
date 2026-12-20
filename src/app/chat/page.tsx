@@ -698,7 +698,7 @@ function ChatWorkspace() {
           </details>}
           <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">关系记录 · {relationshipStages[session.state.relationship.stage]}</summary>
-            {session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮自动关系更新失败，已保留原关系和对话。</p>}
+            {session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能更新关系，已保留原关系和对话。</p>}
             {session.state.relationship_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动关系更新，当前可手动调整。</p>}
             {session.state.relationship.evidence?.map((item, index) => <blockquote key={index} className="my-2 border-l-2 pl-3 text-sm">{item.role === 'user' ? '你' : '角色'}：{item.quote}</blockquote>)}
             {session.state.relationship_proposal && <div className="my-3 space-y-2 rounded-md border p-3">
@@ -747,7 +747,7 @@ function ChatWorkspace() {
           </details>
           <details ref={memoryPanel} className="scroll-mt-4 rounded-lg border p-4">
             <summary className="cursor-pointer">会话记忆（{session.state.memories.length}）</summary>
-            {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮自动记忆提取失败，对话已保存。可以手动补充记忆。</p>}
+            {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能自动保存记忆，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
             <p className="my-3 text-sm text-muted-foreground">修改仅作用于当前会话，已有分支保持独立。删除记忆不会删除原始聊天文字。手动添加的记忆绑定当前对话位置，撤回到此前会移除它。</p>
             {session.mode !== 'branch' && session.state.memories.some(memory => memory.status === 'confirmed') &&
@@ -800,7 +800,7 @@ function ChatWorkspace() {
           {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
           {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
           {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
-            <p>本轮后台整理失败，回复已保存。可以重试整理，也可以继续聊天。</p>
+            <p>回复已保存，本轮后台整理失败。要补充这轮的记忆、关系和摘要，请在继续聊天前重试，无需重发消息。</p>
             <Button variant="outline" disabled={busy} onClick={() => run(async () => {
               await api.retryChatEnrichment(session.id, session.revision);
               await open(session.id);

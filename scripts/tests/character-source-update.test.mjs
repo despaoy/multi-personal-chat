@@ -592,6 +592,42 @@ test('inbox on a different character opens the linked session even outside the f
   }
 });
 
+test('failed background work can be retried without blaming individual models or resending', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const retries = [];
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactiveInbox: async () => ({ messages: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async () => {
+      const status = retries.length ? 'completed' : 'failed';
+      return { session: { ...session, state: { ...session.state, memory_processing: status, relationship_processing: status } },
+        turns: [{ id: 't', message: '还在吗？', reply: '茶刚泡好。' }], enrichment_retryable: !retries.length };
+    },
+    retryChatEnrichment: async (id, revision) => { retries.push([id, revision]); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const page = () => text(renderer.root);
+    assert.match(page(), /后台整理失败/);
+    assert.doesNotMatch(page(), /自动关系更新失败|自动记忆提取失败/);
+    await click(renderer, '重试后台整理');
+    assert.deepEqual(retries, [['room', 4]]);
+    assert.doesNotMatch(page(), /后台整理失败/);
+    assert.equal(renderer.root.findAllByType('article').length, 1);
+    assert.match(page(), /茶刚泡好/);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('session deletion previews related copies and submits only explicit selections', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = { location: { search: '' } };

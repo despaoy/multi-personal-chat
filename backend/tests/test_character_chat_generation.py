@@ -30,6 +30,44 @@ def setup(tmp_path):
     db.close_connection()
 
 
+@pytest.mark.parametrize("failure", ["relationship", "embeddings"])
+def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monkeypatch, caplog, failure):
+    from services import temporal_chat
+
+    db, repo, session, _ = setup
+    state = dict(session["state"], memory_processing="pending", relationship_processing="pending",
+                 summary_processing="pending")
+    turn = repo.commit_turn(session, "request", "PRIVATE-INPUT", "PRIVATE-REPLY", "test",
+                            state=state, enqueue_enrichment=True)
+
+    async def memory(message, session, request_id, **kwargs):
+        return dict(session["state"], memory_processing="completed")
+
+    async def relationship(message, reply, session, request_id, **kwargs):
+        return dict(session["state"], relationship_processing="failed" if failure == "relationship" else "completed")
+
+    async def summary(session, history, request_id, **kwargs):
+        return dict(session["state"], summary_processing="skipped")
+
+    def vectors(state):
+        raise TimeoutError("PRIVATE-PAYLOAD")
+
+    monkeypatch.setattr(temporal_chat, "enrich_state", memory)
+    monkeypatch.setattr(temporal_chat, "enrich_relationship", relationship)
+    monkeypatch.setattr(temporal_chat, "enrich_summary", summary)
+    monkeypatch.setattr(temporal_chat, "build_memory_vectors", vectors)
+    monkeypatch.setenv("CHARACTER_CHAT_VECTORS_ENABLED", "true")
+    activities = temporal_chat.ChatEnrichmentActivities(db)
+    job = {"turn_id": turn["id"], "expected_revision": 2}
+    with pytest.raises(temporal_chat.ApplicationError) as error:
+        asyncio.run(activities.enrich(job))
+    assert error.value.type == "ChatEnrichmentUnavailable" and error.value.__context__ is None
+    assert "PRIVATE-" not in caplog.text + str(error.value)
+    assert f"stage={failure}" in caplog.text
+    if failure == "embeddings":
+        assert "type=TimeoutError" in caplog.text
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_terminal_enrichment_failure_is_idempotent_and_preserves_user_changes(setup, changed):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
