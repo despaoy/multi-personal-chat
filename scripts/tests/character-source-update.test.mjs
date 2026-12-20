@@ -88,6 +88,33 @@ test('conversation candidates only schedule after an explicit confirmation', asy
   }
 });
 
+test('manual scheduling refreshes matching suggestions without resubmitting if the refresh fails', async () => {
+  const topic = '我11月25日参加面试';
+  const jobs = [];
+  const { ProactivePanel } = loader({
+    getCharacterProactive: async () => ({ available: true, policy: { enabled: true, revision: 1 }, jobs: [...jobs] }),
+    getCharacterProactiveCandidates: async () => {
+      if (jobs.length) throw new Error('offline');
+      return { candidates: [{ source_turn_id: 'one', kind: 'event', topic }] };
+    },
+    scheduleCharacterProactive: async (_, job) => jobs.push({ ...job, id: 'one', status: 'pending' }),
+  })('src/components/chat/ProactivePanel.tsx');
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(ProactivePanel, { sessionId: 'session' })); });
+    await click(renderer, '从最近对话查找候选');
+    const form = renderer.root.findAllByType('form').find(item => text(item).includes('安排应用内消息'));
+    await change(form.findByType('select'), 'event');
+    await change(form.findByProps({ maxLength: 300 }), topic);
+    await change(form.findByProps({ type: 'datetime-local' }), '2030-11-26T10:00');
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.equal(jobs.length, 1);
+    assert.match(text(renderer.root), /消息已安排，候选刷新失败/);
+    assert.match(text(renderer.root), /待发送：我11月25日参加面试/);
+    assert.doesNotMatch(text(renderer.root), /使用这句话/);
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('outreach polls update open fiction history and distinguish the saved cadence from edits', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const policy = { revision: 1, enabled: true, cadence_hours: 24, timezone: 'UTC',

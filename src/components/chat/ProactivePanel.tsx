@@ -126,6 +126,12 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
     }
   }
 
+  async function loadCandidates() {
+    const generation = readGeneration.current;
+    const result = await api.getCharacterProactiveCandidates(sessionId);
+    if (generation === readGeneration.current) setCandidates(result.candidates);
+  }
+
   function changeSchedule(jobId: string, expectedDueAt: number, dueAt: number | null, retry = false) {
     void run(async () => {
       try {
@@ -224,11 +230,7 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
         onClick={() => setDraft(undefined)}>重新载入最新设置</Button>}
     </form>}
     {view?.policy.enabled && <section className="space-y-2" aria-label="从对话选取话题">
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
-        const generation = readGeneration.current;
-        const result = await api.getCharacterProactiveCandidates(sessionId);
-        if (generation === readGeneration.current) setCandidates(result.candidates);
-      })}>从最近对话查找候选</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void run(loadCandidates)}>从最近对话查找候选</Button>
       {candidates?.length === 0 && <p className="text-sm text-muted-foreground">最近对话没有可选话题。</p>}
       {!!candidates?.length && <ul className="space-y-2 text-sm">{candidates.map(candidate => <li
         className="flex flex-wrap items-center gap-2" key={JSON.stringify([candidate.source_turn_id, candidate.kind, candidate.topic])}>
@@ -259,6 +261,12 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
           candidate.source_turn_id !== source.source_turn_id || candidate.kind !== source.kind || candidate.topic !== source.topic,
         ));
         retry.current = null;
+        if (!source && kind === 'event' && candidates?.some(item => item.kind === kind && item.topic === job.topic)) {
+          // Only the server can tell whether the two dates identify the same event.
+          setCandidates(undefined);
+          try { await loadCandidates(); }
+          catch { setError('消息已安排，候选刷新失败。请重新查找候选，无需重复安排。'); }
+        }
       });
     }}>
       <label className="block text-sm">消息类型
