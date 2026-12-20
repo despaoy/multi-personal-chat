@@ -292,6 +292,47 @@ test('chat distinguishes a prior failure, a new explained failure and a committe
   }
 });
 
+test('chat retains the draft but only reuses a request while polling confirms the same revision', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const initial = { session: { id: 'room', revision: 4 }, turns: [] };
+  const submissions = [];
+  let latest = initial;
+  const disconnect = async () => { throw new Error('disconnected'); };
+  const { useCharacterChatGeneration } = loader({
+    sendCharacterChat: async (_, body) => {
+      submissions.push(structuredClone(body));
+      await disconnect();
+    },
+    getCharacterChat: async () => latest,
+  })('src/hooks/useCharacterChatGeneration.ts');
+  let chat, renderer;
+  function Probe() {
+    const [snapshot, onPoll] = React.useState(initial);
+    chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll });
+    return null;
+  }
+  const send = () => act(async () => assert.rejects(chat.send({ reload: disconnect }), /disconnected/));
+  try {
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    await act(async () => chat.setDraft('还在吗？'));
+    await send();
+    await act(async () => t.mock.timers.tick(1500));
+    await send();
+    assert.deepEqual(submissions[1], submissions[0]);
+
+    latest = { session: { id: 'room', revision: 5 }, turns: [{ request_id: 'another' }] };
+    await act(async () => t.mock.timers.tick(1500));
+    assert.equal(chat.polling, false);
+    assert.equal(chat.draft, '还在吗？');
+    assert.equal(submissions.length, 2);
+    await send();
+    assert.equal(submissions[2].revision, 5);
+    assert.notEqual(submissions[2].request_id, submissions[0].request_id);
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('chat polls after a transient disconnect and ignores a response after changing sessions', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const requests = [];

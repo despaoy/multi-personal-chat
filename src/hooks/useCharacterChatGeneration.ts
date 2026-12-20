@@ -73,6 +73,12 @@ export function useCharacterChatGeneration(
     pending.current = { sessionId, body };
   }
 
+  const discardStaleRequest = useCallback((response: CharacterChatSnapshot, body: SendCharacterChatMessage) => {
+    if (response.session.revision === body.revision) return false;
+    if (pending.current?.body === body) pending.current = null;
+    return true;
+  }, []);
+
   async function send({
     reload,
     refreshSessions,
@@ -115,9 +121,7 @@ export function useCharacterChatGeneration(
         }
         // The recovery card already explains this failure. A prior attempt cannot explain a new transport error.
         if (generationFailure(stoppedAttempt(response, body, previousAttempt)?.error_code)) return;
-        if (response.session.revision !== body.revision) {
-          pending.current = null;
-        }
+        discardStaleRequest(response, body);
       } catch (readError) {
         if (sessionUnavailable(readError)) throw error;
       }
@@ -162,7 +166,7 @@ export function useCharacterChatGeneration(
           setDraft(current => current === waiting.body.message ? '' : current);
           setEditing(undefined);
         }
-        if (recovering && (saved || stopped || response.session.revision !== recovering.body.revision)) {
+        if (recovering && (saved || discardStaleRequest(response, recovering.body) || stopped)) {
           setRecovery(null);
           return;
         }
@@ -200,7 +204,7 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, recovering, waitingRevision, previous]);
+  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, discardStaleRequest, recovering, waitingRevision, previous]);
 
   return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling };
 }
