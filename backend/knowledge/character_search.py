@@ -161,7 +161,15 @@ class CharacterSearchIndex:
                 raise ValueError('Invalid source search results')
             return hits
 
-        ranked = await asyncio.gather(*(search(body) for body in queries))
+        tasks = [asyncio.create_task(search(body)) for body in queries]
+        try:
+            ranked = await asyncio.gather(*tasks)
+        except (Exception, asyncio.CancelledError):
+            # Finish both channels before the caller closes the shared HTTP client.
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
         records, scores = {}, {}
         for hits in ranked:
             seen = set()

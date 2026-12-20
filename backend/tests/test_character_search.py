@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 
@@ -13,6 +14,28 @@ def hit(identity):
     return {'_source': {**SCOPE.fields(), 'chunk_id': identity, 'source_id': 'chapter1',
                         'content_sha256': hashlib.sha256(b'body').hexdigest(), 'line_start': 1, 'line_end': 2,
                         'content': 'must not be trusted', 'title': 'untrusted title'}}
+
+
+@pytest.mark.asyncio
+async def test_failed_search_stops_other_channel_before_client_closes():
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def respond(request):
+        if 'knn' in json.loads(request.content)['query']:
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                stopped.set()
+        await started.wait()
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(base_url='http://localhost:9200', transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(httpx.HTTPStatusError) as failure:
+            await CharacterSearchIndex(client, 'test', 3).candidates(SCOPE, '剧情', [1, 0, 0])
+        assert failure.value.response.status_code == 503
+        assert stopped.is_set()
 
 
 @pytest.mark.asyncio
