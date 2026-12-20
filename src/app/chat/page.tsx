@@ -111,6 +111,9 @@ function ChatWorkspace() {
   const failure = generationFailure(generation?.error_code);
   const enrichmentPending = snapshot?.enrichment_pending;
   const enrichmentRetryable = snapshot?.enrichment_retryable;
+  const editWarning = enrichmentPending
+    ? '现在保存修改会中止本轮后台整理。若要保留整理结果，请等整理完成后再改。'
+    : enrichmentRetryable ? '保存修改后将无法重试本轮整理。若需重试，请先到输入框上方选择“重试后台整理”。' : '';
   const selectedCharacter = characters.find(item => item.id === characterId);
   const preview = previewResult?.source_session_id === source ? previewResult : undefined;
   const settingsChanged = Boolean(preview && preview.previous_character_revision !== preview.character_revision);
@@ -698,7 +701,8 @@ function ChatWorkspace() {
           </details>}
           <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">关系记录 · {relationshipStages[session.state.relationship.stage]}</summary>
-            {session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能更新关系，已保留原关系和对话。</p>}
+            {editWarning ? <p role="status" className="my-2 text-sm">{editWarning}</p>
+              : session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能更新关系，已保留原关系和对话。</p>}
             {session.state.relationship_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动关系更新，当前可手动调整。</p>}
             {session.state.relationship.evidence?.map((item, index) => <blockquote key={index} className="my-2 border-l-2 pl-3 text-sm">{item.role === 'user' ? '你' : '角色'}：{item.quote}</blockquote>)}
             {session.state.relationship_proposal && <div className="my-3 space-y-2 rounded-md border p-3">
@@ -747,7 +751,8 @@ function ChatWorkspace() {
           </details>
           <details ref={memoryPanel} className="scroll-mt-4 rounded-lg border p-4">
             <summary className="cursor-pointer">会话记忆（{session.state.memories.length}）</summary>
-            {session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能自动保存记忆，对话已保存。可以手动补充记忆。</p>}
+            {editWarning ? <p role="status" className="my-2 text-sm">{editWarning}</p>
+              : session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能自动保存记忆，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
             <p className="my-3 text-sm text-muted-foreground">修改仅作用于当前会话，已有分支保持独立。删除记忆不会删除原始聊天文字。手动添加的记忆绑定当前对话位置，撤回到此前会移除它。</p>
             {session.mode !== 'branch' && session.state.memories.some(memory => memory.status === 'confirmed') &&

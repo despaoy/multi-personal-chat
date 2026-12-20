@@ -616,10 +616,14 @@ test('failed background work can be retried without blaming individual models or
     await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
     const page = () => text(renderer.root);
     assert.match(page(), /后台整理失败/);
+    for (const id of ['relationship-summary', 'memory-content']) {
+      const panel = renderer.root.findAllByType('details').find(node => node.findAllByProps({ id }).length);
+      assert.match(text(panel), /保存修改后将无法重试/);
+    }
     assert.doesNotMatch(page(), /自动关系更新失败|自动记忆提取失败/);
     await click(renderer, '重试后台整理');
     assert.deepEqual(retries, [['room', 4]]);
-    assert.doesNotMatch(page(), /后台整理失败/);
+    assert.doesNotMatch(page(), /后台整理失败|保存修改后将无法重试/);
     assert.equal(renderer.root.findAllByType('article').length, 1);
     assert.match(page(), /茶刚泡好/);
   } finally {
