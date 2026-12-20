@@ -7,6 +7,7 @@ import select
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -22,18 +23,34 @@ MEMORY_DATABASES = {
     "STAGE42_FRAGMENTS_PG_URL": ("stage3_stage42_fragment_guards", "test_memory_cross_source_erasure.py"),
 }
 
-START = r'''
-import json, os, pathlib, socket, subprocess, tempfile
-lhm = pathlib.Path('/home/boot/lhm').resolve()
+REMOTE = r'''
+import os, pathlib, subprocess
+
+lhm = pathlib.Path('/home/boot/lhm')
 base = (lhm / 'multipersonal-deploy').resolve()
-assert base != lhm and base.is_relative_to(lhm)
-base.mkdir(exist_ok=True)
-root = pathlib.Path(tempfile.mkdtemp(prefix='pg-foundation-', dir=base)).resolve()
-assert root.parent == base
-tools = pathlib.Path('/home/boot/lhm/multipersonal-deploy/tools/postgres-vector-14/usr/lib/postgresql/14/bin').resolve()
-assert tools.is_relative_to(pathlib.Path('/home/boot/lhm'))
-libraries = pathlib.Path('/home/boot/lhm/multipersonal-runtime/tools/pgsql/usr/lib/x86_64-linux-gnu').resolve()
-assert libraries.is_relative_to(pathlib.Path('/home/boot/lhm'))
+tools = (base / 'tools/postgres-vector-14/usr/lib/postgresql/14/bin').resolve(strict=True)
+libraries = (lhm / 'multipersonal-runtime/tools/pgsql/usr/lib/x86_64-linux-gnu').resolve(strict=True)
+if lhm.resolve(strict=True) != lhm or not all(lhm in path.parents for path in (base, tools, libraries)):
+    raise RuntimeError('PostgreSQL paths must stay inside lhm')
+
+def identity(path):
+    if path.resolve(strict=True) != path or not path.is_dir():
+        raise RuntimeError('Expected a real, non-symlink directory')
+    stat = path.lstat()
+    return [stat.st_dev, stat.st_ino]
+
+def cluster_identity(root):
+    if root.parent != base or not root.name.startswith('pg-foundation-'):
+        raise RuntimeError('Unexpected PostgreSQL test directory')
+    return [identity(root), identity(root / 'data')]
+'''
+
+START = REMOTE + r'''
+import json, socket, tempfile
+
+root = pathlib.Path(tempfile.mkdtemp(prefix='pg-foundation-', dir=base))
+(root / 'data').mkdir(mode=0o700)
+created = cluster_identity(root)
 env = dict(os.environ, TMPDIR=str(root), HOME=str(root), LD_LIBRARY_PATH=str(libraries))
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
@@ -45,7 +62,34 @@ def run(args):
 run([str(tools / 'initdb'), '-D', str(root / 'data'), '-A', 'trust', '-U', 'boot', '--no-locale', '-E', 'UTF8'])
 run([str(tools / 'pg_ctl'), '-D', str(root / 'data'), '-l', str(root / 'postgres.log'),
      '-o', '-h 127.0.0.1 -p ' + str(port) + ' -k ' + str(root) + ' -c shared_buffers=16MB -c max_connections=40', '-w', 'start'])
-print(json.dumps({'root': str(root), 'port': port, 'tools': str(tools), 'library': env.get('LD_LIBRARY_PATH', '')}))
+print(json.dumps({'root': str(root), 'identity': created, 'port': port, 'tools': str(tools), 'library': str(libraries)}))
+'''
+
+STOP = REMOTE + r'''
+import shutil
+
+root = pathlib.Path(info['root'])
+def verify_cluster():
+    if cluster_identity(root) != info['identity']:
+        raise RuntimeError('PostgreSQL test directory changed since startup')
+
+verify_cluster()
+command = [str(tools / 'pg_ctl'), '-D', str(root / 'data')]
+env = dict(os.environ, LD_LIBRARY_PATH=str(libraries))
+subprocess.run([*command, '-m', 'fast', '-w', 'stop'], env=env, check=True)
+if passed:
+    # pg_ctl status returns 3 for a stopped server, 4 for an inaccessible data directory.
+    status = subprocess.run([*command, 'status'], env=env, capture_output=True)
+    verify_cluster()
+    if status.returncode != 3:
+        raise RuntimeError('Cannot confirm PostgreSQL shutdown; retaining test directory')
+    try:
+        (root / 'data/postmaster.pid').lstat()
+    except FileNotFoundError:
+        verify_cluster()
+        shutil.rmtree(root)
+    else:
+        raise RuntimeError('PostgreSQL PID file remains; retaining test directory')
 '''
 
 
@@ -92,6 +136,7 @@ def main():
         class Tunnel(socketserver.ThreadingTCPServer):
             daemon_threads = True
 
+        passed = False
         try:
             with Tunnel(("127.0.0.1", 25433 if args.memory_boundaries else 0), Handler) as tunnel:
                 thread = threading.Thread(target=tunnel.serve_forever, daemon=True)
@@ -126,18 +171,17 @@ def main():
                         env["SOURCE_INHERIT_PG_URL"] = env["STAGE35_ADDRESS_PG_URL"]
                         tests.append("tests/test_memory_source_inheritance.py")
                     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=workspace / "backend", env=env, check=True)
-                    result = subprocess.run([sys.executable, "-m", "pytest", *tests,
-                                             "-q", "--basetemp", "../.pytest-tmp-character-pg"],
-                                            cwd=workspace / "backend", env=env, check=False)
+                    with tempfile.TemporaryDirectory(prefix=".pytest-tmp-character-pg-", dir=workspace) as tmp:
+                        result = subprocess.run(
+                            [sys.executable, "-m", "pytest", *tests, "-q", "--basetemp", str(Path(tmp) / "tests")],
+                            cwd=workspace / "backend", env=env, check=False,
+                        )
                 finally:
                     tunnel.shutdown()
                     thread.join()
+            passed = result.returncode == 0
         finally:
-            source = "import os,pathlib,subprocess\ninfo=" + repr(instance) + "\n"
-            source += "lhm=pathlib.Path('/home/boot/lhm').resolve()\nbase=(lhm/'multipersonal-deploy').resolve()\n"
-            source += "root=pathlib.Path(info['root']).resolve()\nassert base != lhm and base.is_relative_to(lhm) and root.parent == base and root.name.startswith('pg-foundation-')\n"
-            source += "subprocess.run([info['tools']+'/pg_ctl','-D',str(root/'data'),'-m','fast','-w','stop'],env=dict(os.environ,LD_LIBRARY_PATH=info['library']),check=True)\n"
-            print(remote_python(ssh, source), flush=True)
+            print(remote_python(ssh, f"info={instance!r}\npassed={passed!r}\n" + STOP), flush=True)
         return result.returncode
 
 
