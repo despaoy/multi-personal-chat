@@ -276,7 +276,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         history.append(greeting)
         if complete_history is not None:
             complete_history.append(greeting)
-    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates)
+    revisions = None
+    if mixed_settings and summaries:
+        revisions = {turn["id"]: turn.get("character_revision") for turn in inherited}
+        revisions.update({turn["id"]: revision for turn in turns})
+        persona += "\n摘要标明来源设定版本。跨版本的摘要里，按引文各自的版本区分当时和现在。"
+    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates, revisions=revisions)
     reference = {
         "relationship": _prompt_record(relationship),
         "memories": [_prompt_record(item) for item in confirmed_memories],

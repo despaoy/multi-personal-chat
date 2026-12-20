@@ -502,17 +502,22 @@ def test_one_restricted_folded_turn_does_not_hide_other_visible_turns(conversati
     assert all(m["content"] != turns[2]["reply"] for m in history)
 
 
-def test_mixed_versions_restore_only_eligible_summarized_turns(conversation):
+@pytest.mark.parametrize("old_count,versions", [(1, [1, 2]), (6, [1])])
+def test_mixed_versions_restore_only_eligible_summarized_turns(conversation, old_count, versions):
     _, _, session, turns = conversation
     state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
-    inherited = [{**turns[0], "character_revision": 1}]
+    inherited = [{**turn, "character_revision": 1} for turn in turns[:old_count]]
     continued = {**session, "character_revision": 2, "state": state,
                  "baseline": {**session["baseline"], "history": inherited}}
-    request = prepare_request(continued, turns[1:], "继续")
+    request = prepare_request(continued, turns[old_count:], "继续")
+    segment, = json.loads(request.character_context.conversation_reference_context)["conversation_summaries"]
+    assert segment["设定版本"] == versions
+    assert segment["evidence"] == [{"role": "user", "quote": turns[0]["message"], "设定版本": 1}]
+    assert "设定版本" not in state["summaries"][0]
     plan = build_generation_request(replace(request, context_window_tokens=1_000_000))
     history = [m for m in plan.messages[:-1] if m["role"] != "system"]
     assert history[0] == {"role": "assistant", "content": session["character"]["settings"]["greeting"]}
-    assert [m["content"] for m in history if m["role"] == "user"] == [t["message"] for t in turns[1:]]
+    assert [m["content"] for m in history if m["role"] == "user"] == [t["message"] for t in turns[old_count:]]
 
 
 def test_invalid_evidence_does_not_create_summary(conversation):
