@@ -245,12 +245,9 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
     # Rewind states are mutable, so only the compact web reader may reuse a prefix.
     cursor = None if include_turn_states else after_turn
     session, turns = call(lambda: repo.snapshot(
-        owner, session_id, include_active_states=include_turn_states, from_turn=cursor,
+        owner, session_id, include_active_states=include_turn_states, include_inherited_states=include_turn_states,
+        from_turn=cursor, evidence="after_cursor" if cursor else "all",
     ))
-    if not include_turn_states:
-        # Inherited snapshots are still needed by branch generation, not by the web reader.
-        for turn in session["baseline"]["history"]:
-            turn.pop("state_after", None)
     memories = session["state"]["memories"]
     for memory in memories:
         if replacements := habit_replacements(memory, memories):

@@ -231,8 +231,11 @@ def test_large_import_admits_creator_material_without_displacing_history_or_sour
 
 def test_web_refresh_only_reuses_an_active_prefix_owned_by_the_reader(repo):
     session = repo.create("1", character(repo)["id"], "测试")
-    session, first = turn(repo, session, "保留")
-    session, second = turn(repo, session, "撤回")
+    evidence = {"sources": [{"id": "source", "excerpt": "原文"}]}
+    first = repo.commit_turn(session, "first", "保留", "收到", "test", evidence=evidence)
+    session = repo.get("1", session["id"])
+    second = repo.commit_turn(session, "second", "撤回", "收到", "test", evidence=evidence)
+    session = repo.get("1", session["id"])
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[repository] = lambda: repo
@@ -243,6 +246,7 @@ def test_web_refresh_only_reuses_an_active_prefix_owned_by_the_reader(repo):
         delta = client.get(url, params=params).json()
         assert delta["after_turn"] == first["id"]
         assert [row["id"] for row in delta["turns"]] == [second["id"]]
+        assert delta["turns"][0]["evidence"] == evidence
         assert client.get(url, params={"after_turn": first["id"]}).json() == client.get(url).json()
         params["after_turn"] = second["id"]
         assert client.get(url, params=params).json()["turns"] == []
@@ -250,6 +254,7 @@ def test_web_refresh_only_reuses_an_active_prefix_owned_by_the_reader(repo):
         session, replacement = turn(repo, session, "改写")
         refreshed = client.get(url, params=params).json()
         assert "after_turn" not in refreshed
+        assert refreshed["turns"][0]["evidence"] == evidence
         assert [row["id"] for row in refreshed["turns"]] == [first["id"], replacement["id"]]
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
         assert client.get(url, params={**params, "after_turn": first["id"]}).status_code == 404
@@ -381,6 +386,10 @@ def test_migrates_legacy_inherited_history_on_sqlite_reopen(tmp_path):
         try:
             repo = CharacterChatRepository(db)
             assert repo.get("1", branch["id"])["baseline"] == baseline
+            compact = repo.get("1", branch["id"], include_inherited_states=False)["baseline"]
+            assert compact["history"][0] == baseline["history"][0]
+            assert compact["history"][1]["evidence"] == baseline["history"][1]["evidence"]
+            assert "state_after" not in compact["history"][1]
             assert repo.get("1", source["id"])["baseline"] == source_baseline
             rows = db.execute_sql("SELECT baseline_json FROM character_chat_sessions WHERE id=:id", {"id": branch["id"]})
             assert "旧出处正文" not in rows[0]["baseline_json"]

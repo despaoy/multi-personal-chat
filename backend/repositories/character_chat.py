@@ -7,6 +7,9 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Literal
 
+from pydantic import ConfigDict, TypeAdapter, with_config
+from typing_extensions import TypedDict
+
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
@@ -21,7 +24,20 @@ from db.character_chat_history import (
 from db.errors import RevisionConflictError
 from repositories.character_library import CharacterLibraryRepository, CharacterNotFoundError
 
-EvidenceScope = Literal["all", "latest", "none"]
+EvidenceScope = Literal["all", "latest", "after_cursor", "none"]
+
+
+@with_config(ConfigDict(extra="ignore"))
+class _OmittedCheckpoint(TypedDict):
+    """Keep one placeholder per turn without decoding its nested state_after."""
+
+
+@with_config(ConfigDict(extra="allow", hide_input_in_errors=True))
+class _CompactBaseline(TypedDict):
+    history_states: list[_OmittedCheckpoint]
+
+
+_compact_baseline = TypeAdapter(_CompactBaseline)
 
 
 def timestamp():
@@ -43,7 +59,7 @@ class CharacterChatRepository:
         self.database = database
         self.characters = CharacterLibraryRepository(database)
 
-    def get(self, owner, session_id):
+    def get(self, owner, session_id, *, include_inherited_states=True):
         rows = self.database.execute_sql(
             "SELECT * FROM character_chat_sessions WHERE id=:id AND owner_user_id=:owner",
             {"id": session_id, "owner": owner},
@@ -51,7 +67,11 @@ class CharacterChatRepository:
         if not rows:
             raise CharacterNotFoundError("会话不存在")
         row = dict(rows[0])
-        baseline = json.loads(row.pop("baseline_json"))
+        if include_inherited_states:
+            baseline = json.loads(row.pop("baseline_json"))
+        else:
+            # Explicit bytes avoid retaining a second UTF-8 copy on large Unicode strings.
+            baseline = _compact_baseline.validate_json(row.pop("baseline_json").encode())
         path = (
             self.database.execute_sql(READ_PATH, {"session": session_id, "owner": owner})
             if baseline["history_states"] else []
@@ -86,7 +106,7 @@ class CharacterChatRepository:
         params = {"id": session_id, "owner": owner}
         bounds = ""
         if from_turn:
-            # Include the cursor as proof the cached prefix survived. A missing or
+            # Include the cursor only as proof the cached prefix survived. A missing or
             # retracted cursor falls back to the full path (positions start at 1).
             bounds = (
                 "AND t.position >= COALESCE((SELECT position FROM character_chat_turns "
@@ -104,6 +124,8 @@ class CharacterChatRepository:
         if evidence != "none":
             columns += ",e.payload_json"
             join = "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
+            if evidence == "after_cursor" and from_turn:
+                join += "AND t.id<>:cursor "
             if evidence == "latest":
                 # Edits anchor a follow-up to the last surviving turn, not the old tail.
                 latest = ":endpoint" if through_turn else (
@@ -260,8 +282,9 @@ class CharacterChatRepository:
             row["state"] = json.loads(row.pop("state_json"))
         return row
 
-    def snapshot(self, owner, session_id, *, include_active_states=True, from_turn=None, evidence: EvidenceScope = "all"):
-        session = self.get(owner, session_id)
+    def snapshot(self, owner, session_id, *, include_active_states=True, include_inherited_states=True,
+                 from_turn=None, evidence: EvidenceScope = "all"):
+        session = self.get(owner, session_id, include_inherited_states=include_inherited_states)
         turns = self._active_turns(owner, session_id, include_states=include_active_states, from_turn=from_turn,
                                    evidence=evidence)
         if self.current_revision(owner, session_id) != session["revision"]:
