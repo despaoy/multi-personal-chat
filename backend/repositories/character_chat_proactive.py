@@ -50,9 +50,12 @@ class CharacterChatProactiveRepository:
         self.db = database
         self.chats = CharacterChatRepository(database)
 
+    def checkpoint(self, owner, session_id):
+        """Read the identity and revision needed for delivery without loading the transcript."""
+        return self.chats.current_checkpoint(owner, session_id, include_state=False)
+
     def _supports_outreach(self, owner, session_id):
-        session = self.chats.current_checkpoint(owner, session_id, include_state=False)
-        return session["mode"] != "branch"
+        return self.checkpoint(owner, session_id)["mode"] != "branch"
 
     def _policy(self, session_id):
         rows = self.db.execute_sql(
@@ -166,7 +169,7 @@ class CharacterChatProactiveRepository:
         return {"entries": rows[:limit], "next_before": rows[limit - 1]["id"] if len(rows) > limit else None}
 
     def set_policy(self, owner, session_id, revision, *, inactivity_hours=None, now=None, **settings):
-        session = self.chats.get(owner, session_id)
+        session = self.checkpoint(owner, session_id)
         if session["mode"] == "branch":
             raise ValueError("假想分支不发送会话外消息")
         idle_turn = idle_due = None
@@ -208,7 +211,7 @@ class CharacterChatProactiveRepository:
 
     def schedule(self, owner, session_id, revision, request_id, kind, topic, due_at, *, source_turn_id=None, now=None):
         now = time() if now is None else now
-        session = self.chats.get(owner, session_id)
+        session = self.checkpoint(owner, session_id)
         policy = self._policy(session_id)
         if not policy["enabled"] or revision != policy["revision"]:
             raise RevisionConflictError()
@@ -264,7 +267,7 @@ class CharacterChatProactiveRepository:
         raise ValueError("该话题和时间已安排，或待发送消息已达 20 条")
 
     def change_schedule(self, owner, session_id, job_id, expected_due_at, due_at, *, retry=False, now=None):
-        session = self.chats.get(owner, session_id)
+        session = self.checkpoint(owner, session_id)
         params = {"session": session_id, "id": job_id, "expected_due": expected_due_at, "due": due_at}
         rows = self.db.execute_sql(
             "SELECT status,kind,due_at,policy_revision FROM character_chat_proactive_jobs WHERE session_id=:session AND id=:id",
@@ -360,7 +363,9 @@ class CharacterChatProactiveRepository:
     def _ready_job(self, job, now, *, session=None):
         session_id = job["session_id"]
         if session is None:
-            session = self.chats.get(job["owner_user_id"], session_id)
+            # Only fictional outreach needs the bound persona and model network policy.
+            load = self.chats.get if job["kind"] == "fiction" else self.checkpoint
+            session = load(job["owner_user_id"], session_id)
         policy = self._policy(session_id)
         if not policy["enabled"] or policy["revision"] != job["policy_revision"]:
             return None
@@ -439,7 +444,7 @@ class CharacterChatProactiveRepository:
         return True
 
     def _deliver_inactivity(self, entry, now):
-        session = self.chats.get(entry["owner_user_id"], entry["session_id"])
+        session = self.checkpoint(entry["owner_user_id"], entry["session_id"])
         policy = self._policy(session["id"])
         due, turn_id = policy["inactivity_due_at"], policy["inactivity_turn_id"]
         if not policy["enabled"] or due is None or due > now or not turn_id:

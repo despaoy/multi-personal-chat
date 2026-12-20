@@ -39,7 +39,7 @@ class CharacterChatPushRepository:
     def register(self, owner, session_id, endpoint, p256dh, auth):
         validate_endpoint(endpoint)
         validate_keys(p256dh, auth)
-        session = self.outreach.chats.get(owner, session_id)
+        session = self.outreach.checkpoint(owner, session_id)
         policy = self.outreach._policy(session_id)
         params = {"id": _subscription_id(session_id, endpoint), "session": session_id,
                   "endpoint": endpoint, "p256dh": p256dh, "auth": auth, "now": time(),
@@ -67,7 +67,7 @@ class CharacterChatPushRepository:
         )]
 
     def unregister(self, owner, session_id, identity):
-        session = self.outreach.chats.get(owner, session_id)
+        session = self.outreach.checkpoint(owner, session_id)
         params = {"id": identity, "session": session_id}
         self.db.revision_transaction([
             self.outreach._session_guard(session),
@@ -117,7 +117,7 @@ class CharacterChatPushRepository:
         expires_at = row["sent_at"] + _REMINDER_LIFETIME_SECONDS
         if in_quiet_hours(row, now) or now > expires_at:
             return
-        session = self.outreach.chats.get(row["owner_user_id"], row["session_id"])
+        session = self.outreach.checkpoint(row["owner_user_id"], row["session_id"])
         params = {**row, "now": now, "lease": now + 60, "token": uuid4().hex}
         self.db.revision_transaction([
             self.outreach._session_guard(session),

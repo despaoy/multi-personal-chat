@@ -229,9 +229,9 @@ class CharacterChatRepository:
 
     def current_checkpoint(self, owner, session_id, *, include_state=True):
         """Check the owner and bound character version without loading the branch path."""
-        columns = "s.revision,s.mode"
+        columns = "s.id,s.owner_user_id,s.revision,s.mode"
         if include_state:
-            columns += ",s.id,s.owner_user_id,s.state_json"
+            columns += ",s.state_json"
         rows = self.database.execute_sql(
             f"SELECT {columns} FROM character_chat_sessions s "
             "JOIN character_library c ON c.id=s.character_id AND c.owner_user_id=s.owner_user_id "

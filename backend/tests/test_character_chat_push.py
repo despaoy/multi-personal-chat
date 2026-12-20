@@ -46,8 +46,9 @@ def setup(tmp_path, monkeypatch):
         database.close_connection()
 
 
-def test_retry_never_duplicates_application_message(setup):
+def test_retry_never_duplicates_application_message(setup, monkeypatch):
     proactive, push, session, _ = setup
+    monkeypatch.setattr(type(proactive.chats), "get", lambda *_: pytest.fail("Reminder loaded the full chat"))
     identity = session["id"]
     endpoint = "https://fcm.googleapis.com/fcm/send/fixture"
     push.register("a", identity, endpoint, *device_keys())
