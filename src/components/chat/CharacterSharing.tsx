@@ -19,7 +19,7 @@ export function SourcePreview({ sources }: { sources: CharacterOriginalSource[] 
 export function CharacterSharing({ character, onPublished, disabled = false, acquire, release }: {
   disabled?: boolean; acquire?: () => boolean; release?: () => void;
   character: CharacterLibraryRecord;
-  onPublished: () => Promise<void>;
+  onPublished: (result: Awaited<ReturnType<typeof api.setLibraryCharacterSharing>>) => Promise<void>;
 }) {
   const [editions, setEditions] = useState<CharacterSourceEditionSummary[]>([]);
   const [more, setMore] = useState(false);
@@ -81,8 +81,8 @@ export function CharacterSharing({ character, onPublished, disabled = false, acq
         <SourcePreview sources={preview.sources} />
         <p className="text-sm">发布后，持有链接并登录的人可预览并复制这些内容。关闭分享阻止新复制，已有独立副本保留。</p>
         <Button type="button" onClick={() => void run(async () => {
-          await api.setLibraryCharacterSharing(character, preview);
-          setPreview(undefined); setNotice('已发布预览中的内容。'); await onPublished();
+          const result = await api.setLibraryCharacterSharing(character, preview);
+          setPreview(undefined); setNotice('已发布预览中的内容。'); await onPublished(result);
         })}>确认发布这些内容</Button>
         <Button type="button" variant="outline" onClick={() => setPreview(undefined)}>取消发布</Button>
       </div>}

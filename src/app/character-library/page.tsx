@@ -43,6 +43,7 @@ function CharacterLibrary() {
   const settingsDirty = JSON.stringify(draft) !== JSON.stringify(current?.settings || emptySettings) ||
     examples !== JSON.stringify(current?.settings.examples || [], null, 2);
   const dirty = sourceDirty || settingsDirty;
+  const newer = current && characters.find(item => item.id === current.id && item.revision > current.revision);
 
   function acquire() {
     if (gate.current) return false;
@@ -142,17 +143,20 @@ function CharacterLibrary() {
     await refresh();
   }
 
-  async function closeSharing() {
+  async function sharingChanged(result: Awaited<ReturnType<typeof api.setLibraryCharacterSharing>>) {
     if (!current) return;
-    const result = await api.setLibraryCharacterSharing(current, null);
     setCurrent({ ...current, ...result });
-    setNotice('分享已关闭');
+    if (!result.share_token) setNotice('分享已关闭');
     await refresh();
   }
 
   async function exportCharacter() {
     if (!current) return;
     const value = await api.exportLibraryCharacter(current.id);
+    if (JSON.stringify(value.settings) !== JSON.stringify(current.settings)) {
+      throw new Error('已保存的角色设定已在别处修改，未导出。请先载入最新版本并核对内容。');
+    }
+    if (settingsDirty && !window.confirm('导出只包含已保存的角色设定，不包含当前草稿。继续导出？')) return;
     const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
@@ -249,6 +253,16 @@ function CharacterLibrary() {
       </nav>
       <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(save); }}>
         <fieldset disabled={busy} className="space-y-4">
+          {current && <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span>正在编辑版本 {current.revision}</span>
+            {newer && <span role="status">已在别处保存版本 {newer.revision}，当前编辑仍保留。</span>}
+            <Button type="button" variant="outline" size="sm" onClick={() => void run(async () => {
+              if (!discardAllowed()) return;
+              const latest = await api.getLibraryCharacter(current.id);
+              select(latest);
+              await refresh();
+            })}>载入最新版本</Button>
+          </div>}
           <div className="space-y-2"><Label htmlFor="character-name">名字</Label>
             <Input id="character-name" required maxLength={100} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></div>
           {([
@@ -271,7 +285,9 @@ function CharacterLibrary() {
             {current && <>
               <Button type="button" variant="outline" asChild><Link href={`/chat?character=${encodeURIComponent(current.id)}`}>开始聊天</Link></Button>
               <Button type="button" variant="outline" onClick={() => void run(exportCharacter)}>导出角色</Button>
-              {current.share_token && <Button type="button" variant="outline" onClick={() => void run(closeSharing)}>关闭分享</Button>}
+              {current.share_token && <Button type="button" variant="outline" onClick={() => void run(async () => {
+                await sharingChanged(await api.setLibraryCharacterSharing(current, null));
+              })}>关闭分享</Button>}
             </>}
           </div>
           {shareUrl && <div className="space-y-2"><Label htmlFor="character-share">分享链接 · 版本 {current?.shared_revision}</Label>
@@ -279,9 +295,8 @@ function CharacterLibrary() {
         </fieldset>
       </form>
     </div>
-    {current && <CharacterSharing disabled={busy} acquire={acquire} release={release} key={`sharing:${current.id}:${current.revision}`} character={current} onPublished={async () => {
-      setCurrent(await api.getLibraryCharacter(current.id)); await refresh();
-    }} />}
+    {current && <CharacterSharing disabled={busy} acquire={acquire} release={release}
+      key={`sharing:${current.id}:${current.revision}`} character={current} onPublished={sharingChanged} />}
     {current && <CharacterSourceManager key={`${current.id}:${current.revision}`} character={current} disabled={busy}
       draft={sourceDraft} onDraftChange={setSourceDraft} acquire={acquire} release={release}
       onSaved={() => setSourceEpoch(value => value + 1)} />}

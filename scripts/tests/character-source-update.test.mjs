@@ -1013,6 +1013,31 @@ test('back navigation with a draft requires confirmation and releases the guard 
   assert.equal(h.confirmations(), 2);
 });
 
+test('another tab cannot silently replace the exported settings or the editor draft', async () => {
+  const newer = { ...character, revision: 2, settings: { ...settings, greeting: '另一页' } };
+  let saved = character;
+  const h = await page({
+    listCharacterLibrary: async () => ({ characters: [saved] }),
+    exportLibraryCharacter: async () => ({ settings: saved.settings }),
+    getLibraryCharacter: async () => saved,
+  });
+  const greeting = () => h.renderer.root.findByProps({ id: 'character-greeting' });
+  try {
+    await change(greeting(), '本页草稿');
+    saved = newer;
+    await click(h.renderer, '导出角色');
+    assert.match(text(h.renderer.toJSON()), /未导出/);
+    await click(h.renderer, '刷新列表');
+    assert.match(text(h.renderer.toJSON()), /已在别处保存版本 2/);
+    await click(h.renderer, '载入最新版本');
+    assert.equal(greeting().props.value, '本页草稿');
+    h.answer(true);
+    await click(h.renderer, '载入最新版本');
+    assert.equal(greeting().props.value, '另一页');
+    assert.doesNotMatch(text(h.renderer.toJSON()), /已在别处保存/);
+  } finally { await unmount(h.renderer); }
+});
+
 test('read-only loaded sources are clean; cancel update preserves loaded content', async () => {
   const h = await page(); await click(h.renderer, '查看或作为新版起点');
   await click(h.renderer, '检查并预览'); assert.equal(h.confirmations(), 0);
