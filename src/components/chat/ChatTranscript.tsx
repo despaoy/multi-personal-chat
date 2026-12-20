@@ -46,7 +46,7 @@ export const ChatTranscript = memo(function ChatTranscript({
 }: ChatTranscriptProps) {
   return <div className="space-y-4" aria-label="聊天记录">
     <p className="whitespace-pre-wrap rounded-lg bg-muted p-4">{session.character.settings.greeting}</p>
-    {session.baseline.history.length > 0 && <details className="rounded-lg border p-3"><summary className="cursor-pointer">继承的对话经历</summary>
+    {session.baseline.history.length > 0 && <details key={session.id} className="rounded-lg border p-3"><summary className="cursor-pointer">继承的对话经历</summary>
       {session.baseline.history.map((turn, index) => <div key={`${turn.id}-${index}`} id={`turn-${turn.id}`} tabIndex={-1} className="mt-3 space-y-2 whitespace-pre-wrap text-sm focus:outline focus:outline-2 focus:outline-ring">
         <p>你：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
           ? `角色（旧设定版本 ${turn.character_revision}）` : session.character.settings.name}：{turn.reply}</p>
