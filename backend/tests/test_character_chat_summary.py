@@ -183,6 +183,59 @@ def test_compound_question_recovers_only_missing_authorized_evidence(conversatio
     assert "青鸟" not in prompt(query)
 
 
+def test_compound_recall_covers_each_object_and_both_speakers_within_budget(conversation):
+    _, _, session, turns = conversation
+    turns[0].update(message="我给茶盏取的名字是青灯三盏。", reply="我给茶盏取的名字是墨竹九枝。")
+    turns[1].update(message="门口的风铃是白鸽的样子。", reply="风铃还缀着蓝花。")
+    turns[2]["message"] = "清点库存。" * 3000
+    question = "我们之前给茶盏和风铃定过名字或样式吗？"
+    request = prepare_request(session, turns, question)
+    reserve = request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
+
+    def prompt(req, limit=8192):
+        messages = build_generation_request(replace(req, context_window_tokens=limit)).messages
+        assert sum(estimated_tokens(m["content"]) + 4 for m in messages) + reserve <= limit
+        return messages
+
+    messages = prompt(request)
+    text = messages[-1]["content"]
+    assert f'"role": "user", "quote": "{turns[0]["message"]}"' in text
+    assert f'"role": "assistant", "quote": "{turns[0]["reply"]}"' in text
+    assert turns[1]["message"] in text and "蓝花" not in text
+    limit = sum(estimated_tokens(m["content"]) + 4 for m in (messages[0], messages[-1])) + reserve - 1
+    tight = prompt(request, limit)[-1]["content"]
+    assert "青灯三盏" in tight and "白鸽" in tight and "墨竹九枝" not in tight
+    assert "<dialogue_evidence" not in prompt(request, 1_000_000)[-1]["content"]
+
+    session["state"]["summary_excluded_turn_ids"] = [turns[0]["id"]]
+    restricted = prompt(prepare_request(session, turns, question))[-1]["content"]
+    assert "白鸽" in restricted and "青灯三盏" not in restricted and "墨竹九枝" not in restricted
+
+
+def test_parallel_subjects_match_the_requested_attribute(conversation):
+    _, _, session, turns = conversation
+    turns[0].update(message="书店的暗号是蓝天。", reply="我喜欢书店。")
+    turns[1]["message"] = "花店的暗号是白云。"
+    turns[2].update(message="书店的地址是北街。", reply="花店的地址是南街。")
+    turns[3]["message"] = "今日盘点。" * 3000
+    request = prepare_request(session, turns, "书店和花店的暗号分别是什么？")
+    text = build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+    assert "蓝天" in text and "白云" in text
+    assert "北街" not in text and "南街" not in text and "喜欢书店" not in text
+
+
+def test_multiple_omitted_questions_ignore_quoted_lookups(conversation):
+    _, _, session, turns = conversation
+    turns[0]["message"] = "取货暗号是青鸟。"
+    turns[1]["reply"] = "清单在西厢。"
+    turns[2]["message"] = "钥匙由船长保管。"
+    turns[3]["message"] = "今日盘点。" * 3000
+    query = "他问“钥匙和暗号是什么？”取货暗号是什么？清单在哪里？"
+    request = prepare_request(session, turns, query)
+    text = build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+    assert "青鸟" in text and "西厢" in text and "船长" not in text
+
+
 def test_earliest_quote_uses_the_requested_speaker_after_trimming(conversation):
     _, _, session, turns = conversation
     turns[0].update(message="我给茶盏取的名字是青灯三盏。", reply="我给茶盏取的名字是墨竹九枝。")

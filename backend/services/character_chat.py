@@ -36,7 +36,7 @@ from services.character_chat_summary import (
     RECENT_TURNS,
     requests_original_words,
     summaries_for_prompt,
-    trimmed_dialogue_quote,
+    trimmed_dialogue_quotes,
     valid_summaries,
 )
 
@@ -315,9 +315,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         )
 
         def recover(primary, folded):
-            return trimmed_dialogue_quote(message, indexed, available, primary, folded, dates=dates)
+            return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates)
 
-        return replace(request, character_context=context, trimmed_dialogue_quote=recover)
+        return replace(request, character_context=context, trimmed_dialogue_quotes=recover)
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,

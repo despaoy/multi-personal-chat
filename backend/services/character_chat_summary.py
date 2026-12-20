@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 SEGMENT_SIZE = 6
 RECENT_TURNS = 6
 _PROMPT_QUOTES_PER_SEGMENT = 2
+_MAX_RECOVERED_QUOTES = 3
 
 
 class SummaryEvidence(BaseModel):
@@ -90,41 +91,70 @@ def _different_subject_statement(text, question):
     return named(subject) and named(query_subject)
 
 
-def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary, omitted_folded, *, dates=None):
-    """Recover one bounded statement from budget-trimmed dialogue."""
+def _parallel_subjects(question):
+    """Only split a list of named objects, never a clause joined by '和'."""
+    if not re.search(r"[和与及跟、]", question) or not re.search(r"[？?吗呢]|什么|哪|是否", question):
+        return []
+    from jieba.posseg import cut
+
+    words = list(cut(question))
+    for i, left in enumerate(words):
+        if not left.flag.startswith("n") or len(left.word) < 2:
+            continue
+        subjects = {left.word: None}
+        end = i + 1
+        while end + 1 < len(words) and words[end].word in {"和", "与", "及", "跟", "、"}:
+            right = words[end + 1]
+            if not right.flag.startswith("n") or len(right.word) < 2:
+                break
+            subjects[right.word] = None
+            end += 2
+        if len(subjects) > 1:
+            # A shared attribute ("甲和乙的暗号") must match on both sides.
+            field = ()
+            if end + 1 < len(words) and words[end].word == "的" and words[end + 1].flag.startswith("n"):
+                field = (words[end + 1].word,)
+            return [(subject, *field) for subject in subjects]
+    return []
+
+
+def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary, omitted_folded, *, dates=None):
+    """Cover distinct questions first, then a second speaker on the same object."""
     if not (omitted_primary or omitted_folded):
-        return None
+        return []
 
     from character.quoted_erasure_authority import masked_quotes
 
     try:
         outside, _ = masked_quotes(question)
     except ValueError:
-        return None
+        return []
 
-    def recover(query, unquoted):
-        earliest = re.search(r"([我你])(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", unquoted)
-        return _recover_statement(query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest)
-
-    quote = recover(question, outside)
-    if quote or outside.count("?") + outside.count("？") < 2:
-        return quote
-
-    # A recent answer to one question can mask a missing answer to another.
-    # Never turn quoted dialogue into extra lookups or expand the one-quote budget.
     questions = re.findall(r"[^。！？!?\n]+[？?]", outside)
-    if len(questions) > 1:
-        for query in questions[:3]:
-            if quote := recover(query, query):
-                return quote
-    return None
+    queries = [(q, q) for q in questions] if len(questions) > 1 else [(question, outside)]
+    primary, secondary = [], []
+    remaining = _MAX_RECOVERED_QUOTES
+    for query, unquoted in queries[:_MAX_RECOVERED_QUOTES]:
+        earliest = re.search(r"([我你])(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", unquoted)
+        for subject in (_parallel_subjects(unquoted) or [None])[:remaining]:
+            matches = _recover_statements(
+                query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject
+            )
+            primary.extend(matches[:1])
+            secondary.extend(matches[1:])
+            remaining -= 1
+        if not remaining:
+            break
+    selected = []
+    for quote in primary + secondary:
+        if quote not in selected:
+            selected.append(quote)
+    return selected[:_MAX_RECOVERED_QUOTES]
 
 
-def _recover_statement(question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest):
-    from character.quoted_erasure_authority import masked_quotes
+def _recall_terms(query, earliest):
     from knowledge.retrieval_core.tokenization import segment
 
-    query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
     terms = {t for t in segment(query.casefold()) if len(t) > 1 and t.isalnum()} - {
         "现在", "之前", "原话", "什么", "哪个", "哪里", "怎么", "回答", "告诉", "不确定",
         "我们", "你们", "the", "what", "which", "was", "were", "where", "before",
@@ -135,16 +165,26 @@ def _recover_statement(question, dialogue_turns, available, omitted_primary, omi
         for topic in re.findall(r"(?:什么|哪种|哪个)([\u4e00-\u9fff])[呢呀啊吗]?(?=[？?。！!\s]|$)", query):
             if topic not in "呢呀啊吗":
                 terms.add(topic)
+    return terms
+
+
+def _recover_statements(question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject):
+    from character.quoted_erasure_authority import masked_quotes
+
+    query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
+    terms = {t.casefold() for t in subject} if subject else _recall_terms(query, earliest)
     if not terms:
-        return None
+        return []
 
     def score(text):
         text = text.casefold()
+        if subject:
+            return int(all(term in text for term in terms))
         return sum(len(term) for term in terms if term in text)
 
     # Current memory can answer ordinary questions, but cannot attest to a past utterance.
     if not earliest and any(score(text) for text in available):
-        return None
+        return []
     turns = dialogue_turns if earliest else reversed(dialogue_turns)
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
@@ -155,14 +195,15 @@ def _recover_statement(question, dialogue_turns, available, omitted_primary, omi
             continue
         omitted = omitted_folded if folded else omitted_primary
         if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
-            return None
-        if not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
+            return []
+        if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
         if index >= omitted:
-            return None
-        best = None
-        best_score = 0
+            return []
+        candidates = []
         for role, key in speakers:
+            best = None
+            best_score = 0
             original = turn[key]
             try:
                 masked, _ = masked_quotes(original)
@@ -174,10 +215,13 @@ def _recover_statement(question, dialogue_turns, available, omitted_primary, omi
                 if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
                     best = {"role": role, "quote": quote}
                     best_score = relevance
-        if best and dates and turn["id"] in dates:
-            best["dialogue_date"] = dates[turn["id"]]
-        return best
-    return None
+            if best:
+                if dates and turn["id"] in dates:
+                    best["dialogue_date"] = dates[turn["id"]]
+                candidates.append((best_score, best))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        return [quote for _, quote in candidates[:2 if subject else 1]]
+    return []
 
 
 def _folded_quotes(folded_sources):

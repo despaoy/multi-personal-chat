@@ -202,7 +202,7 @@ class GenerationRequest:
     complete_history: tuple[Message, ...] = field(default=(), repr=False)
     folded_turn_offsets: tuple[int, ...] = field(default=(), repr=False)
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
-    trimmed_dialogue_quote: Callable[[int, int], Message | None] | None = field(default=None, repr=False)
+    trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
 
 
@@ -490,21 +490,26 @@ def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
             raise ValueError("Curated task review discarded the original message")
     request = admit_deferred_sources(request, _build_generation_request_core)
     request, plan = _budget_summaries(request)
+    limit = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
 
-    def with_omitted_quote(current, primary, folded):
-        if request.trimmed_dialogue_quote and (quote := request.trimmed_dialogue_quote(primary, folded)):
-            from inference.prompt_policy import dialogue_evidence_block
+    def with_omitted_quotes(primary, folded, fixed):
+        from inference.prompt_policy import dialogue_evidence_block
 
-            evidence = dialogue_evidence_block(json.dumps([quote], ensure_ascii=False))
-            return {**current, "content": evidence + "\n\n" + current["content"]}
-        return current
+        current = plan.messages[-1]
+        quotes = request.trimmed_dialogue_quotes(primary, folded) if request.trimmed_dialogue_quotes else []
+        for count in range(len(quotes), 0, -1):
+            evidence = dialogue_evidence_block(json.dumps(quotes[:count], ensure_ascii=False))
+            candidate = {**current, "content": evidence + "\n\n" + current["content"]}
+            available = limit - _message_cost((*fixed, candidate))
+            if available >= 0:
+                return candidate, available
+        return current, None
 
     if request.complete_history and plan.history_policy == "conversation" and plan.should_generate:
         validate_history(request.complete_history)
         fixed = tuple(msg for msg in plan.messages[:-1] if msg["role"] == "system")
         messages = (*fixed, *request.complete_history, plan.messages[-1])
-        cost = _message_cost(messages)
-        excess = cost + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS - request.context_window_tokens
+        excess = _message_cost(messages) - limit
         if excess <= 0:
             return replace(plan, messages=messages)
         # Only remove pairs already represented by a valid summary, oldest first.
@@ -516,24 +521,20 @@ def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
             removed.update((offset, offset + 1))
             if excess <= 0:
                 if current is plan.messages[-1]:
-                    current = with_omitted_quote(current, 0, count)
+                    current, _ = with_omitted_quotes(0, count, fixed)
                     excess += _estimated_tokens(current["content"]) - _estimated_tokens(plan.messages[-1]["content"])
                     if excess > 0:
                         continue
                 kept = (m for i, m in enumerate(request.complete_history) if i not in removed)
                 return replace(plan, messages=(*fixed, *kept, current))
-    if request.trimmed_dialogue_quote and plan.should_generate and plan.history_policy == "conversation":
+    if request.trimmed_dialogue_quotes and plan.should_generate and plan.history_policy == "conversation":
         omitted = sum(m["role"] == "user" for m in request.history) - sum(
             m["role"] == "user" for m in plan.messages[:-1]
         )
         if omitted or request.folded_turn_offsets:
-            current = with_omitted_quote(plan.messages[-1], omitted, len(request.folded_turn_offsets))
-            if current is plan.messages[-1]:
-                return plan
             fixed = [m for m in plan.messages[:-1] if m["role"] == "system"]
-            fixed_cost = _message_cost((*fixed, current))
-            available = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS - fixed_cost
-            if available >= 0:
+            current, available = with_omitted_quotes(omitted, len(request.folded_turn_offsets), fixed)
+            if available is not None:
                 history = [m for m in plan.messages[:-1] if m["role"] != "system"]
                 history = _trim_history_to_budget(history, available_tokens=available)
                 return replace(plan, messages=(*fixed, *history, current))
