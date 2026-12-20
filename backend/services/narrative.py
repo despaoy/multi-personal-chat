@@ -7,9 +7,7 @@ import json
 import re
 from dataclasses import replace
 
-
 from character.memory_extractor import next_relationship_stage
-from character.memory_service import CharacterMemoryService
 from character.profile_registry import get_default_profile_registry
 from db.schemas import GenerateResponse
 from repositories.character_memory import DatabaseCharacterMemoryRepository
@@ -79,7 +77,6 @@ async def prepare_branch(request, owner, repo, branch):
         get_default_profile_registry(),
         memory_repo,
         _BranchHistory(rows),
-        memory_service=CharacterMemoryService(memory_repo),
     )
     # Derive identity server-side. No client-supplied history, sender or conversation is trusted.
     turn = TurnInput(
@@ -104,7 +101,7 @@ async def prepare_branch(request, owner, repo, branch):
     if len(packet) > 16000:
         raise NarrativeError("conflict", "分支事实超过当前上下文预算，请创建较小分支")
     prepared = replace(prepared, compiled=replace(prepared.compiled, branch_context=packet))
-    return branch, active, prepared
+    return active, prepared
 
 
 async def generate_branch_reply(request, current_user, database, *, configure_generate):
@@ -124,7 +121,7 @@ async def generate_branch_reply(request, current_user, database, *, configure_ge
         )
     branch = await asyncio.to_thread(repo.get, owner, request.branchId, writable=True)
     generate = await configure_generate(branch["character_id"])
-    branch, active, prepared = await prepare_branch(request, owner, repo, branch)
+    active, prepared = await prepare_branch(request, owner, repo, branch)
     internal = request.model_copy(
         update={
             "history": [],

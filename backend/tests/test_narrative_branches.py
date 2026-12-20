@@ -1,23 +1,21 @@
 """Mechanism tests, never evidence of real-model counterfactual quality."""
 
-from infra.resource_pool import HttpClientPool
-
-from services import chat_answer
-from unittest.mock import AsyncMock
-from types import SimpleNamespace
-
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from app.main import global_exception_handler
 from db.database import SQLiteDB
 from db.schemas import GenerateResponse, MessageRequest
+from infra.resource_pool import HttpClientPool
 from repositories.narrative import NarrativeConflict, NarrativeError, NarrativeRepository, Proposal
-from app.main import global_exception_handler
-from services.narrative import generate_branch_reply, parse_proposals, prepare_branch
+from services import chat_answer
 from services.chat_answer import ChatAnswer
+from services.narrative import generate_branch_reply, parse_proposals, prepare_branch
 
 
 @pytest.fixture
@@ -157,7 +155,7 @@ def test_context_trust_and_pending_exclusion(repo):
 
     branch = create(repo, hypothesis="UNTRUSTED_BRANCH_INSTRUCTION")
     commit(repo, branch, proposals=[Proposal(subject="X", predicate="P", object="PENDING_SECRET")])
-    _, _, prepared = asyncio.run(prepare_branch(MessageRequest(message="你好", branchId=branch["id"]), "1", repo, repo.get("1", branch["id"], writable=True)))
+    _, prepared = asyncio.run(prepare_branch(MessageRequest(message="你好", branchId=branch["id"]), "1", repo, repo.get("1", branch["id"], writable=True)))
     assert "PENDING_SECRET" not in prepared.compiled.branch_context
     plan = build_generation_request(GenerationRequest(message="你好", character_context=prepared.compiled))
     system = "".join(m["content"] for m in plan.messages if m["role"] == "system")
@@ -313,7 +311,7 @@ def test_character_mismatch_rejected_before_provider_call(repo, monkeypatch):
 
     branch = create(repo)
     request = MessageRequest(message="继续", branchId=branch["id"], loraName="wrong")
-    _, _, prepared = asyncio.run(prepare_branch(request, "1", repo, repo.get("1", branch["id"], writable=True)))
+    _, prepared = asyncio.run(prepare_branch(request, "1", repo, repo.get("1", branch["id"], writable=True)))
     database = SimpleNamespace(config={}, loras=[{"name": "wrong", "status": "inactive"}])
     monkeypatch.setattr(
         mm,
@@ -421,7 +419,7 @@ def test_full_web_generation_and_canonical_return(repo, monkeypatch):
         assert r.json()["modelInvoked"] is True
         assert not seen[-1].compiled.branch_context
         assert "分支私有内容" not in str(seen[-1].history)
-    assert any((m["content"] == "原作问题" for m in seen[-1].history))
+    assert any(m["content"] == "原作问题" for m in seen[-1].history)
     assert len(repo.rows("SELECT * FROM character_relationships")) == 1
     history = client.get("/api/narrative-branches/canonical/messages", params={"character_id": branch["character_id"]})
     assert history.status_code == 200
@@ -446,8 +444,9 @@ def test_full_web_generation_and_canonical_return(repo, monkeypatch):
     [("true", True), (" ON ", True), ("1", True), ("false", False), ("off", False), ("0", False), (None, False)],
 )
 def test_branch_feature_gate_uses_explicit_boolean_configuration(monkeypatch, value, enabled):
-    from app.dependencies import require_narrative_enabled
     from fastapi import HTTPException
+
+    from app.dependencies import require_narrative_enabled
 
     if value is None:
         monkeypatch.delenv("NARRATIVE_BRANCHES_ENABLED", raising=False)
@@ -479,8 +478,8 @@ def test_invalid_branch_setting_is_not_reported_as_disabled(monkeypatch, value):
 async def test_canonical_missing_dependencies_stop_before_queue_or_model(monkeypatch, missing):
     from api import narrative
     from app.runtime import RuntimeContainer
-    from infra import concurrency_control
     from inference import model_manager
+    from infra import concurrency_control
 
     def forbidden(*args, **kwargs):
         pytest.fail("Missing application dependency must not use global runtime or model")
