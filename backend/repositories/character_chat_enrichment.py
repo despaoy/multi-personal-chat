@@ -4,7 +4,7 @@ import copy
 import json
 
 from db.errors import RevisionConflictError
-from repositories.character_chat import CharacterChatRepository, finish_pending_processing
+from repositories.character_chat import CharacterChatRepository, EvidenceScope, finish_pending_processing
 from repositories.character_library import CharacterNotFoundError
 
 
@@ -31,22 +31,35 @@ class CharacterChatEnrichmentRepository:
             {"owner": owner, "session": session_id, "revision": revision},
         ))
 
-    def load(self, turn_id, expected_revision=None):
-        loaded = self.load_snapshot(turn_id, expected_revision)
-        return loaded[:2] if loaded is not None else None
-
-    def load_snapshot(self, turn_id, expected_revision=None):
+    def _active_job(self, turn_id, expected_revision):
         rows = self.database.execute_sql(
-            "SELECT j.*,s.owner_user_id FROM character_chat_enrichment_jobs j "
-            "JOIN character_chat_sessions s ON s.id=j.session_id WHERE j.turn_id=:turn", {"turn": turn_id},
+            "SELECT j.session_id,j.expected_revision,s.owner_user_id,s.revision,t.active "
+            "FROM character_chat_enrichment_jobs j JOIN character_chat_sessions s ON s.id=j.session_id "
+            "LEFT JOIN character_chat_turns t ON t.id=j.turn_id AND t.session_id=j.session_id "
+            "WHERE j.turn_id=:turn AND j.status IN ('pending','submitted')", {"turn": turn_id},
         )
-        if not rows or rows[0]["status"] not in {"pending", "submitted"}:
+        if not rows:
             return None
-        job = dict(rows[0])
+        job = rows[0]
         if expected_revision is not None and job["expected_revision"] != expected_revision:
             return None
+        if job["revision"] != job["expected_revision"] or not job["active"]:
+            self.supersede(turn_id, job["expected_revision"])
+            return None
+        return job
+
+    def load(self, turn_id, expected_revision=None):
+        loaded = self.load_snapshot(turn_id, expected_revision, evidence="all")
+        return loaded[:2] if loaded is not None else None
+
+    def load_snapshot(self, turn_id, expected_revision=None, *, evidence: EvidenceScope = "none"):
+        job = self._active_job(turn_id, expected_revision)
+        if job is None:
+            return None
         try:
-            session, turns = self.chats.snapshot(job["owner_user_id"], job["session_id"], include_active_states=False)
+            session, turns = self.chats.snapshot(
+                job["owner_user_id"], job["session_id"], include_active_states=False, evidence=evidence,
+            )
             turn = next((item for item in turns if item["id"] == turn_id), None)
             if session["revision"] != job["expected_revision"] or turn is None:
                 self.supersede(turn_id, job["expected_revision"])
@@ -56,17 +69,7 @@ class CharacterChatEnrichmentRepository:
             return None
 
     def keep_active(self, turn_id, expected_revision):
-        current = self.database.execute_sql(
-            "SELECT j.turn_id FROM character_chat_enrichment_jobs j "
-            "JOIN character_chat_sessions s ON s.id=j.session_id "
-            "JOIN character_chat_turns t ON t.id=j.turn_id AND t.session_id=j.session_id "
-            "WHERE j.turn_id=:turn AND j.expected_revision=:revision AND s.revision=:revision "
-            "AND t.active=1 AND j.status IN ('pending','submitted')",
-            {"turn": turn_id, "revision": expected_revision},
-        )
-        if not current:
-            self.supersede(turn_id, expected_revision)
-        return bool(current)
+        return self._active_job(turn_id, expected_revision) is not None
 
     def supersede(self, turn_id, expected_revision):
         self.database.revision_transaction([
@@ -83,10 +86,16 @@ class CharacterChatEnrichmentRepository:
         ])
 
     def fail(self, turn_id, expected_revision=None):
-        loaded = self.load(turn_id, expected_revision)
-        if loaded is None:
+        job = self._active_job(turn_id, expected_revision)
+        if job is None:
             return "inactive"
-        session, turn = loaded
+        try:
+            session = self.chats.current_checkpoint(job["owner_user_id"], job["session_id"])
+        except CharacterNotFoundError:
+            return "inactive"
+        if session["revision"] != job["expected_revision"]:
+            self.supersede(turn_id, job["expected_revision"])
+            return "inactive"
         state = copy.deepcopy(session["state"])
         finish_pending_processing(state, "failed")
         try:
@@ -96,7 +105,7 @@ class CharacterChatEnrichmentRepository:
                  "AND expected_revision=:revision AND status IN ('pending','submitted')",
                  {"turn": turn_id, "revision": session["revision"]}, 1),
                 ("UPDATE character_chat_turns SET state_after_json=:state WHERE id=:turn AND active=1",
-                 {"turn": turn["id"], "state": json.dumps(state, ensure_ascii=False)}, 1),
+                 {"turn": turn_id, "state": json.dumps(state, ensure_ascii=False)}, 1),
             ])
         except RevisionConflictError:
             self.supersede(turn_id, session["revision"])
@@ -111,7 +120,7 @@ class CharacterChatEnrichmentRepository:
         ))
 
     def retry(self, owner, session_id, revision):
-        session, latest_id = self.chats.session_with_latest_turn_id(owner, session_id, revision)
+        session, latest_id = self.chats.session_with_latest_turn_id(owner, session_id, revision, include_history=False)
         if latest_id is None or not self.retryable(session):
             raise RevisionConflictError()
         state = copy.deepcopy(session["state"])

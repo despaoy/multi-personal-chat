@@ -125,6 +125,32 @@ def test_next_turn_waits_for_enrichment_without_invoking_model(setup, outcome):
     assert jobs.claim(current, "second", "继续")
 
 
+def test_enrichment_status_changes_do_not_reload_inherited_dialogue(setup, monkeypatch):
+    from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+
+    db, repo, parent, _ = setup
+    repo.commit_turn(parent, "first", "昨天", "下雨了", "test")
+    child = repo.create("1", parent["character_id"], "延续", source_session_id=parent["id"], source_revision=2)
+    evidence = {"passages": [{"text": "原文"}]}
+    turn = repo.commit_turn(child, "next", "今天呢", "晴天", "test", evidence=evidence, enqueue_enrichment=True)
+    worker = CharacterChatEnrichmentRepository(db)
+    assert worker.load(turn["id"], 2)[1]["evidence"] == evidence
+    session, current, _ = worker.load_snapshot(turn["id"], 2)
+    assert session["baseline"]["history"][0]["reply"] == "下雨了"
+    assert current["evidence"] == {}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Status changes must not read the conversation history")
+
+    monkeypatch.setattr(worker.chats, "get", unexpected)
+    monkeypatch.setattr(worker.chats, "_active_turns", unexpected)
+    assert worker.fail(turn["id"], 2) == "failed"
+    assert worker.retry("1", child["id"], 3) == {"queued": True}
+    repo.update_relationship("1", child["id"], 4, "close", "新的决定")
+    assert worker.load_snapshot(turn["id"], 4) is None
+    assert worker.pending() == []
+
+
 def test_enrichment_retry_fences_old_workflow_and_is_owner_scoped(setup):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
