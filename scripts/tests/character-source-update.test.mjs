@@ -1065,6 +1065,35 @@ test('another tab cannot silently replace the exported settings or the editor dr
   } finally { await unmount(h.renderer); }
 });
 
+test('TXT import appends the whole batch locally and preserves the previous draft on failure', async () => {
+  const published = [];
+  const h = await page({ publishCharacterSources: async (_id, _revision, sources) => {
+    published.push(sources);
+    return { id: 'new', index_status: 'completed', created_at: '2026-11-19' };
+  } });
+  const choose = files => act(async () => {
+    const target = { files, value: 'selected' };
+    h.renderer.root.findByProps({ 'aria-label': '选择原作 TXT 文件' }).props.onChange({ target });
+    assert.equal(target.value, '');
+  });
+  try {
+    await click(h.renderer, '查看或作为新版起点');
+    await change(h.renderer.root.findByProps({ id: 'source-body-a' }), '旧草稿');
+    const first = new File(['\uFEFF第一行\r\n第二行'], '第一章.txt');
+    await choose([first, new File([Uint8Array.of(0xff)], '坏文件.txt')]);
+    assert.match(text(h.renderer.root), /坏文件.txt.*UTF-8/);
+    assert.equal(h.renderer.root.findByProps({ id: 'source-body-a' }).props.value, '旧草稿');
+    await choose([first, new File(['第二章正文'], '第二章.TXT')]);
+    assert.match(text(h.renderer.root), /追加 2 篇资料/);
+    assert.equal(published.length, 0);
+    const form = h.renderer.root.findAllByType('form').find(item => text(item).includes('发布完整资料集'));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(published[0].map(item => item.content), ['旧草稿', '第一行\r\n第二行', '第二章正文']);
+    assert.deepEqual(published[0].slice(1).map(item => item.title), ['第一章.txt', '第二章.TXT']);
+    assert.equal(new Set(published[0].map(item => item.id)).size, 3);
+  } finally { await unmount(h.renderer); }
+});
+
 test('source indexing warning counts Unicode characters and reports the original draft line', async () => {
   const h = await page();
   try {

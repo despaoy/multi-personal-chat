@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { AuthGuard } from '@/components/layout/AuthGuard';
@@ -39,7 +39,10 @@ function CharacterLibrary() {
   const [sourceEpoch, setSourceEpoch] = useState(0);
   const gate = useRef(false);
   const creation = useRef<{ key: string; id: string } | null>(null);
-  const sourceDirty = JSON.stringify(sourceDraft.sources) !== JSON.stringify(sourceDraft.baseline);
+  const sourceDirty = useMemo(() => sourceDraft.sources.some((source, i) => {
+    const saved = sourceDraft.baseline[i];
+    return source.id !== saved?.id || source.title !== saved.title || source.content !== saved.content;
+  }) || sourceDraft.sources.length !== sourceDraft.baseline.length, [sourceDraft]);
   const settingsDirty = JSON.stringify(draft) !== JSON.stringify(current?.settings || emptySettings) ||
     examples !== JSON.stringify(current?.settings.examples || [], null, 2);
   const dirty = sourceDirty || settingsDirty;
@@ -298,7 +301,7 @@ function CharacterLibrary() {
     {current && <CharacterSharing disabled={busy} acquire={acquire} release={release}
       key={`sharing:${current.id}:${current.revision}`} character={current} onPublished={sharingChanged} />}
     {current && <CharacterSourceManager key={`${current.id}:${current.revision}`} character={current} disabled={busy}
-      draft={sourceDraft} onDraftChange={setSourceDraft} acquire={acquire} release={release}
+      draft={sourceDraft} dirty={sourceDirty} onDraftChange={setSourceDraft} acquire={acquire} release={release}
       onSaved={() => setSourceEpoch(value => value + 1)} />}
   </div>;
 }

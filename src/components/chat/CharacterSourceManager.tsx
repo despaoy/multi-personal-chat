@@ -10,6 +10,36 @@ import type { CharacterLibraryRecord, CharacterOriginalSource, CharacterSourceEd
 
 const processingLabels = { pending: '等待处理', submitted: '处理中', completed: '处理完成', failed: '处理失败' };
 
+const SOURCE_COUNT_LIMIT = 100;
+const SOURCE_CHAR_LIMIT = 200_000;
+const EDITION_BYTE_LIMIT = 5_000_000;
+
+async function appendTextFiles(sources: CharacterOriginalSource[], files: File[]) {
+  if (sources.length + files.length > SOURCE_COUNT_LIMIT) throw new Error('一版资料最多 100 篇，请减少所选文件。');
+  const next = [...sources];
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify(sources)).length;
+  for (const file of files) {
+    const title = file.name.trim();
+    if (!/\.txt$/i.test(title)) throw new Error(`「${title}」不是 TXT 文件。`);
+    if (file.size > EDITION_BYTE_LIMIT) throw new Error(`「${title}」超过 5 MB。`);
+    const buffer = await file.arrayBuffer();
+    let content: string;
+    try { content = decoder.decode(buffer); }
+    catch { throw new Error(`「${title}」无法按 UTF-8 读取，请转换编码后重试。`); }
+    if (!content.trim() || content.includes('\0')) throw new Error(`「${title}」为空或不是纯文本。`);
+    if (content.length > SOURCE_CHAR_LIMIT && Array.from(content).length > SOURCE_CHAR_LIMIT) {
+      throw new Error(`「${title}」超过 20 万个字符，请拆分后导入。`);
+    }
+    const source = { id: createClientId(), title, content };
+    bytes += encoder.encode(JSON.stringify(source)).length + (next.length ? 1 : 0);
+    if (bytes > EDITION_BYTE_LIMIT) throw new Error('加入所选文件后，完整资料集超过 5 MB，请分批选择或精简内容。');
+    next.push(source);
+  }
+  return next;
+}
+
 // Match CharacterSourceRepository.chunks: Python splitlines and Unicode code points.
 const SOURCE_LINE_LIMIT = 1500;
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u;
@@ -25,8 +55,8 @@ function firstLongLine(sources: CharacterOriginalSource[]) {
   }
 }
 
-export function CharacterSourceManager({ character, disabled, draft, onDraftChange, acquire, release, onSaved }: {
-  character: CharacterLibraryRecord; disabled: boolean;
+export function CharacterSourceManager({ character, disabled, draft, dirty, onDraftChange, acquire, release, onSaved }: {
+  character: CharacterLibraryRecord; disabled: boolean; dirty: boolean;
   draft: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] };
   onDraftChange: (value: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] }) => void;
   acquire: () => boolean; release: () => void; onSaved: () => void;
@@ -34,7 +64,7 @@ export function CharacterSourceManager({ character, disabled, draft, onDraftChan
   const [editions, setEditions] = useState<CharacterSourceEditionSummary[]>([]);
   const sources = draft.sources;
   const longLine = useMemo(() => firstLongLine(sources), [sources]);
-  const dirty = JSON.stringify(sources) !== JSON.stringify(draft.baseline);
+  const fileInput = useRef<HTMLInputElement>(null);
   const flight = useRef(false);
   function setSources(value: CharacterOriginalSource[] | ((previous: CharacterOriginalSource[]) => CharacterOriginalSource[])) {
     onDraftChange({ ...draft, sources: typeof value === 'function' ? value(sources) : value });
@@ -135,18 +165,33 @@ export function CharacterSourceManager({ character, disabled, draft, onDraftChan
       setEditions(previous => [result, ...previous]); onDraftChange({ sources, baseline: sources }); onSaved(); setNotice('新版资料已保存。现有会话没有切换版本。');
     }); }}>
       <fieldset disabled={busy || disabled} className="space-y-4">
+        <div className="space-y-2">
+          <input ref={fileInput} type="file" multiple accept=".txt" className="hidden" aria-label="选择原作 TXT 文件"
+            onChange={event => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              if (!files.length) return;
+              void run(async () => {
+                setSources(await appendTextFiles(sources, files));
+                setNotice(`已向草稿追加 ${files.length} 篇资料，尚未发布。`);
+              });
+            }} />
+          <Button type="button" variant="outline" disabled={sources.length >= SOURCE_COUNT_LIMIT}
+            onClick={() => fileInput.current?.click()}>导入 TXT 到草稿</Button>
+          <p className="text-sm text-muted-foreground">可多选 UTF-8 文本，每个文件作为一篇追加，文件名用作标题。仅在发布时上传完整草稿。如需保留已发布的资料，请先载入该版本。当前 {sources.length} / {SOURCE_COUNT_LIMIT} 篇。</p>
+        </div>
         {sources.map((source, index) => <div key={source.id} className="space-y-2 rounded border p-3">
           <Label htmlFor={`source-title-${source.id}`}>资料 {index + 1} 标题</Label>
           <Input id={`source-title-${source.id}`} required maxLength={300} value={source.title} onChange={event => edit(index, 'title', event.target.value)} />
           <Label htmlFor={`source-body-${source.id}`}>原文（按段落换行，每行最多 {SOURCE_LINE_LIMIT} 个字符）</Label>
-          <textarea id={`source-body-${source.id}`} required rows={8} maxLength={200000} value={source.content} onChange={event => edit(index, 'content', event.target.value)} className="w-full rounded-md border bg-background p-3 text-sm" />
+          <textarea id={`source-body-${source.id}`} required rows={8} maxLength={SOURCE_CHAR_LIMIT} value={source.content} onChange={event => edit(index, 'content', event.target.value)} className="w-full rounded-md border bg-background p-3 text-sm" />
           <Button type="button" variant="outline" onClick={() => setSources(previous => previous.filter((_, i) => i !== index))}>从草稿移除此篇</Button>
         </div>)}
         {longLine && <p role="alert" className="text-sm text-destructive">
           资料 {longLine.index + 1} 的第 {longLine.line} 行超过 {SOURCE_LINE_LIMIT} 个字符，发布后索引会失败，新会话将无法使用该版资料。请在原文中换行后再发布。
         </p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={sources.length >= 100} onClick={() => setSources(previous => [...previous, { id: createClientId(), title: '', content: '' }])}>添加一篇资料</Button>
+          <Button type="button" variant="outline" disabled={sources.length >= SOURCE_COUNT_LIMIT} onClick={() => setSources(previous => [...previous, { id: createClientId(), title: '', content: '' }])}>添加一篇资料</Button>
           <Button type="submit" disabled={!sources.length}>发布完整资料集为新版</Button>
         </div>
       </fieldset>
