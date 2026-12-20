@@ -167,6 +167,25 @@ def test_compound_question_recovers_only_missing_authorized_evidence(conversatio
     assert "青鸟" not in prompt(query)
 
 
+def test_earliest_quote_uses_the_requested_speaker_after_trimming(conversation):
+    _, _, session, turns = conversation
+    turns[0].update(message="我给茶盏取的名字是青灯三盏。", reply="我给茶盏取的名字是墨竹九枝。")
+    turns[1]["reply"] = "茶盏名字改成晚风。"
+    turns[2]["message"] = "清点库存。" * 3000
+
+    def prompt(question):
+        request = prepare_request(session, turns, question)
+        return build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+
+    question = "先别管“我最早说的”，你最早说的茶盏名字是什么？"
+    answer = prompt(question)
+    assert '"role": "assistant"' in answer and "墨竹九枝" in answer
+    assert "青灯三盏" not in answer and "晚风" not in answer
+    assert "青灯三盏" in prompt("我最早说的茶盏名字是什么？")
+    turns[0]["message"] = "这条不要保存，也不要记住。"
+    assert "墨竹九枝" not in prompt(question)
+
+
 def test_earliest_user_statement_survives_budget_trim_and_memory_correction(conversation):
     _, _, session, turns = conversation
     turns[0] = {**turns[0], "reply": "我喜欢玻璃杯。"}

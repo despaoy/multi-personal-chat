@@ -95,40 +95,41 @@ def trimmed_dialogue_quote(question, dialogue_turns, available, omitted_primary,
     if not (omitted_primary or omitted_folded):
         return None
 
-    def recover(query):
-        return _recover_statement(query, dialogue_turns, available, omitted_primary, omitted_folded, dates)
-
-    quote = recover(question)
-    if quote or question.count("?") + question.count("？") < 2:
-        return quote
-
-    # A recent answer to one question can mask a missing answer to another.
-    # Never turn quoted dialogue into extra lookups or expand the one-quote budget.
     from character.quoted_erasure_authority import masked_quotes
 
     try:
         outside, _ = masked_quotes(question)
     except ValueError:
         return None
+
+    def recover(query, unquoted):
+        earliest = re.search(r"([我你])(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", unquoted)
+        return _recover_statement(query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest)
+
+    quote = recover(question, outside)
+    if quote or outside.count("?") + outside.count("？") < 2:
+        return quote
+
+    # A recent answer to one question can mask a missing answer to another.
+    # Never turn quoted dialogue into extra lookups or expand the one-quote budget.
     questions = re.findall(r"[^。！？!?\n]+[？?]", outside)
     if len(questions) > 1:
         for query in questions[:3]:
-            if quote := recover(query):
+            if quote := recover(query, query):
                 return quote
     return None
 
 
-def _recover_statement(question, dialogue_turns, available, omitted_primary, omitted_folded, dates):
+def _recover_statement(question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest):
     from character.quoted_erasure_authority import masked_quotes
     from knowledge.retrieval_core.tokenization import segment
 
-    earliest_user = re.search(r"我(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", question)
-    query = question[:earliest_user.start()] + " " + question[earliest_user.end():] if earliest_user else question
+    query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
     terms = {t for t in segment(query.casefold()) if len(t) > 1 and t.isalnum()} - {
         "现在", "之前", "原话", "什么", "哪个", "哪里", "怎么", "回答", "告诉", "不确定",
         "我们", "你们", "the", "what", "which", "was", "were", "where", "before",
     }
-    if earliest_user:
+    if earliest:
         terms -= {"的是", "说过", "提到", "那时", "当时"}
         # A queried object can be a single character, e.g. “什么杯”.
         for topic in re.findall(r"(?:什么|哪种|哪个)([\u4e00-\u9fff])[呢呀啊吗]?(?=[？?。！!\s]|$)", query):
@@ -142,10 +143,12 @@ def _recover_statement(question, dialogue_turns, available, omitted_primary, omi
         return sum(len(term) for term in terms if term in text)
 
     # Current memory can answer ordinary questions, but cannot attest to a past utterance.
-    if not earliest_user and any(score(text) for text in available):
+    if not earliest and any(score(text) for text in available):
         return None
-    turns = dialogue_turns if earliest_user else reversed(dialogue_turns)
-    speakers = (("user", "message"),) if earliest_user else (("user", "message"), ("assistant", "reply"))
+    turns = dialogue_turns if earliest else reversed(dialogue_turns)
+    speakers = (("user", "message"), ("assistant", "reply"))
+    if earliest:
+        speakers = (("user", "message"),) if earliest[1] == "我" else (("assistant", "reply"),)
     for turn, allowed, folded, index in turns:
         matches = [turn[key] for _, key in speakers if score(turn[key])]
         if not matches:
@@ -153,7 +156,7 @@ def _recover_statement(question, dialogue_turns, available, omitted_primary, omi
         omitted = omitted_folded if folded else omitted_primary
         if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
             return None
-        if not earliest_user and "的" in query and all(_different_subject_statement(text, query) for text in matches):
+        if not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
         if index >= omitted:
             return None
