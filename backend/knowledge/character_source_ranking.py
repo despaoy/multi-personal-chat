@@ -114,10 +114,12 @@ def expand_source_context(documents, corpus):
         anchor_start, anchor_end = start, end
         size = len(document["content"])
         for _ in range(_CONTEXT_LINES):
-            if start > 1 and lines[start - 2].strip() and size + len(lines[start - 2]) + 1 <= _CONTEXT_CHARS:
+            if (start > 1 and lines[start - 1].strip() and lines[start - 2].strip()
+                    and size + len(lines[start - 2]) + 1 <= _CONTEXT_CHARS):
                 start -= 1
                 size += len(lines[start - 1]) + 1
-            if end < len(lines) and lines[end].strip() and size + len(lines[end]) + 1 <= _CONTEXT_CHARS:
+            if (end < len(lines) and lines[end - 1].strip() and lines[end].strip()
+                    and size + len(lines[end]) + 1 <= _CONTEXT_CHARS):
                 size += len(lines[end]) + 1
                 end += 1
         if (start, end) != (anchor_start, anchor_end):

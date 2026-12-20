@@ -17,6 +17,7 @@ async def publish_source_index(owner, corpus_id, *, database, index, provider, e
     if corpus['index_attempt'] != attempt or corpus['index_status'] == 'failed':
         raise ValueError('Source index attempt is no longer active')
     chunks = await asyncio.to_thread(repo.chunks, owner, corpus_id)
+    chunks = [chunk for chunk in chunks if chunk['content'].strip()]
     identity = await asyncio.to_thread(embedding_identity, provider)
     if provider.dimension != index.dimension:
         raise ValueError('Search index embedding dimension mismatch')

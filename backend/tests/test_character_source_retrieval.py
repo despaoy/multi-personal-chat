@@ -24,6 +24,7 @@ from repositories.character_sources import CharacterSourceRepository
 from services.character_chat import CharacterChatService, prepare_request
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
 from services.character_chat_vectors import embedding_identity
+from services.character_source_indexing import publish_source_index
 from services.character_source_retrieval import retrieve_configured_sources, retrieve_source_context
 
 
@@ -34,6 +35,48 @@ class Provider:
 
     def embed_query(self, message):
         return [1, 0, 0]
+
+
+@pytest.mark.asyncio
+async def test_blank_source_chunks_keep_line_numbers_but_never_become_evidence(tmp_path):
+    db = SQLiteDB(tmp_path / 'blank-lines.db')
+    sources = CharacterSourceRepository(db)
+    chats = CharacterChatRepository(db)
+    try:
+        char = sources.characters.create('owner', CharacterSettings(name='旅人', persona='谨慎', greeting='你好'))
+        body = '甲' * 1500 + '\n\n' + '乙' * 1500 + '\n\n结尾'
+        corpus = sources.publish('owner', char['id'], 1, [{'id': 'book', 'title': '旅途', 'content': body}])
+        session = chats.create('owner', char['id'], '问原作')
+        legacy = sources.chunks('owner', corpus['id'])
+
+        class Encoder(Provider):
+            def embed_texts(self, texts):
+                assert all(text.strip() for text in texts)
+                return [[1, 0, 0] for _ in texts]
+
+        class Index:
+            index = 'test-index'
+            dimension = 3
+
+            async def write_chunks(self, scope, chunks, vectors):
+                assert [c['line_start'] for c in chunks] == [1, 3, 4]
+                return len(chunks)
+
+            async def candidates(self, *args, **kwargs):
+                return legacy
+
+        index = Index()
+        await publish_source_index('owner', corpus['id'], database=db, index=index, provider=Encoder())
+        retrieve = partial(retrieve_source_context, GenerationRequest(message='结尾'), session,
+                           database=db, index=index, provider=Encoder())
+        for rerank in (None, lambda query, docs: docs):
+            result = await retrieve(rerank=rerank)
+            assert sorted((d['line_start'], d['line_end']) for d in result.retrieval.documents) == [(1, 1), (3, 3), (4, 5)]
+        legacy[1]['content_sha256'] = '0' * 64
+        with pytest.raises(SourceFailure, match='检索失败'):
+            await retrieve()
+    finally:
+        db.close_connection()
 
 
 def test_disabled_reranker_keeps_hybrid_hit_when_literal_matches_fill_evidence_window():

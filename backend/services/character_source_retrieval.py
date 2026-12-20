@@ -102,6 +102,8 @@ async def retrieve_source_context(request, session, *, database, index, provider
         raise
     except Exception as exc:
         raise SourceFailure("source_search_failed") from exc
+    # Older indexes may contain standalone blank lines. Verify every hit before filtering.
+    documents = [doc for doc in documents if doc['content'].strip()]
     lexical_ranks = {hit['chunk_id']: hit['lexical_rank'] for hit in candidates if 'lexical_rank' in hit}
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout,
                                           lexical_ranks=lexical_ranks)
