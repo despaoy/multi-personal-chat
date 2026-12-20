@@ -1055,8 +1055,6 @@ def test_continuation_choices_isolate_memory_relationship_and_raw_history(repo):
 
 
 def test_versioned_continuation_places_new_greeting_after_marked_old_dialogue(repo):
-    from services.character_chat import prepare_request
-
     entry = character(repo)
     source = repo.create("1", entry["id"], "旧版")
     source, first = turn(repo, source, "当时从东门进馆")
@@ -1080,6 +1078,17 @@ def test_versioned_continuation_places_new_greeting_after_marked_old_dialogue(re
     assert with_new_turn.history[:-2] == prepared.history
     assert with_new_turn.history[-2]["content"] == "去北门"
     assert continued["baseline"]["history"][0]["message"] == first["message"]
+
+    branch = repo.create("1", entry["id"], "分支", source_session_id=continued["id"],
+                         source_revision=continued["revision"], source_turn_id=current["id"])
+    assert prepare_request(branch, [], "我们刚才去哪？").history == with_new_turn.history
+    branch, arrival = turn(repo, branch, "从北门走到展厅")
+    child = repo.create("1", entry["id"], "子分支", source_session_id=branch["id"],
+                        source_revision=branch["revision"], source_turn_id=arrival["id"])
+    expected = prepare_request(branch, [arrival], "现在在哪？")
+    actual = prepare_request(child, [], "现在在哪？")
+    assert actual.history == expected.history
+    assert actual.history[:-2] == with_new_turn.history
 
 
 @pytest.mark.parametrize(

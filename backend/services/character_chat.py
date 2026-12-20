@@ -229,6 +229,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     folded_sources = {}
     greeting = {"role": "assistant", "content": settings["greeting"]}
     history = [] if mixed_settings else [greeting]
+    greeting_pending = mixed_settings
     complete_history = list(history) if foldable else None
     folded_offsets = []
     non_restorable = set()
@@ -236,11 +237,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     primary_count = 0
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
     for index, turn in enumerate(retained):
-        if mixed_settings and index == len(inherited):
+        turn_revision = turn.get("character_revision")
+        # A branch can already inherit dialogue from the current version.
+        if greeting_pending and (turn_revision == revision or index == len(inherited)):
             history.append(greeting)
             if complete_history is not None:
                 complete_history.append(greeting)
-        turn_revision = turn.get("character_revision")
+            greeting_pending = False
         prefix = f"【旧设定版本 {turn_revision} 时】" if mixed_settings and turn_revision not in {None, revision} else ""
         if turn["id"] in revised_turns:
             prefix += "【历史原话，用户后来已手动更新其中的记忆项，该项现以手动记录为准】"
@@ -264,7 +267,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if recall_wording:
                     folded_sources[turn["id"]] = turn
             complete_history.extend(pair)
-    if mixed_settings and not turns:
+    if greeting_pending:
         history.append(greeting)
         if complete_history is not None:
             complete_history.append(greeting)
