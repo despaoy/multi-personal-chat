@@ -99,11 +99,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     settings = session["character"]["settings"]
     persona = f"扮演以下角色，以人物的立场自然回应。角色名：{settings['name']}\n{settings['persona']}"
     today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
+    persona += f"\n本次对话日期为 {today}（UTC+8）。剧情中的时间以剧情为准。"
     dates = _dialogue_dates(retained, today)
     if dates:
         persona += (
-            f"\n本次对话日期为 {today}（UTC+8）。历史轮次的【对话日期】和引文的 dialogue_date 是记录日期，不属于原话。"
-            "按当时的日期理解那一轮的今天、明天等说法。约定到期不代表已经发生，剧情中的时间以剧情为准。"
+            "历史轮次的【对话日期】和引文的 dialogue_date 是记录日期，不属于原话。"
+            "按当时的日期理解那一轮的今天、明天等说法。约定到期不代表已经发生。"
         )
     recall_wording = bool(summaries) and requests_original_words(message)
     if recall_wording:

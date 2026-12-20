@@ -58,13 +58,19 @@ def test_calendar_dates_follow_visible_turns_across_midnight_and_branching(conve
     monkeypatch.setattr("services.character_chat.observation_clock",
                         lambda: datetime.fromisoformat("2026-05-01T16:01:00+00:00"))
     origin = dict(source_session_id=entry["id"], source_revision=2)
+    clean = repo.create("1", session["character_id"], "不继承", inherit_history=False, **origin)
+    first = build_generation_request(prepare_request(clean, [], "明天几号？"))
+    assert "2026-05-02" in first.messages[0]["content"]
+    assert "2026-05-01" not in str(first.messages)
+    same_day = {**turn, "created_at": "2026-05-01T16:00:00+00:00"}
+    followup = build_generation_request(prepare_request(entry, [same_day], "书展是几月几号？"))
+    assert "2026-05-02" in followup.messages[0]["content"]
+    assert followup.messages[-3]["content"] == "明天去书展。"
     branch = repo.create("1", session["character_id"], "分支", source_turn_id=turn["id"], **origin)
     request = prepare_request(branch, [], "是哪天？")
     assert "2026-05-02" in request.persona_prompt
     assert request.history[-2]["content"] == "【对话日期 2026-05-01】明天去书展。"
     assert branch["baseline"]["history"][0]["message"] == "明天去书展。"
-    clean = repo.create("1", session["character_id"], "不继承", inherit_history=False, **origin)
-    assert "2026-05-01" not in str(build_generation_request(prepare_request(clean, [], "是哪天？")).messages)
     del branch["baseline"]["history"][0]["created_at"]
     assert prepare_request(branch, [], "是哪天？").history[-2]["content"] == "明天去书展。"
 
