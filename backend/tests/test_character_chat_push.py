@@ -113,6 +113,42 @@ def test_provider_retry_after_delays_only_browser_reminder(setup, monkeypatch, r
     assert [item["id"] for item in outreach.inbox("a")] == ["message"]
 
 
+@pytest.mark.parametrize("boundary", ["quiet", "expired", "lease", "unregistered"])
+def test_recheck_reminder_after_claim(setup, monkeypatch, boundary):
+    outreach, push, session, settings = setup
+    sid = session["id"]
+    outreach.set_policy("a", sid, 1, **{**settings, "quiet_start": 22 * 60, "quiet_end": 8 * 60})
+    device = push.register("a", sid, "https://fcm.googleapis.com/fcm/send/fixture", *device_keys())
+    sent = 22 * 3600 - 0.01 if boundary == "quiet" else 12 * 3600
+    outreach.schedule("a", sid, 2, "message", "event", "fixture", sent, now=100)
+    assert outreach.deliver_due(now=sent) == 1
+    now = sent + 300 if boundary == "expired" else sent
+    monkeypatch.setattr(character_chat_push, "time", lambda: now)
+    commit = push.db.revision_transaction
+    claimed = False
+
+    def delayed_claim(statements):
+        nonlocal now, claimed
+        commit(statements)
+        claimed = True
+        monkeypatch.setattr(push.db, "revision_transaction", commit)
+        now += 60 if boundary == "lease" else 0.02
+        if boundary == "unregistered":
+            push.unregister("a", sid, device["id"])
+
+    monkeypatch.setattr(push.db, "revision_transaction", delayed_claim)
+    calls = []
+    sender = SimpleNamespace(send=lambda *_: calls.append(now) or 201)
+    push.deliver(sender)
+    assert claimed and not calls
+    if boundary == "lease":
+        push.deliver(sender)
+        assert len(calls) == 1
+    if boundary == "unregistered":
+        assert not push.registered("a", sid)
+    assert [item["id"] for item in outreach.inbox("a")] == ["message"]
+
+
 @pytest.mark.parametrize("newer_attempt", [False, True])
 def test_invalid_endpoint_response_requires_current_attempt_but_not_current_chat_revision(setup, newer_attempt):
     proactive, push, session, _ = setup

@@ -137,7 +137,9 @@ class CharacterChatPushRepository:
             "WHERE d.id=:id AND d.created_at=:created_at AND p.enabled=1 AND p.revision=:revision "
             "AND a.message_id=:message_id AND a.token=:token AND j.status='sent'", params,
         )
-        if not current:
+        # The claim and consent check can span a quiet-hours or lease boundary.
+        send_at = clock()
+        if not current or send_at >= params["lease"] or send_at > expires_at or in_quiet_hours(row, send_at):
             return
         tag = sha256(f"{row['session_id']}\0{row['message_id']}".encode()).hexdigest()[:32]
         result = sender.send(row["endpoint"], row["p256dh"], row["auth"], tag)
