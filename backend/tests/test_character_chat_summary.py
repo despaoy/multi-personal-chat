@@ -436,6 +436,24 @@ def test_scene_summary_does_not_displace_the_answer_or_recent_turns(conversation
     assert any("纸鸢四七" in m["content"] for m in messages)
 
 
+def test_recall_rechecks_answers_displaced_by_the_first_quote(conversation):
+    _, _, session, turns = conversation
+    answers = ["茶盏的暗号是纸鸢四七。", "风铃的暗号是银杏三六。", "白鸽的暗号是松果九二。"]
+    for turn, answer in zip(turns, answers):
+        turn.update(message=answer, reply="好。")
+    turns[3]["reply"] = "看着窗外的雨。" * 100
+    request = prepare_request(session, turns, "茶盏、风铃和白鸽的暗号分别是什么？")
+    full = build_generation_request(replace(request, context_window_tokens=1_000_000)).messages
+    reserve = request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
+    # Before adding the first quote, the other two answers still fit in full.
+    limit = reserve + sum(estimated_tokens(m["content"]) + 4 for m in (full[0], *full[4:]))
+    messages = build_generation_request(replace(request, context_window_tokens=limit)).messages
+    for answer in answers:
+        assert sum(answer in m["content"] for m in messages) == 1
+    assert messages[-13:-1] == full[-13:-1]
+    assert sum(estimated_tokens(m["content"]) + 4 for m in messages) + reserve <= limit
+
+
 def test_trimmed_quote_has_room_after_unsummarized_history_fills_window(conversation):
     _, _, session, turns = conversation
     turns[0] = {**turns[0], "message": "木匣的校验词是纸鸢四七。"}

@@ -546,17 +546,17 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
             return replace(plan, messages=messages)
         # Only remove pairs already represented by a valid summary, oldest first.
         removed = set()
-        current = plan.messages[-1]
+        quote_cost = 0
         for count, offset in enumerate(request.folded_turn_offsets, start=1):
             pair = request.complete_history[offset:offset + 2]
             excess -= _message_cost(pair)
             removed.update((offset, offset + 1))
-            if excess <= 0:
-                if current is plan.messages[-1]:
-                    current, _ = with_omitted_quotes(0, count, fixed)
-                    excess += _estimated_tokens(current["content"]) - _estimated_tokens(plan.messages[-1]["content"])
-                    if excess > 0:
-                        continue
+            if excess + quote_cost <= 0:
+                # A quote may have displaced another turn that answers the same question.
+                current, _ = with_omitted_quotes(0, count, fixed)
+                quote_cost = _estimated_tokens(current["content"]) - _estimated_tokens(plan.messages[-1]["content"])
+                if excess + quote_cost > 0:
+                    continue
                 kept = (m for i, m in enumerate(request.complete_history) if i not in removed)
                 return replace(plan, messages=(*fixed, *kept, current))
     if request.trimmed_dialogue_quotes and plan.should_generate and plan.history_policy == "conversation":
@@ -565,11 +565,19 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
         )
         if omitted or request.folded_turn_offsets:
             fixed = [m for m in plan.messages[:-1] if m["role"] == "system"]
-            current, available = with_omitted_quotes(omitted, len(request.folded_turn_offsets), fixed)
-            if available is not None:
-                history = [m for m in plan.messages[:-1] if m["role"] != "system"]
-                history = _trim_history_to_budget(history, available_tokens=available)
-                return replace(plan, messages=(*fixed, *history, current))
+            history = [m for m in plan.messages[:-1] if m["role"] != "system"]
+            previous_budget = limit
+            while True:
+                current, available = with_omitted_quotes(omitted, len(request.folded_turn_offsets), fixed)
+                if available is None:
+                    return plan
+                # Don't tokenize the retained history again unless the quotes grew.
+                kept = _trim_history_to_budget(history, available_tokens=available) if available < previous_budget else history
+                if len(kept) == len(history):
+                    return replace(plan, messages=(*fixed, *history, current))
+                omitted += sum(m["role"] == "user" for m in history[:len(history) - len(kept)])
+                previous_budget = available
+                history = kept
     return plan
 
 
