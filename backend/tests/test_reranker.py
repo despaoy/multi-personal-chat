@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import sys
 import types
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -141,6 +142,22 @@ def test_grouped_cpu_batches_keep_scores_and_original_tie_order(monkeypatch):
     model.forward_calls.clear()
     assert encoder.rerank("问题", candidates, group_cpu_batches=True) == original
     assert [[len(text) for text in batch] for batch in model.forward_calls] == [[1, 2, 3, 4], [5]]
+
+
+def test_cancelled_rerank_stops_after_current_batch_without_partial_results(monkeypatch):
+    cancelled = Event()
+
+    class StopAfterFirstBatch(_FakeModel):
+        def __call__(self, **kwargs):
+            cancelled.set()
+            return super().__call__(**kwargs)
+
+    model = StopAfterFirstBatch()
+    _install_fake_transformers(monkeypatch, tokenizer=_FakeTokenizer(), model=model)
+    encoder = CrossEncoderReranker(RerankConfig(device="cpu", batch_size=1))
+    with pytest.raises(InterruptedError):
+        encoder.rerank("问题", _make_candidates(), cancelled=cancelled)
+    assert model.forward_calls == [["甲文"]]
 
 
 # ---------- 本地加载与失败传播 ----------

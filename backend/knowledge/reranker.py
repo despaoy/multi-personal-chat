@@ -12,7 +12,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock
 from typing import Any
 
 import torch
@@ -142,7 +142,10 @@ class CrossEncoderReranker:
         normalized = (scores_arr - min_s) / score_range
         return normalized.tolist()
 
-    def rerank(self, query: str, candidates: list[dict], top_k: int = 5, *, group_cpu_batches: bool = False) -> list[dict]:
+    def rerank(
+        self, query: str, candidates: list[dict], top_k: int = 5, *,
+        group_cpu_batches: bool = False, cancelled: Event | None = None,
+    ) -> list[dict]:
         """对候选文档列表进行Cross-Encoder精确相关性重排。
 
         将查询与每个候选文档配对输入模型打分，支持批量推理以提升效率。
@@ -157,6 +160,7 @@ class CrossEncoderReranker:
             candidates: 候选文档列表，每个文档需包含content字段
             top_k: 返回的文档数量，必须为正整数
             group_cpu_batches: 在 CPU 上将长度相近的文本按每批最多四条分组，减少填充
+            cancelled: 等待方已退出时停止后续批次，不返回部分分数
 
         Returns:
             按模型分数降序排列的前top_k个文档副本，
@@ -188,6 +192,8 @@ class CrossEncoderReranker:
             order.sort(key=lambda index: len(candidate_texts[index]))
 
         for i in range(0, len(order), batch_size):
+            if cancelled is not None and cancelled.is_set():
+                raise InterruptedError("Reranking cancelled")
             indices = order[i:i + batch_size]
             batch_texts = [candidate_texts[index] for index in indices]
 

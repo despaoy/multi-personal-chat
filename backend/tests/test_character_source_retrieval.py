@@ -102,9 +102,9 @@ def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_reque
     calls = []
 
     class Model:
-        def rerank(self, query, documents, top_k, *, group_cpu_batches):
+        def rerank(self, query, documents, top_k, *, group_cpu_batches, cancelled):
             assert group_cpu_batches
-            calls.append(query)
+            calls.append((query, cancelled))
             started.set()
             assert resume.wait(timeout=5)
             return list(reversed(documents))[:top_k]
@@ -123,14 +123,14 @@ def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_reque
                 await first
             with pytest.raises(SourceFailure, match="繁忙"):
                 await rank_source_candidates("小满", rows, rerank=rerank_source_model, timeout=0.2)
-            assert calls == ["灯塔"]
+            assert len(calls) == 1 and calls[0][1].is_set()
         finally:
             resume.set()
 
     asyncio.run(exercise())
     recovered = asyncio.run(rank_source_candidates("灯塔", rows, rerank=rerank_source_model, timeout=1))
     assert recovered[0] == alternate
-    assert calls == ["灯塔", "灯塔"]
+    assert [query for query, _ in calls] == ["灯塔", "灯塔"]
 
 
 def test_unfinished_index_stops_generation_but_revoked_binding_allows_chat(tmp_path):

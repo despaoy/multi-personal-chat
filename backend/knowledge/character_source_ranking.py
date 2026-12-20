@@ -1,9 +1,10 @@
 """Second-stage ranking and bounded context for verified character sources."""
 
 import asyncio
+from functools import partial
 from hashlib import sha256
 from itertools import zip_longest
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 
 from knowledge.retrieval_core.tokenization import segment
 
@@ -31,13 +32,15 @@ class SourceFailure(RuntimeError):
         super().__init__(self.messages[code])
 
 
-def rerank_source_model(query, documents):
+def rerank_source_model(query, documents, *, cancelled=None):
     if not _model_slots.acquire(blocking=False):
         raise SourceFailure("source_rerank_busy")
     try:
         from knowledge.reranker import get_reranker
 
-        return get_reranker().rerank(query, documents, top_k=len(documents), group_cpu_batches=True)
+        return get_reranker().rerank(
+            query, documents, top_k=len(documents), group_cpu_batches=True, cancelled=cancelled
+        )
     finally:
         # Keep the slot until native inference finishes, even after a request stops waiting.
         _model_slots.release()
@@ -48,6 +51,9 @@ async def rank_source_candidates(query, documents, *, rerank=None, timeout=None,
         return []
     if rerank is None:
         return await asyncio.to_thread(rank_verified_sources, query, documents, lexical_ranks=lexical_ranks)
+    cancelled = Event()
+    if rerank is rerank_source_model:
+        rerank = partial(rerank, cancelled=cancelled)
     try:
         async with asyncio.timeout(timeout):
             return await asyncio.to_thread(rank_verified_sources, query, documents, rerank=rerank)
@@ -57,6 +63,9 @@ async def rank_source_candidates(query, documents, *, rerank=None, timeout=None,
         raise SourceFailure("source_rerank_timeout") from exc
     except Exception as exc:
         raise SourceFailure("source_rerank_failed") from exc
+    finally:
+        # Cancelling to_thread only stops the waiter. Skip any remaining model batches.
+        cancelled.set()
 
 
 def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
