@@ -16,20 +16,6 @@ export function SourcePreview({ sources }: { sources: CharacterOriginalSource[] 
   </div>;
 }
 
-export function SourceChanges({ current, incoming }: { current: CharacterOriginalSource[]; incoming: CharacterOriginalSource[] }) {
-  const before = new Map(current.map(source => [source.id, source]));
-  const after = new Map(incoming.map(source => [source.id, source]));
-  return <div className="space-y-2">
-    <p className="font-medium">独立原作资料变化</p>
-    {incoming.map(source => <p key={source.id} className="text-sm">
-      {before.has(source.id) ? before.get(source.id)?.title === source.title && before.get(source.id)?.content === source.content ? '保留' : '替换' : '新增'}：{source.title}
-    </p>)}
-    {current.filter(source => !after.has(source.id)).map(source => <p key={source.id} className="text-sm">新版不再携带：{source.title}</p>)}
-    <details><summary className="cursor-pointer">查看当前资料全文</summary><SourcePreview sources={current} /></details>
-    <details><summary className="cursor-pointer">查看更新资料全文</summary><SourcePreview sources={incoming} /></details>
-  </div>;
-}
-
 export function CharacterSharing({ character, onPublished, disabled = false, acquire, release }: {
   disabled?: boolean; acquire?: () => boolean; release?: () => void;
   character: CharacterLibraryRecord;
