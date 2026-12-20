@@ -9,6 +9,7 @@ import os
 import re
 from contextlib import nullcontext
 from heapq import nlargest
+from itertools import islice
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -282,14 +283,14 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             return state
         summaries = valid_summaries(state, history)
         state["summaries"] = summaries
-        covered = {source["turn_id"] for segment in summaries for source in segment["sources"]}
-        excluded = set(state.get("summary_excluded_turn_ids", []))
-        candidates = [turn for turn in history[:-RECENT_TURNS]
-                      if turn["id"] not in covered | excluded and memory_write_allowed(turn["message"])]
-        if len(candidates) < SEGMENT_SIZE:
+        skip = set(state.get("summary_excluded_turn_ids", ()))
+        skip.update(source["turn_id"] for summary in summaries for source in summary["sources"])
+        candidates = (turn for turn in history[:-RECENT_TURNS]
+                      if turn["id"] not in skip and memory_write_allowed(turn["message"]))
+        segment = list(islice(candidates, SEGMENT_SIZE))
+        if len(segment) < SEGMENT_SIZE:
             state["summary_processing"] = "skipped"
             return state
-        segment = candidates[:SEGMENT_SIZE]
         config = config or chat_task_config("SUMMARY")
 
         if is_local_only(session) and not local_endpoint_allowed(config.base_url):
