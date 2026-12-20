@@ -16,6 +16,15 @@ class SourceMergeBlockedError(ValueError):
     """The source update requires an explicit resolution that this API cannot express."""
 
 
+def has_source_update(copy, publication_id, revision):
+    if not publication_id:
+        return False
+    if copy['source_publication_id']:
+        return publication_id != copy['source_publication_id']
+    # Older copies only tracked the settings revision until the author republished.
+    return revision > (copy['source_revision'] or 0) or not publication_id.startswith('legacy-')
+
+
 class CharacterLibraryRepository:
     def __init__(self, database):
         self.database = database
@@ -34,12 +43,22 @@ class CharacterLibraryRepository:
 
     def list(self, owner: str, limit: int = 50, offset: int = 0):
         rows = self.database.execute_sql(
-            "SELECT c.*,v.settings_json,v.revision AS settings_revision FROM character_library c "
+            "SELECT c.*,v.settings_json,v.revision AS settings_revision, "
+            "p.id AS published_id,p.character_revision AS published_revision FROM character_library c "
             "JOIN character_library_versions v ON v.character_id=c.id AND v.revision=c.revision "
+            "LEFT JOIN character_library author ON author.id=c.source_character_id AND author.share_token IS NOT NULL "
+            "LEFT JOIN character_publications p ON p.id=author.publication_id AND p.character_id=author.id "
+            "AND (p.corpus_id IS NULL OR EXISTS (SELECT 1 FROM character_source_corpora s "
+            "WHERE s.id=p.corpus_id AND s.character_id=author.id AND s.owner_user_id=author.owner_user_id AND s.revoked=0)) "
             "WHERE c.owner_user_id=:owner ORDER BY c.updated_at DESC,c.id LIMIT :limit OFFSET :offset",
             {"owner": owner, "limit": limit, "offset": offset},
         )
-        return [self._record(row) for row in rows]
+        records = [self._record(row) for row in rows]
+        for record in records:
+            record['source_update_available'] = has_source_update(
+                record, record.pop('published_id'), record.pop('published_revision'),
+            )
+        return records
 
     @staticmethod
     def _record(row):

@@ -226,6 +226,7 @@ function CharacterLibrary() {
           onClick={() => choose(character)}>
           <span className="block font-medium">{character.settings.name}</span>
           <span className="text-sm text-muted-foreground">版本 {character.revision}</span>
+          {character.source_update_available && <span className="block text-sm font-medium text-primary">作者有更新</span>}
         </button>)}
         {characters.length === 0 && <p className="text-sm text-muted-foreground">创建或导入你的第一个角色。</p>}
         {hasMore && <Button disabled={busy} variant="outline" onClick={() => void run(async () => {

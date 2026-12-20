@@ -517,7 +517,9 @@ function ChatWorkspace() {
           setCharacterId(nextCharacter);
         }}>
           <option value="" disabled>选择角色</option>
-          {characters.map(character => <option key={character.id} value={character.id}>{character.settings.name}</option>)}
+          {characters.map(character => <option key={character.id} value={character.id}>
+            {character.settings.name}{character.source_update_available && ' · 作者有更新'}
+          </option>)}
         </select>
         {moreCharacters && <Button variant="outline" disabled={busy} className="w-full" onClick={() => void run(async () => {
           const response = await api.listCharacterLibrary(characterOffset);

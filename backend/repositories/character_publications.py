@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from character.library import CharacterSettings
 from db.errors import RevisionConflictError
-from repositories.character_library import CharacterNotFoundError, SourceMergeBlockedError
+from repositories.character_library import CharacterNotFoundError, SourceMergeBlockedError, has_source_update
 from repositories.character_source_merge import blocked, plan_source_merge
 
 
@@ -289,9 +289,7 @@ class CharacterPublicationRepository:
             return empty
         source = self._public(publication)
         corpus_id, sources = self._local_sources(owner, current)
-        # Legacy copies retain their settings-only source revision until their author republishes.
-        available = (source['publication_id'] != current['source_publication_id'] if current['source_publication_id']
-                     else source['settings_revision'] > (current['source_revision'] or 0) or not source['publication_id'].startswith('legacy-'))
+        available = has_source_update(current, source['publication_id'], source['settings_revision'])
         baseline = self._source_baseline(current)
         plan = (plan_source_merge(self._public(baseline)['sources'], sources, source['sources'])
                 if baseline else blocked('baseline_unavailable'))

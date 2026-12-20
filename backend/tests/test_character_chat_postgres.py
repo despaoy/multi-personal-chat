@@ -225,10 +225,12 @@ def test_postgres_legacy_copy_can_preview_and_confirm_an_author_update(database)
     library.publish(author, source['id'], 2, True)
 
     plan = library.source_update(recipient, copy['id'])
+    assert library.list(recipient)[0]['source_update_available']
     args = (recipient, copy['id'], 1, 2, plan['publication_id'], plan['local_corpus_id'], {})
     preview = library.preview_source_update(*args)
     assert preview['sources'] == []
     assert library.import_source_update(*args, preview['preview_id'])['settings']['name'] == 'new'
+    assert not library.list(recipient)[0]['source_update_available']
 
 
 def test_postgres_browser_reminder_claim_has_one_winner(database, monkeypatch):

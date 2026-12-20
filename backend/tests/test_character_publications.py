@@ -188,6 +188,28 @@ def test_revocation_denies_new_read_and_copy_but_keeps_completed_copy(env, actio
     assert not library.source_update('recipient', copied['id'])['available']
 
 
+def test_library_announces_only_active_publications_without_returning_author_content(env):
+    library, sources, author, _ = env
+    _, copied = copy(env)
+
+    def check(expected):
+        record, = library.list('recipient')
+        assert record.pop('source_update_available') is expected
+        assert record == library.get('recipient', copied['id'])
+        assert library.source_update('recipient', copied['id'])['available'] is expected
+
+    newer = sources.publish('author', author['id'], 1, [{'id': 'new', 'title': '新版', 'content': '作者新资料'}])
+    check(False)
+    publish(env, newer['id'], ['new'])
+    check(True)
+    sources.revoke('author', newer['id'])
+    check(False)
+    publish(env)
+    check(True)
+    library.publish('author', author['id'], 1, False)
+    check(False)
+
+
 def test_same_settings_new_sources_require_confirmed_update_and_keep_old_sessions(env):
     library, sources, author, corpus = env
     publication, copied = copy(env)
@@ -203,6 +225,7 @@ def test_same_settings_new_sources_require_confirmed_update_and_keep_old_session
     assert library.get('recipient', copied['id'])['revision'] == 1
     imported = library.import_source_update('recipient', copied['id'], 1, 1, next_publication['publication_id'], preview['local_corpus_id'])
     assert imported['revision'] == 2
+    assert not library.list('recipient')[0]['source_update_available']
     assert chats.get('recipient', old['id'])['source_corpus_id'] == old['source_corpus_id']
     assert chats.get('recipient', old['id'])['character_revision'] == 1
     fresh = chats.create('recipient', copied['id'], 'new')

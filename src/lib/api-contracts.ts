@@ -27,6 +27,7 @@ export interface CharacterLibraryRecord {
   shared_revision: number | null;
   publication_id: string | null;
   source_publication_id: string | null;
+  source_update_available?: boolean;
   source_character_id: string | null;
   source_revision: number | null;
   created_at: string;
