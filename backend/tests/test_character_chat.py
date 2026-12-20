@@ -595,6 +595,35 @@ def test_retract_restores_prior_state_and_preserves_branch(repo):
         )
 
 
+def test_generation_reads_only_the_preceding_passage_even_on_edit(repo):
+    session = repo.create("1", character(repo)["id"], "原作追问")
+    sid = session["id"]
+    for source in ("first", "second", "third"):
+        last = repo.commit_turn(session, source, "原话呢？", "在这里。", "test",
+                                evidence={"sources": [{"id": source}]})
+        session = repo.get("1", sid)
+
+    anchors = []
+
+    async def retrieve(request, current, *, prior_passage_id):
+        anchors.append(prior_passage_id)
+        return request
+
+    async def complete(*args):
+        return "接着说。", "test"
+
+    chat = CharacterChatService(repo.database, complete, sources=retrieve)
+    for revision, target in [(4, None), (5, None), (6, last["id"])]:
+        asyncio.run(chat.generate("1", sid, revision=revision, request_id=str(revision),
+                                  message="那后来呢？", replace_turn_id=target))
+    assert anchors == ["third", None, "second"]
+    _, compact = repo.snapshot("1", sid, include_active_states=False, evidence="latest")
+    assert not any(turn["evidence"] for turn in compact)
+    assert [turn["evidence"].get("sources") for turn in repo.turns("1", sid)] == [
+        [{"id": "first"}], [{"id": "second"}], None,
+    ]
+
+
 def test_generation_edits_idempotency_and_inflight_conflict(repo):
     entry = character(repo)
     session = repo.create("1", entry["id"], "聊天")

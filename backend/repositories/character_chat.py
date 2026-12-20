@@ -5,6 +5,7 @@ import json
 import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from typing import Literal
 
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
@@ -19,6 +20,8 @@ from db.character_chat_history import (
 )
 from db.errors import RevisionConflictError
 from repositories.character_library import CharacterLibraryRepository, CharacterNotFoundError
+
+EvidenceScope = Literal["all", "latest", "none"]
 
 
 def timestamp():
@@ -73,7 +76,8 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
-    def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None, through_turn=None):
+    def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None, through_turn=None,
+                      evidence: EvidenceScope = "all"):
         # A rewind snapshot can contain every memory and summary accumulated so far.
         columns = "t.*" if include_states else (
             "t.id,t.session_id,t.position,t.request_id,t.request_revision,t.replaces_turn_id,"
@@ -96,11 +100,20 @@ class CharacterChatRepository:
                 "WHERE session_id=:id AND id=:endpoint AND active=1) "
             )
             params["endpoint"] = through_turn
+        join = ""
+        if evidence != "none":
+            columns += ",e.payload_json"
+            join = "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
+            if evidence == "latest":
+                # Edits anchor a follow-up to the last surviving turn, not the old tail.
+                latest = ":endpoint" if through_turn else (
+                    "(SELECT id FROM character_chat_turns WHERE session_id=:id AND active=1 ORDER BY position DESC LIMIT 1)"
+                )
+                join += f"AND t.id={latest} "
         rows = self.database.execute_sql(
-            f"SELECT {columns},e.payload_json FROM character_chat_turns t "
+            f"SELECT {columns} FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "
-            "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
-            "WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 "
+            f"{join}WHERE t.session_id=:id AND s.owner_user_id=:owner AND t.active=1 "
             f"{bounds}ORDER BY t.position",
             params,
         )
@@ -109,7 +122,8 @@ class CharacterChatRepository:
     @staticmethod
     def decode_turn(row):
         result = dict(row)
-        result["evidence"] = json.loads(result.pop("payload_json", None) or "{}")
+        payload = result.pop("payload_json", None)
+        result["evidence"] = json.loads(payload) if payload else {}
         return result
 
     @staticmethod
@@ -246,16 +260,17 @@ class CharacterChatRepository:
             row["state"] = json.loads(row.pop("state_json"))
         return row
 
-    def snapshot(self, owner, session_id, *, include_active_states=True, from_turn=None):
+    def snapshot(self, owner, session_id, *, include_active_states=True, from_turn=None, evidence: EvidenceScope = "all"):
         session = self.get(owner, session_id)
-        turns = self._active_turns(owner, session_id, include_states=include_active_states, from_turn=from_turn)
+        turns = self._active_turns(owner, session_id, include_states=include_active_states, from_turn=from_turn,
+                                   evidence=evidence)
         if self.current_revision(owner, session_id) != session["revision"]:
             raise RevisionConflictError()
         return session, turns
 
-    def session_with_latest_turn_id(self, owner, session_id, revision):
+    def session_with_latest_turn_id(self, owner, session_id, revision, *, include_history=True):
         """Anchor a state change without loading every message and rewind snapshot."""
-        session = self.get(owner, session_id)
+        session = self.get(owner, session_id) if include_history else self.current_checkpoint(owner, session_id)
         rows = self.database.execute_sql(
             "SELECT s.revision, (SELECT t.id FROM character_chat_turns t "
             "WHERE t.session_id=s.id AND t.active=1 ORDER BY t.position DESC LIMIT 1) AS latest_id "
@@ -720,7 +735,7 @@ class CharacterChatRepository:
              params, None),
         )
 
-    def before_turn(self, owner, session_id, turn_id, *, include_history=True):
+    def before_turn(self, owner, session_id, turn_id, *, include_history=True, evidence: EvidenceScope = "all"):
         session = self.get(owner, session_id)
         position = self._active_position(owner, session_id, turn_id)
         # Previous edits can leave gaps. Restore exactly the last surviving checkpoint.
@@ -731,7 +746,8 @@ class CharacterChatRepository:
         )
         earlier = []
         if previous and include_history:
-            earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous[0]["id"])
+            earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous[0]["id"],
+                                         evidence=evidence)
         if self.current_revision(owner, session_id) != session["revision"]:
             raise RevisionConflictError()
         state = json.loads(previous[0]["state_after_json"]) if previous else session["baseline"]["state"]
