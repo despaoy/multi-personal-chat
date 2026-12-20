@@ -128,7 +128,12 @@ class CharacterSourceRepository:
     def set_index_job_status(self, owner, corpus_id, attempt, status):
         if status not in ('submitted', 'failed'):
             raise ValueError('Invalid index job transition')
-        self.get(owner, corpus_id)
+        # Even a corrupt payload must be dispatchable and able to record failure.
+        if not self.database.execute_sql(
+            'SELECT 1 FROM character_source_corpora WHERE id=:id AND owner_user_id=:owner AND revoked=0',
+            {'id': corpus_id, 'owner': owner},
+        ):
+            raise CharacterNotFoundError('资料版本不存在或已撤销')
         allowed = "('pending')" if status == 'submitted' else "('pending','submitted')"
         self.database.revision_transaction([
             (f'UPDATE character_source_corpora SET index_status=:status WHERE id=:id AND owner_user_id=:owner '
@@ -149,11 +154,14 @@ class CharacterSourceRepository:
         corpus = self.get(owner, corpus_id)
         if receipt.get('corpus_digest') != corpus['content_digest'] or receipt.get('chunk_count', 0) < 1:
             raise ValueError('Invalid index publication receipt')
+        # Overlapping retries of a worker activity can only replay the winning receipt.
         self.database.revision_transaction([
             ("UPDATE character_source_corpora SET index_receipt_json=:receipt,index_status='completed' "
              "WHERE id=:id AND owner_user_id=:owner AND revoked=0 AND content_digest=:digest "
-             "AND index_attempt=:attempt AND index_status IN ('pending','submitted','completed')",
+             "AND index_attempt=:attempt AND (index_status IN ('pending','submitted') "
+             "OR (index_status='completed' AND (:rebuild=1 OR index_receipt_json=:receipt)))",
              {'id': corpus_id, 'owner': owner, 'digest': corpus['content_digest'],
+              'rebuild': int(expected_attempt is None),
               'attempt': corpus['index_attempt'] if expected_attempt is None else expected_attempt,
               'receipt': json.dumps(receipt, sort_keys=True)}, 1),
         ])

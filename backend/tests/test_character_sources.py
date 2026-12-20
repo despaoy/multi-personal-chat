@@ -155,6 +155,32 @@ def test_index_retry_fences_old_workers_and_survives_repository_recreation(sourc
     assert repo.require_indexed('owner', identity, 'character-sources', 'model-v1')['index_status'] == 'completed'
 
 
+def test_corrupt_source_can_leave_dispatch_queue_but_cannot_be_indexed(sources):
+    repo, char = sources
+    broken = publish(repo, char)
+    healthy = publish(repo, char)
+    repo.database.execute_sql("UPDATE character_source_corpora SET sources_json='[]' WHERE id=:id", {'id': broken['id']})
+    repo.set_index_job_status('owner', broken['id'], 1, 'submitted')
+    with pytest.raises(ValueError, match='integrity'):
+        repo.chunks('owner', broken['id'])
+    repo.set_index_job_status('owner', broken['id'], 1, 'failed')
+    pending = {job['corpus_id'] for job in repo.pending_index_jobs()}
+    assert broken['id'] not in pending and healthy['id'] in pending
+    with pytest.raises(ValueError, match='integrity'):
+        repo.retry_index_job('owner', broken['id'], 1)
+
+
+def test_duplicate_activity_cannot_replace_a_completed_receipt(sources):
+    repo, char = sources
+    corpus = publish(repo, char)
+    receipt = {'corpus_digest': corpus['content_digest'], 'index_name': 'new', 'embedding_identity': 'model', 'chunk_count': 1}
+    for _ in range(2):
+        repo.mark_indexed('owner', corpus['id'], receipt, expected_attempt=1)
+    with pytest.raises(RevisionConflictError):
+        repo.mark_indexed('owner', corpus['id'], {**receipt, 'index_name': 'old'}, expected_attempt=1)
+    repo.require_indexed('owner', corpus['id'], 'new', 'model')
+
+
 def test_revocation_cancels_pending_index_job(sources):
     repo, char = sources
     corpus = publish(repo, char)
