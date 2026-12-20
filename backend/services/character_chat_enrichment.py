@@ -19,6 +19,12 @@ def _stage(name):
         raise
 
 
+def _require_success(state, stage):
+    if state.get(f"{stage}_processing") == "failed":
+        logger.warning("Chat enrichment failed stage=%s", stage)
+        raise RuntimeError("Auxiliary model processing failed")
+
+
 async def process_enrichment(turn_id, *, database, enrich, relationship, expected_revision=None, summary=None, embeddings=None):
     repo = CharacterChatEnrichmentRepository(database)
     with _stage("snapshot"):
@@ -37,19 +43,18 @@ async def process_enrichment(turn_id, *, database, enrich, relationship, expecte
         state = await enrich(turn["message"], session, turn["request_id"])
     if not await still_active():
         return "superseded"
+    _require_success(state, "memory")
     with _stage("relationship"):
         state = await relationship(turn["message"], turn["reply"], {**session, "state": state}, turn["request_id"])
-    if summary:
-        if not await still_active():
-            return "superseded"
-        with _stage("summary"):
-            state = await summary({**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"])
     if not await still_active():
         return "superseded"
-    failed = [name for name in ("memory", "relationship", "summary") if state.get(f"{name}_processing") == "failed"]
-    if failed:
-        logger.warning("Chat enrichment failed stage=%s", ",".join(failed))
-        raise RuntimeError("Auxiliary model processing failed")
+    _require_success(state, "relationship")
+    if summary:
+        with _stage("summary"):
+            state = await summary({**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"])
+        if not await still_active():
+            return "superseded"
+        _require_success(state, "summary")
     with _stage("embeddings"):
         vector_batch = await asyncio.to_thread(embeddings, state) if embeddings else None
     with _stage("commit"):

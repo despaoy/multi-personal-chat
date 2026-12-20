@@ -31,7 +31,7 @@ def setup(tmp_path):
     db.close_connection()
 
 
-@pytest.mark.parametrize("failure", ["relationship", "embeddings"])
+@pytest.mark.parametrize("failure", ["memory", "relationship", "summary", "embeddings"])
 def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monkeypatch, caplog, failure):
     from services import temporal_chat
 
@@ -41,16 +41,23 @@ def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monk
     turn = repo.commit_turn(session, "request", "PRIVATE-INPUT", "PRIVATE-REPLY", "test",
                             state=state, enqueue_enrichment=True)
 
+    calls = []
+
+    def stage(name, session):
+        calls.append(name)
+        return {**session["state"], f"{name}_processing": "failed" if failure == name else "completed"}
+
     async def memory(message, session, request_id, **kwargs):
-        return dict(session["state"], memory_processing="completed")
+        return stage("memory", session)
 
     async def relationship(message, reply, session, request_id, **kwargs):
-        return dict(session["state"], relationship_processing="failed" if failure == "relationship" else "completed")
+        return stage("relationship", session)
 
     async def summary(session, history, request_id, **kwargs):
-        return dict(session["state"], summary_processing="skipped")
+        return stage("summary", session)
 
     def vectors(state):
+        calls.append("embeddings")
         raise TimeoutError("PRIVATE-PAYLOAD")
 
     monkeypatch.setattr(temporal_chat, "enrich_state", memory)
@@ -62,6 +69,9 @@ def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monk
     job = {"turn_id": turn["id"], "expected_revision": 2}
     with pytest.raises(temporal_chat.ApplicationError) as error:
         asyncio.run(activities.enrich(job))
+    stages = ["memory", "relationship", "summary", "embeddings"]
+    assert calls == stages[:stages.index(failure) + 1]
+    assert repo.get("1", session["id"])["state"] == state
     assert error.value.type == "ChatEnrichmentUnavailable" and error.value.__context__ is None
     assert "PRIVATE-" not in caplog.text + str(error.value)
     assert f"stage={failure}" in caplog.text
@@ -549,6 +559,7 @@ def test_background_enrichment_stops_before_next_stage_after_user_changes(setup,
                 await asyncio.to_thread(repo.retract, "1", identity, turn["id"], 2)
             else:
                 await asyncio.to_thread(repo.delete_sessions, "1", [{"id": identity, "revision": 2}])
+            return {**current["state"], f"{name}_processing": "failed"}
         return current["state"]
 
     async def memory(message, current, request_id):
