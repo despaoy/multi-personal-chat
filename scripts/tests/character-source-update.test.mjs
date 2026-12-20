@@ -498,6 +498,8 @@ test('push control requests permission only after a click and supports disabling
     toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'public', auth: 'auth' } }; },
   };
   const id = createHash('sha256').update('session\0' + device.endpoint).digest('hex');
+  const otherDevice = createHash('sha256').update('session\0other-device').digest('hex');
+  const registered = [otherDevice];
   const registration = { pushManager: {
     getSubscription: async () => subscription,
     subscribe: async () => { subscription = device; return subscription; },
@@ -516,20 +518,41 @@ test('push control requests permission only after a click and supports disabling
     ready: Promise.resolve(registration),
   } });
   const load = loader({
-    getCharacterBrowserPush: async () => ({ public_key: 'AQ', subscription_ids: [] }),
-    registerCharacterBrowserPush: async session => { requests.push(session); return { id }; },
+    getCharacterBrowserPush: async () => ({ public_key: 'AQ', subscription_ids: [...registered] }),
+    registerCharacterBrowserPush: async session => { requests.push(session); registered.push(id); return { id }; },
     removeCharacterBrowserPush: async (session, id) => { requests.push([session, id]); },
   });
   let renderer;
   try {
     const { BrowserPushControl } = load('src/components/chat/BrowserPushControl.tsx');
-    await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId: 'session', authorized: true })); });
+    const mount = async sessionId => {
+      await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId, authorized: true })); });
+      // Native Web Crypto can finish after act flushes the initial effects.
+      const deadline = Date.now() + 2000;
+      while (buttons(renderer)[0].props.disabled && Date.now() < deadline) {
+        await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
+      }
+    };
+    await mount('session');
     assert.deepEqual(requests, []);
     await click(renderer, '为此会话开启浏览器提醒');
+    assert.deepEqual(requests, ['permission', 'session']);
+    // Losing the local receipt must not hide an active registration, or select another device.
+    saved.clear();
+    await unmount(renderer);
+    await mount('other-session');
+    assert.equal(button(renderer, '为此会话开启浏览器提醒').props.disabled, false);
+    await unmount(renderer);
+    await mount('session');
+    assert.equal(button(renderer, '关闭此浏览器提醒').props.disabled, false);
     assert.deepEqual(requests, ['permission', 'session']);
     await act(async () => focus());
     assert.equal(renderer.root.findAllByProps({ role: 'status' }).length, 0);
     subscription = { ...device, endpoint: 'https://fcm.googleapis.com/rotated-device' };
+    await unmount(renderer);
+    saved.set('character-browser-push:session', id);
+    await mount('session');
+    assert.equal(button(renderer, '关闭此浏览器提醒').props.disabled, false);
     await act(async () => focus());
     assert.match(text(renderer.root.findByProps({ role: 'status' })), /权限或订阅已失效/);
     subscription = device;

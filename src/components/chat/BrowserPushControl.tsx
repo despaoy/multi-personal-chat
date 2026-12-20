@@ -9,6 +9,16 @@ function applicationKey(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 }
 
+async function currentDevice(sessionId: string) {
+  const registration = await navigator.serviceWorker.getRegistration('/');
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return;
+  // Match the server's session-scoped identifier without transmitting the endpoint.
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId + '\0' + subscription.endpoint));
+  const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  return { id, key: subscription.options.applicationServerKey };
+}
+
 export function BrowserPushControl({ sessionId, authorized }: { sessionId: string; authorized: boolean }) {
   const localKey = `character-browser-push:${sessionId}`;
   const [supported, setSupported] = useState<boolean>();
@@ -21,13 +31,20 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let active = true;
-    setSupported(window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window);
+    const available = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    setSupported(available);
     void (async () => {
       const config = await api.getCharacterBrowserPush(sessionId);
       if (!active) return;
-      setPublicKey(config.public_key);
       const local = localStorage.getItem(localKey);
-      setSubscriptionId(local && config.subscription_ids.includes(local) ? local : '');
+      let id = local && config.subscription_ids.includes(local) ? local : '';
+      if (!id && available && config.subscription_ids.length) {
+        const device = await currentDevice(sessionId);
+        if (!active) return;
+        if (device && config.subscription_ids.includes(device.id)) id = device.id;
+      }
+      setPublicKey(config.public_key);
+      setSubscriptionId(id);
     })().catch(() => { if (active) setError('暂时无法读取浏览器通知设置。'); });
     return () => { active = false; };
   }, [authorized, localKey, sessionId]);
@@ -38,17 +55,10 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
     const check = async () => {
       const current = ++generation;
       try {
-        const registration = await navigator.serviceWorker.getRegistration('/');
-        const subscription = await registration?.pushManager.getSubscription();
-        const registeredKey = subscription?.options.applicationServerKey;
-        // The server identifies a subscription by the session and its endpoint.
-        const digest = subscription && await crypto.subtle.digest(
-          'SHA-256', new TextEncoder().encode(sessionId + '\0' + subscription.endpoint),
-        );
-        const id = digest && Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        const device = await currentDevice(sessionId);
         if (generation === current) setDeviceReady(
-          Notification.permission === 'granted' && id === subscriptionId
-          && !!registeredKey && new Uint8Array(registeredKey).join(',') === applicationKey(publicKey).join(','),
+          Notification.permission === 'granted' && device?.id === subscriptionId
+          && !!device.key && new Uint8Array(device.key).join(',') === applicationKey(publicKey).join(','),
         );
       } catch {
         if (generation === current) setDeviceReady(false);
