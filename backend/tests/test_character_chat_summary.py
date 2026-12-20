@@ -122,8 +122,24 @@ def test_summarized_history_uses_actual_remaining_window(conversation):
     assert build_generation_request(replace(request, context_window_tokens=limit)).messages == full.messages
     tight = replace(request, context_window_tokens=limit - 1)
     compact = build_generation_request(tight)
-    assert compact.messages == (*full.messages[:2], *full.messages[4:])
-    assert "尚未实施" in compact.messages[-1]["content"]
+    assert compact.messages[:-1] == full.messages[:-1]
+    assert "尚未实施" not in compact.messages[-1]["content"]
+
+
+def test_summary_overflow_preserves_full_dialogue_and_creator_material(conversation):
+    _, _, session, turns = conversation
+    settings = session["character"]["settings"]
+    settings["examples"] = [{"role": "assistant", "content": "等天色暗些再走。"}]
+    settings["reference_text"] = "旧渡口的船夫住在红砖房。"
+    question = "旧渡口的船夫住在哪里？"
+    raw = build_generation_request(replace(prepare_request(session, turns, question), context_window_tokens=1_000_000))
+    assert "红砖房" in raw.messages[-1]["content"] and "等天色暗些再走" in raw.messages[-1]["content"]
+    state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
+    state["summaries"][0]["summary"] = "大家一起讨论了渡口的计划。" * 40
+    request = prepare_request({**session, "state": state}, turns, question)
+    limit = (sum(estimated_tokens(m["content"]) + 4 for m in raw.messages)
+             + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS + 10)
+    assert build_generation_request(replace(request, context_window_tokens=limit)).messages == raw.messages
 
 
 def test_budget_trimmed_turn_recalls_only_an_eligible_original(conversation):
@@ -207,14 +223,17 @@ def test_earliest_user_statement_survives_budget_trim_and_memory_correction(conv
 
 def test_partial_compaction_preserves_unsummarized_turn_with_repeated_wording(conversation):
     _, _, session, turns = conversation
+    turns[0]["message"] = "讨论货架上还剩哪些物品。" * 30
     turns[1] = {**turns[1], "message": turns[0]["message"]}
     # The first turn was skipped by the summarizer. The next turn repeats it.
     state = asyncio.run(summarizer(Writer(turns[1]))(session, turns, "summary"))
     summary = state["summaries"][0]
     summary["sources"] = summary["sources"][1:]
+    summary["evidence"][0]["quote"] = "讨论货架上还剩哪些物品。"
     request = prepare_request({**session, "state": state}, turns, "继续")
     full = build_generation_request(replace(request, context_window_tokens=1_000_000))
-    limit = (sum(estimated_tokens(m["content"]) + 4 for m in full.messages)
+    raw = build_generation_request(replace(prepare_request(session, turns, "继续"), context_window_tokens=1_000_000))
+    limit = (sum(estimated_tokens(m["content"]) + 4 for m in raw.messages)
              + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS - 1)
     partial = build_generation_request(replace(request, context_window_tokens=limit))
     assert partial.messages == (*full.messages[:4], *full.messages[6:])
@@ -240,7 +259,8 @@ def test_earliest_user_quote_follows_omitted_summary_turn_across_budgets(convers
     reserve = prepare_request(session, turns, question).max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
     limit = sum(estimated_tokens(m["content"]) + 4 for m in full) + reserve - 1
     near_limit = prompt(limit)
-    assert turns[0]["message"] in near_limit[-1]["content"]
+    assert near_limit[:-1] == full[:-1]
+    assert turns[0]["message"] not in near_limit[-1]["content"]
     assert sum(estimated_tokens(m["content"]) + 4 for m in near_limit) + reserve <= limit
     compact = prompt(8192)
     assert all("银纹杯" not in m["content"] for m in compact[:-1])

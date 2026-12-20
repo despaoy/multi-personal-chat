@@ -7,6 +7,7 @@ import os
 import time
 from contextlib import nullcontext
 from dataclasses import replace
+from html import escape
 
 from character.chat_relationship import relationship_dimension_guidance
 from character.decision_policy import relationship_stage_guidance
@@ -15,6 +16,7 @@ from character.memory_extractor import memory_write_allowed
 from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
+from inference.context_budget import estimated_tokens
 from inference.generation_options import read_generation_options
 from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
 from infra.environment import read_positive_float
@@ -227,6 +229,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     history = [] if mixed_settings else [greeting]
     complete_history = list(history) if covered - recent else None
     folded_offsets = []
+    non_restorable = set()
     dialogue_turns = []
     primary_count = 0
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
@@ -251,11 +254,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             history.extend(pair)
             primary_count += 1
         if complete_history is not None:
-            if folded and not allowed:
+            if folded and (not allowed or not all(memory_write_allowed(row["content"]) for row in pair)):
+                non_restorable.add(turn["id"])
                 continue
             if folded:
-                if not all(memory_write_allowed(row["content"]) for row in pair):
-                    continue
                 folded_offsets.append(len(complete_history))
                 if recall_wording:
                     folded_sources[turn["id"]] = turn
@@ -265,35 +267,72 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         if complete_history is not None:
             complete_history.append(greeting)
     prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates)
-    available = [m["content"] for m in confirmed_memories]
-    available.extend(s["summary"] for s in prompt_summaries)
-    available.extend(item["quote"] for s in prompt_summaries for item in s["evidence"])
-    context = CompiledCharacterContext(
-        profile_context=persona,
-        dynamic_context="",
-        reference_context="",
-        conversation_reference_context=json.dumps(
-            {
-                "relationship": relationship,
-                "memories": confirmed_memories,
-                "branch_hypothesis": _branch_premise_for_prompt(session),
-                "conversation_summaries": prompt_summaries,
-                **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
-            },
-            ensure_ascii=False,
-        ),
-    )
-    return GenerationRequest(
-        message=message, persona_prompt=persona, history=history, character_context=context, memory_write_enabled=False,
+    reference = {
+        "relationship": relationship,
+        "memories": confirmed_memories,
+        "branch_hypothesis": _branch_premise_for_prompt(session),
+        **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
+    }
+    required = {i for i, segment in enumerate(summaries)
+                if any(source["turn_id"] in non_restorable for source in segment["sources"])}
+
+    def with_summary_budget(request, budget=None):
+        selected = prompt_summaries
+        indexed = dialogue_turns
+        if budget is not None:
+            # Preserve summaries with no authorized raw substitute. Add newer segments whole.
+            keep = required.copy()
+            for i in reversed(range(len(prompt_summaries))):
+                if i in required:
+                    continue
+                if budget <= 0:
+                    break
+                section = json.dumps(prompt_summaries[i], ensure_ascii=False)
+                budget -= estimated_tokens(escape(section, quote=False)) + int(bool(keep))
+                if budget < 0:
+                    break
+                keep.add(i)
+            selected = [prompt_summaries[i] for i in sorted(keep)]
+            if len(selected) < len(summaries):
+                # A turn without a retained summary is ordinary history again.
+                summarized = {src["turn_id"] for i in keep for src in summaries[i]["sources"]}
+                indexed, offsets = [], []
+                primary = 0
+                for turn, allowed, folded, position in dialogue_turns:
+                    folded = folded and turn["id"] in summarized
+                    indexed.append((turn, allowed, folded, len(offsets) if folded else primary))
+                    if turn["id"] in non_restorable:
+                        continue
+                    if folded:
+                        offsets.append(folded_offsets[position])
+                    else:
+                        primary += 1
+                hidden = {i for offset in offsets for i in (offset, offset + 1)}
+                request = replace(request, folded_turn_offsets=tuple(offsets),
+                                  history=[m for i, m in enumerate(complete_history) if i not in hidden])
+        available = [m["content"] for m in confirmed_memories]
+        available.extend(s["summary"] for s in selected)
+        available.extend(item["quote"] for s in selected for item in s["evidence"])
+        context = replace(
+            request.character_context,
+            conversation_reference_context=json.dumps({**reference, "conversation_summaries": selected}, ensure_ascii=False),
+        )
+
+        def recover(primary, folded):
+            return trimmed_dialogue_quote(message, indexed, available, primary, folded, dates=dates)
+
+        return replace(request, character_context=context, trimmed_dialogue_quote=recover)
+
+    return with_summary_budget(GenerationRequest(
+        message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
+        character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=tuple(settings["examples"]), creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
         review_citations_against_question=bool(session.get("source_corpus_id")),
         complete_history=tuple(complete_history or ()),
         folded_turn_offsets=tuple(folded_offsets) if complete_history else (),
-        trimmed_dialogue_quote=lambda primary, folded: trimmed_dialogue_quote(
-            message, dialogue_turns, available, primary, folded, dates=dates
-        ),
-    )
+        with_summary_budget=with_summary_budget if folded_offsets else None,
+    ))
 
 
 class CharacterChatService:

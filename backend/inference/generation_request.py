@@ -201,6 +201,7 @@ class GenerationRequest:
     # Authorized chronological history before summary compaction.
     complete_history: tuple[Message, ...] = field(default=(), repr=False)
     folded_turn_offsets: tuple[int, ...] = field(default=(), repr=False)
+    with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quote: Callable[[int, int], Message | None] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
 
@@ -412,6 +413,53 @@ def build_generation_request(request: GenerationRequest) -> GenerationPlan:
     return plan
 
 
+def _with_creator_material(request: GenerationRequest, plan: GenerationPlan) -> GenerationPlan:
+    if request.creator_examples or request.creator_reference:
+        from inference.creator_context import add_creator_context
+
+        return add_creator_context(request, plan)
+    return plan
+
+
+def _budget_summaries(request: GenerationRequest) -> tuple[GenerationRequest, GenerationPlan]:
+    """Reserve authoritative input and history before spending space on duplicate summaries."""
+    fit = request.with_summary_budget
+    if not fit:
+        return request, _with_creator_material(request, _build_generation_request_core(request))
+
+    base = fit(request, 0)
+    plan = _build_generation_request_core(replace(base, history=request.history))
+    if not plan.should_generate or plan.history_policy != "conversation":
+        return base, _with_creator_material(base, plan)
+    validate_history(base.complete_history)
+    fixed = tuple(m for m in plan.messages[:-1] if m["role"] == "system")
+    limit = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
+    full = (*fixed, *base.complete_history, plan.messages[-1])
+    fits = sum(_estimated_tokens(m["content"]) + 4 for m in full) <= limit
+    if fits:
+        plan = replace(plan, messages=full)
+    authored = _with_creator_material(request, plan)
+    reserve = _estimated_tokens(authored.messages[-1]["content"]) - _estimated_tokens(plan.messages[-1]["content"])
+    spare = limit - sum(_estimated_tokens(m["content"]) + 4 for m in authored.messages)
+    # Allow for a token shared with the surrounding JSON. Recheck the rendered request below.
+    candidate = fit(request, spare + 1) if spare > 0 else base
+    if fits:
+        if candidate is base:
+            return base, authored
+        candidate = replace(candidate, history=list(base.complete_history), complete_history=(), folded_turn_offsets=())
+    window = request.context_window_tokens - reserve
+    try:
+        expanded = _build_generation_request_core(replace(candidate, context_window_tokens=window))
+    except InputBudgetError:
+        expanded = None
+    if expanded is None or expanded.retrieval != plan.retrieval or len(expanded.messages) < len(plan.messages):
+        if fits:
+            return base, authored
+        candidate = base
+        expanded = _build_generation_request_core(replace(base, context_window_tokens=window))
+    return candidate, _with_creator_material(candidate, expanded)
+
+
 def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
     from inference.source_context_budget import admit_deferred_sources
     from inference.task_evidence_coverage import validate_task_candidates
@@ -432,11 +480,7 @@ def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
         if request.retrieval.public_task_query != request.message:
             raise ValueError("Curated task review discarded the original message")
     request = admit_deferred_sources(request, _build_generation_request_core)
-    plan = _build_generation_request_core(request)
-    if request.creator_examples or request.creator_reference:
-        from inference.creator_context import add_creator_context
-
-        plan = add_creator_context(request, plan)
+    request, plan = _budget_summaries(request)
 
     def with_omitted_quote(current, primary, folded):
         if request.trimmed_dialogue_quote and (quote := request.trimmed_dialogue_quote(primary, folded)):
