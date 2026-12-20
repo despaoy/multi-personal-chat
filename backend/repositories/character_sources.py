@@ -185,28 +185,33 @@ class CharacterSourceRepository:
             raise CharacterNotFoundError('资料版本不属于当前角色版本')
         required = {'owner_id': owner, 'character_id': character_id, 'character_revision': character_revision, 'corpus_revision': corpus_id}
         sources = {item['id']: item for item in corpus['sources']}
-        return [self._verify_candidate(required, sources, candidate) for candidate in candidates]
+        lines_by_source = {}
+        return [self._verify_candidate(required, sources, lines_by_source, candidate) for candidate in candidates]
 
     @staticmethod
-    def _verify_candidate(required, sources, candidate):
+    def _verify_candidate(required, sources, lines_by_source, candidate):
         if any(candidate.get(key) != value for key, value in required.items()):
             raise ValueError('Source candidate scope changed')
         source = sources.get(candidate.get('source_id'))
         if source is None:
             raise CharacterNotFoundError('原文不存在')
-        lines = source['content'].splitlines()
+        source_id = source['id']
+        if source_id not in lines_by_source:
+            lines_by_source[source_id] = source['content'].splitlines()
+        lines = lines_by_source[source_id]
         start, end = candidate.get('line_start'), candidate.get('line_end')
         if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines):
             raise ValueError('Source candidate line range changed')
         content = '\n'.join(lines[start - 1:end])
-        if digest(content) != candidate.get('content_sha256'):
+        fingerprint = digest(content)
+        if fingerprint != candidate.get('content_sha256'):
             raise ValueError('Source candidate content changed')
         corpus_id = required['corpus_revision']
         identity = f'{corpus_id}:{source["id"]}:{start}:{end}'
         if candidate.get('chunk_id') != identity:
             raise ValueError('Source candidate identity changed')
         return {'id': identity, 'title': source['title'], 'content': content, 'line_start': start, 'line_end': end,
-                'source_id': source['id'], 'corpus_revision': corpus_id, 'content_sha256': digest(content)}
+                'source_id': source_id, 'corpus_revision': corpus_id, 'content_sha256': fingerprint}
 
     def chunks(self, owner, corpus_id, *, max_chars=1500):
         if type(max_chars) is not int or not 1 <= max_chars <= 12000:
