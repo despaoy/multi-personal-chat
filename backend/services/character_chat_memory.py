@@ -14,6 +14,7 @@ from character.memory_llm import (
     build_memory_llm_messages,
     parse_llm_proposals,
 )
+from inference.token_counting import text_token_counter
 from repositories.character_chat import timestamp
 from services.character_chat_policy import ModelHistoryScope, is_local_only, local_endpoint_allowed
 
@@ -86,6 +87,7 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
             config.max_input_chars,
             config.confidence_threshold,
             context_window_tokens=config.context_window_tokens,
+            count_tokens=text_token_counter("openai_compat", config.base_url, config.model),
             scope_authorization=authorization,
             unkeyed_as_read_only=True,
             session_instructions=_SESSION_INSTRUCTIONS,

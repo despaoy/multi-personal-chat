@@ -8,6 +8,8 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from character.memory_llm import MemoryLlmConfig
+from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS
+from inference.token_counting import text_token_counter
 
 
 class ModelHistoryScope:
@@ -96,6 +98,19 @@ def chat_task_config(
         **{key: env[key] for key in ("MEMORY_LLM_TIMEOUT", "MEMORY_LLM_CONFIDENCE_THRESHOLD") if key in env},
     })
     return replace(config, bypass_proxy=local_endpoint_allowed(config.base_url))
+
+
+def chat_task_messages(config: MemoryLlmConfig, instruction: str, payload: str, *, max_tokens: int):
+    """Budget the exact auxiliary request against its writer, independent of the chat model."""
+    messages = [{"role": "system", "content": instruction}, {"role": "user", "content": payload}]
+    if config.context_window_tokens:
+        count = text_token_counter("openai_compat", config.base_url, config.model)
+        required = sum(count(item["content"]) + 4 for item in messages)
+        if required + max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS > config.context_window_tokens:
+            raise ValueError("Chat task exceeds model context budget")
+    elif len(payload) > config.max_input_chars:
+        raise ValueError("Chat task exceeds input budget")
+    return messages
 
 
 def require_local_endpoint(session, url, *, service="模型"):

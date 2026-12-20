@@ -13,9 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.chat_relationship import RelationshipDimensions, RelationshipStage
 from character.memory_extractor import memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
-from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from infra.environment import read_bool
-from services.character_chat_policy import ModelHistoryScope, chat_task_config, is_local_only, local_endpoint_allowed
+from services.character_chat_policy import (
+    ModelHistoryScope,
+    chat_task_config,
+    chat_task_messages,
+    is_local_only,
+    local_endpoint_allowed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,14 +79,9 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
             },
             ensure_ascii=False,
         )
-        messages = [{"role": "system", "content": INSTRUCTION}, {"role": "user", "content": payload}]
-        required = sum(estimated_tokens(item["content"]) + 4 for item in messages)
-        if config.context_window_tokens:
-            if required + 768 + CONTEXT_SAFETY_MARGIN_TOKENS > config.context_window_tokens:
-                raise ValueError("Relationship input exceeds context budget")
-        elif len(payload) > config.max_input_chars:
-            raise ValueError("Relationship input exceeds input budget")
-        writer = completion or OpenAICompatibleMemoryCompletion(config, local_only=is_local_only(session))
+        max_tokens = 768
+        messages = chat_task_messages(config, INSTRUCTION, payload, max_tokens=max_tokens)
+        writer = completion or OpenAICompatibleMemoryCompletion(config, max_tokens=max_tokens, local_only=is_local_only(session))
         from services.model_usage import account_usage
 
         usage = (

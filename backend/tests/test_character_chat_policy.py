@@ -115,6 +115,39 @@ def test_all_auxiliary_models_skip_cloud_without_sending(monkeypatch, dedicated)
     writer.complete.assert_not_called()
 
 
+@pytest.mark.parametrize("main,writer,expected", [
+    ("generic", "deepseek-flash", "completed"),
+    ("deepseek-flash", "generic", "failed"),
+])
+@pytest.mark.asyncio
+async def test_background_budgets_follow_the_writer_model(monkeypatch, main, writer, expected):
+    url = "https://api.deepseek.com"
+    monkeypatch.setenv("MODEL_PROVIDER", "openai_compat")
+    monkeypatch.setenv("OPENAI_COMPAT_BASE_URL", url)
+    monkeypatch.setenv("OPENAI_COMPAT_MODEL", main)
+    for task in ("SUMMARY", "RELATIONSHIP"):
+        monkeypatch.setenv(task + "_LLM_ENABLED", "true")
+
+    # The same Chinese input fits with the Flash tokenizer but not the generic estimate.
+    sentence = "我们一起在街角的小店里喝茶。"
+    session = {"id": "test", "mode": "initial", "state": {"relationship": {"stage": "stranger"}, "memories": []}}
+    history = [{"id": str(i), "message": sentence * 72, "reply": "好。"} for i in range(12)]
+    memory = MemoryLlmConfig(True, url, writer, context_window_tokens=17408)
+    auxiliary = MemoryLlmConfig(True, url, writer, context_window_tokens=8192)
+    completion = SimpleNamespace(complete=AsyncMock(side_effect=[
+        '{"memories":[]}', '{"action":"keep"}',
+        '{"summary":"一起喝茶","evidence":[{"turn_id":"0","role":"user","quote":"喝茶"}]}',
+    ]))
+    states = [
+        await enrich_state(sentence * 500, session, "id", config=memory, completion=completion),
+        await enrich_relationship(sentence * 500, "好。", session, "id", config=auxiliary, completion=completion),
+        await enrich_summary(session, history, "id", config=auxiliary, completion=completion),
+    ]
+    for name, state in zip(("memory", "relationship", "summary"), states, strict=True):
+        assert state[name + "_processing"] == expected
+    assert completion.complete.await_count == (3 if expected == "completed" else 0)
+
+
 @pytest.mark.parametrize("window", ["32", "16384"])
 def test_dedicated_model_failure_never_falls_back_to_memory(monkeypatch, window):
     calls = []
