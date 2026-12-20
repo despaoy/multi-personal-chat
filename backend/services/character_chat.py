@@ -321,7 +321,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         available.extend(item["quote"] for s in selected for item in s["evidence"])
         context = replace(
             request.character_context,
-            conversation_reference_context=json.dumps({**reference, "conversation_summaries": selected}, ensure_ascii=False),
+            conversation_reference_context=json.dumps({
+                **reference, "conversation_summaries": selected,
+                **({"本轮提问日期（今天）": today} if dates else {}),
+            }, ensure_ascii=False),
         )
 
         def recover(primary, folded):

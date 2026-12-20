@@ -66,9 +66,11 @@ def test_calendar_dates_follow_visible_turns_across_midnight_and_branching(conve
     followup = build_generation_request(prepare_request(entry, [same_day], "书展是几月几号？"))
     assert "2026-05-02" in followup.messages[0]["content"]
     assert followup.messages[-3]["content"] == "明天去书展。"
+    assert "本轮提问日期" not in followup.messages[-1]["content"]
     branch = repo.create("1", session["character_id"], "分支", source_turn_id=turn["id"], **origin)
     request = prepare_request(branch, [], "是哪天？")
     assert "2026-05-02" in request.persona_prompt
+    assert '"本轮提问日期（今天）": "2026-05-02"' in build_generation_request(request).messages[-1]["content"]
     assert request.history[-2]["content"] == "【对话日期 2026-05-01】明天去书展。"
     assert branch["baseline"]["history"][0]["message"] == "明天去书展。"
     del branch["baseline"]["history"][0]["created_at"]
