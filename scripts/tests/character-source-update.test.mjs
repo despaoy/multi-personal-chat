@@ -989,7 +989,7 @@ test('preview errors cannot leave old choices or enable confirmation', async () 
 
 async function page(overrides) {
   const h = harness(overrides); let confirmations = 0, answer = false;
-  globalThis.window = { location: { search: '', origin: 'http://test' }, confirm: () => { confirmations++; return answer; }, addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { navigation: new EventTarget(), location: { search: '', origin: 'http://test' }, confirm: () => { confirmations++; return answer; }, addEventListener() {}, removeEventListener() {} };
   globalThis.document = { addEventListener() {}, removeEventListener() {} };
   let renderer;
   const Component = h.load('src/app/character-library/page.tsx').default;
@@ -997,6 +997,21 @@ async function page(overrides) {
   await click(renderer, '旅人');
   return { ...h, renderer, confirmations: () => confirmations, answer: value => { answer = value; } };
 }
+
+test('back navigation with a draft requires confirmation and releases the guard on unmount', async () => {
+  const h = await page();
+  const back = () => window.navigation.dispatchEvent(Object.assign(new Event('navigate', { cancelable: true }), {
+    navigationType: 'traverse', destination: { sameDocument: true },
+  }));
+  assert.equal(back(), true);
+  await change(h.renderer.root.findByProps({ id: 'character-greeting' }), '未保存');
+  assert.equal(back(), false);
+  h.answer(true);
+  assert.equal(back(), true);
+  await unmount(h.renderer);
+  assert.equal(back(), true);
+  assert.equal(h.confirmations(), 2);
+});
 
 test('read-only loaded sources are clean; cancel update preserves loaded content', async () => {
   const h = await page(); await click(h.renderer, '查看或作为新版起点');

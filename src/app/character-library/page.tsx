@@ -65,15 +65,27 @@ function CharacterLibrary() {
     const unload = (event: BeforeUnloadEvent) => {
       if (dirty || gate.current) { event.preventDefault(); event.returnValue = ''; }
     };
-    const navigate = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest('a[href]')) return;
+    const guard = (event: Event) => {
       if (gate.current || (dirty && !window.confirm('离开会丢弃未保存编辑，确定离开？'))) {
         event.preventDefault(); event.stopPropagation();
       }
     };
+    const navigate = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('a[href]')) guard(event);
+    };
+    // Next.js history traversal can unmount this editor without a click or beforeunload.
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const traverse = (event: Event & { navigationType?: string; destination?: { sameDocument: boolean }; hashChange?: boolean }) => {
+      if (event.navigationType === 'traverse' && event.cancelable && event.destination?.sameDocument && !event.hashChange) guard(event);
+    };
+    navigation?.addEventListener('navigate', traverse);
     window.addEventListener('beforeunload', unload);
     document.addEventListener('click', navigate, true);
-    return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', navigate, true); };
+    return () => {
+      navigation?.removeEventListener('navigate', traverse);
+      window.removeEventListener('beforeunload', unload);
+      document.removeEventListener('click', navigate, true);
+    };
   }, [dirty]);
   const [importPreview, setImportPreview] = useState<CharacterPackage & { request_id: string }>();
   const fileInput = useRef<HTMLInputElement>(null);
