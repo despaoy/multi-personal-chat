@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { ChatTranscript } from '@/components/chat/ChatTranscript';
+import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
@@ -663,7 +664,7 @@ function ChatWorkspace() {
               在新会话中使用最新资料版本
             </label>}
             <p>资料发布于 {new Date(latestEdition.created_at).toLocaleString()}。{latestEdition.index_status === 'completed' ? '索引已就绪。'
-              : latestEdition.index_status === 'failed' ? generationFailure('source_index_failed')
+              : latestEdition.index_status === 'failed' ? '索引处理失败，请在“我的角色”中找到该资料版本并选择“重试处理”。'
               : '索引尚未就绪，使用该版本的会话需等待索引完成后才能发送。'}原会话继续使用原来的版本。</p>
           </div>}
           {preview && <details className="rounded-lg border p-3" open={settingsChanged}>
@@ -844,6 +845,9 @@ function ChatWorkspace() {
             <p>{generation.status === 'running'
               ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
               : `${failure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
+            {session.source_corpus_id && (generation.error_code === 'source_index_failed' || generation.error_code === 'source_index_pending') &&
+              <CharacterSourceRetry key={`${session.id}:${generation.request_id}:${generation.attempt}`}
+                session={session} failed={generation.error_code === 'source_index_failed'} busy={busy} run={run} />}
             {generation.body && <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm">{generation.body.message}</p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;

@@ -673,6 +673,39 @@ test('an unavailable chat link never starts a conversation with a substitute cha
   }
 });
 
+test('index recovery targets only the bound edition and never retries on a status refresh', async () => {
+  const session = { character_id: 'role', character_revision: 1, source_corpus_id: 'bound' };
+  const retries = [];
+  const pages = [];
+  let status = 'failed';
+  const load = loader({
+    listCharacterSources: async (id, revision, offset) => {
+      pages.push([id, revision, offset]);
+      return { corpora: offset === 0 ? Array(50).fill({ id: 'other', index_status: 'failed' })
+        : [{ id: 'bound', index_status: status, index_attempt: 3 }] };
+    },
+    retryCharacterSources: async (...args) => {
+      retries.push(args);
+      return { index_status: 'pending' };
+    },
+  });
+  const { CharacterSourceRetry } = load('src/components/chat/CharacterSourceRetry.tsx');
+  let renderer;
+  await act(async () => { renderer = create(React.createElement(CharacterSourceRetry, {
+    session, failed: true, run: action => action(),
+  })); });
+  try {
+    assert.deepEqual(pages, []);
+    await click(renderer, '重试本会话资料索引');
+    assert.deepEqual(pages, [['role', 1, 0], ['role', 1, 50]]);
+    await click(renderer, '刷新索引状态');
+    status = 'completed';
+    await click(renderer, '重试本会话资料索引');
+    assert.deepEqual(retries, [['role', 'bound', 3]]);
+    assert.match(text(renderer.toJSON()), /索引已就绪/);
+  } finally { await unmount(renderer); }
+});
+
 test('inbox on a different character opens the linked session even outside the first page', async () => {
   const originalWindow = globalThis.window;
   const replaced = [];
