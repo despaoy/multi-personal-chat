@@ -24,6 +24,31 @@ function localDateTime(timestamp: number) {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
+function syncFiction(history: CharacterFictionHistory | undefined, jobs: CharacterProactiveState['jobs']) {
+  if (!history) return history;
+  const first = history.entries[0];
+  const newer: CharacterFictionHistory['entries'] = [];
+  for (const job of jobs) {
+    if (job.kind !== 'fiction' || job.status !== 'sent' || job.sent_at === null || !job.content) continue;
+    if (job.id === first?.id) {
+      return newer.length ? { ...history, entries: [...newer, ...history.entries] } : history;
+    }
+    if (first && job.sent_at <= first.sent_at) return history;
+    newer.push({ id: job.id, content: job.content, sent_at: job.sent_at });
+  }
+  if (!newer.length) return history;
+  // The recent feed can be shorter than the gap since the last visit.
+  // Resume from a known entry instead of silently skipping intervening pages.
+  return { entries: [newer[0]], next_before: first || newer.length > 1 ? newer[0].id : null };
+}
+
+function savedSchedule(policy: CharacterProactivePolicy) {
+  if (!policy.enabled) return '当前未开启主动联系。';
+  const quiet = policy.quiet_start === null ? '未设置免打扰时段'
+    : `免打扰时段为 ${timeLabel(policy.quiet_start)}–${timeLabel(policy.quiet_end)}（${policy.timezone}）`;
+  return `当前安排按已保存的设置发送，间隔至少 ${policy.cadence_hours} 小时，${quiet}。`;
+}
+
 export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
   sessionId: string;
   historyRewrite: number;
@@ -66,6 +91,7 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
       const result = await api.getCharacterProactive(sessionId);
       if (generation !== readGeneration.current) return;
       setView(result);
+      setFiction(history => syncFiction(history, result.jobs));
       setReadError('');
     } catch (error) {
       if (generation !== readGeneration.current) return;
@@ -189,6 +215,10 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
         <label>免打扰结束 <input disabled={busy} type="time" value={timeLabel(draft.quiet_end)} onChange={event => setDraft({ ...draft, quiet_end: minutesAt(event.target.value) })} /></label>
       </div>
       <p className="text-sm text-muted-foreground">两处时间都留空可取消免打扰。保存设置会取消此前尚未发送的安排。</p>
+      {edits && policy && <p role="status" className="text-sm">
+        {policy.revision !== edits.revision ? '设置已在别处更新。' : '修改尚未保存。'}
+        {savedSchedule(policy)}
+      </p>}
       <Button type="submit" variant="outline" disabled={busy || policy?.revision !== draft.revision}>保存主动联系设置</Button>
       {view?.policy.revision !== draft.revision && <Button type="button" variant="ghost" disabled={busy}
         onClick={() => setDraft(undefined)}>重新载入最新设置</Button>}

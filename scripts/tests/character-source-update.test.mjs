@@ -88,6 +88,39 @@ test('conversation candidates only schedule after an explicit confirmation', asy
   }
 });
 
+test('outreach polls update open fiction history and distinguish the saved cadence from edits', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const policy = { revision: 1, enabled: true, cadence_hours: 24, timezone: 'UTC',
+    quiet_start: null, quiet_end: null, inactivity_hours: null };
+  const jobs = [];
+  const { ProactivePanel } = loader({
+    getCharacterProactive: async () => ({ available: true, policy: { ...policy }, jobs: [...jobs] }),
+    getCharacterFictionHistory: async () => ({ entries: [], next_before: null }),
+  })('src/components/chat/ProactivePanel.tsx');
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(ProactivePanel, { sessionId: 'session' })); });
+    await click(renderer, '载入剧情记录');
+    assert.match(text(renderer.root), /暂无已送达/);
+    const cadence = () => renderer.root.findAllByType('input').find(input => input.props.min === 24);
+    await change(cadence(), '48');
+    Object.assign(policy, { revision: 2, cadence_hours: 72 });
+    jobs.push({ kind: 'fiction', status: 'sent', id: 'first', content: '折纸鸢', sent_at: 100 });
+    const poll = () => act(async () => t.mock.timers.tick(30000));
+    await poll();
+    assert.doesNotMatch(text(renderer.root), /暂无已送达/);
+    assert.equal(cadence().props.value, 48);
+    assert.match(text(renderer.root), /设置已在别处更新.*间隔至少 72 小时/);
+    jobs.unshift({ kind: 'fiction', status: 'sent', id: 'second', content: '放纸鸢', sent_at: 200 });
+    await poll();
+    await poll();
+    const entries = renderer.root.findByType('ol').findAllByType('p').map(text);
+    assert.deepEqual(entries, ['放纸鸢', '折纸鸢']);
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('fiction history opens and loads older entries while outreach is off', async () => {
   const reads = [];
   const policy = { revision: 2, enabled: false, cadence_hours: 48, timezone: 'UTC', quiet_start: null, quiet_end: null, inactivity_hours: null };
