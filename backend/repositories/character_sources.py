@@ -202,7 +202,7 @@ class CharacterSourceRepository:
             raise ValueError('Source candidate scope changed')
         source = sources.get(candidate.get('source_id'))
         if source is None:
-            raise CharacterNotFoundError('原文不存在')
+            raise ValueError('Source candidate references an unknown document')
         source_id = source['id']
         if source_id not in lines_by_source:
             lines_by_source[source_id] = source['content'].splitlines()

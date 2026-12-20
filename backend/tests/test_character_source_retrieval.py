@@ -163,7 +163,7 @@ def test_unfinished_index_stops_generation_but_revoked_binding_allows_chat(tmp_p
         with pytest.raises(SourceFailure, match="索引尚未就绪"):
             asyncio.run(retrieve())
         sources.set_index_job_status('owner', corpus['id'], corpus['index_attempt'], 'failed')
-        with pytest.raises(SourceFailure, match="重试处理"):
+        with pytest.raises(SourceFailure, match="重试本会话资料索引"):
             asyncio.run(retrieve())
         sources.retry_index_job('owner', corpus['id'], corpus['index_attempt'])
         with pytest.raises(SourceFailure, match="索引尚未就绪"):
@@ -281,7 +281,7 @@ def test_source_lookup_reaches_prompt_and_commits_only_live_authority(tmp_path, 
         db.close_connection()
 
 
-@pytest.mark.parametrize("mode", ["literal", "model", "model_unavailable", "invalid_order", "search_unavailable"])
+@pytest.mark.parametrize("mode", ["literal", "model", "model_unavailable", "invalid_order", "search_unavailable", "unknown_document"])
 def test_reranking_expands_only_authoritative_neighbor_lines(tmp_path, mode):
     db = SQLiteDB(tmp_path / 'source-ranking.db')
     sources = CharacterSourceRepository(db)
@@ -307,6 +307,8 @@ def test_reranking_expands_only_authoritative_neighbor_lines(tmp_path, mode):
             async def candidates(self, scope, query, vector, *, limit, source_titles):
                 if mode == "search_unavailable":
                     raise httpx.ConnectError("fixture service unreachable")
+                if mode == "unknown_document":
+                    return [{**anchor, "source_id": "missing"}]
                 return [{**c, 'content': '伪造索引内容'} for c in (unrelated, anchor)]
 
         called = []
@@ -331,7 +333,7 @@ def test_reranking_expands_only_authoritative_neighbor_lines(tmp_path, mode):
             with pytest.raises(SourceFailure):
                 asyncio.run(chat.generate('owner', session['id'], revision=1, request_id='offline', message=request.message))
             pending = chat.generations.pending('owner', session['id'])
-            expected = "source_search_failed" if mode == "search_unavailable" else "source_rerank_failed"
+            expected = "source_search_failed" if mode in {"search_unavailable", "unknown_document"} else "source_rerank_failed"
             assert pending["error_code"] == expected and pending["body"]["message"] == request.message
             assert not chats.turns('owner', session['id'])
             return
