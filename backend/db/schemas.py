@@ -249,18 +249,6 @@ class KnowledgeSearchRequest(BaseModel):
     knowledgeBaseName: str | None = None  # 按知识库名称过滤检索结果
 
 
-class KnowledgeSearchResult(BaseModel):
-    """知识库搜索结果"""
-
-    documentId: int
-    documentTitle: str
-    # 多数检索分支（evidence/keyword/empty）不返回 chunkId，仅部分向量路径可能携带
-    chunkId: int | None = None
-    chunkIndex: int
-    content: str
-    score: float
-
-
 # ============================================
 # 用户认证模型
 # ============================================
@@ -317,18 +305,6 @@ class SaveDialoguesRequest(BaseModel):
     scene_stats: dict[str, int] | None = None
 
 
-class SavedDialoguesListItem(BaseModel):
-    """已保存对话列表项（不含完整数据）"""
-
-    id: int
-    name: str
-    character_desc: str
-    style: str | None = None
-    dialogue_count: int
-    created_at: str
-    updated_at: str
-
-
 # ============================================
 # 对话生成模型
 # ============================================
@@ -353,19 +329,6 @@ class DialogueGenerateRequest(BaseModel):
 # ============================================
 # 研究与评估模型（LLM Research Enhancement Roadmap）
 # ============================================
-
-
-class GoldPromptSchema(BaseModel):
-    """Gold 评估集单条提示词"""
-
-    id: str
-    prompt: str
-    expected_behavior: str = ""
-    category: str = "persona"
-    tags: list[str] = Field(default_factory=list)
-    persona: str | None = None
-    expected_refs: list[str] | None = None
-    split: str = "eval"
 
 
 class EvalRunRequest(BaseModel):
