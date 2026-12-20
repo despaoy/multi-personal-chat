@@ -153,6 +153,72 @@ def test_rephrasing_a_dated_event_does_not_create_a_second_reminder(proactive, m
     assert choice["id"] == "different-reminder"
 
 
+@pytest.mark.parametrize("manual_first", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dated_event_is_not_sent_twice_across_manual_and_candidate(proactive, monkeypatch, manual_first, legacy):
+    repo, session = proactive
+    sid = session["id"]
+    created = "2026-11-20T17:00:00+00:00"
+    now = datetime.fromisoformat(created).timestamp()
+    monkeypatch.setattr("repositories.character_chat.timestamp", lambda: created)
+    monkeypatch.setattr("repositories.character_chat_proactive.time", lambda: now)
+    repo.set_policy("owner", sid, 0, **policy(quiet_start=None, quiet_end=None))
+    topic = "我2026年11月25日参加面试" if legacy else "我11月25日参加面试"
+    turn = repo.chats.commit_turn(session, "mention", topic, "加油", "fixture")
+    candidate, = repo.candidates("owner", sid)
+    due = candidate["suggested_at"]
+
+    def schedule(manual):
+        return repo.schedule("owner", sid, 1, "manual" if manual else "candidate", "event", topic,
+                             due + 3600 if manual else due, source_turn_id=None if manual else turn["id"], now=now)
+
+    first = schedule(manual_first)
+    if legacy:
+        repo.db.execute_sql("UPDATE character_chat_proactive_jobs SET event_key=NULL")
+    assert repo.candidates("owner", sid) == []
+    assert schedule(manual_first)["id"] == first["id"]
+    with pytest.raises(ValueError, match="已安排|已有安排"):
+        schedule(not manual_first)
+    assert repo.deliver_due(now=due + 3600) == 1
+    assert repo.deliver_due(now=due + 90000) == 0
+
+
+@pytest.mark.parametrize("topic", ["我明天参加面试", "我1月1日参加面试", "我12月1日或2日参加面试"])
+def test_manual_reminders_do_not_guess_missing_calendar_identity(proactive, monkeypatch, topic):
+    repo, session = proactive
+    sid = session["id"]
+    created = "2026-11-20T17:00:00+00:00"
+    now = datetime.fromisoformat(created).timestamp()
+    monkeypatch.setattr("repositories.character_chat.timestamp", lambda: created)
+    monkeypatch.setattr("repositories.character_chat_proactive.time", lambda: now)
+    repo.set_policy("owner", sid, 0, **policy())
+    repo.chats.commit_turn(session, "mention", topic, "加油", "fixture")
+    for i in range(2):
+        repo.schedule("owner", sid, 1, f"manual-{i}", "event", topic, now + 3600 * (i + 1), now=now)
+    candidate, = repo.candidates("owner", sid)
+    assert candidate["topic"] == topic
+
+
+def test_cross_entry_deduplication_does_not_merge_distinct_manual_schedules(proactive, monkeypatch):
+    repo, session = proactive
+    sid = session["id"]
+    created = "2026-12-31T17:00:00+00:00"  # Already January in the policy timezone.
+    now = datetime.fromisoformat(created).timestamp()
+    monkeypatch.setattr("repositories.character_chat.timestamp", lambda: created)
+    monkeypatch.setattr("repositories.character_chat_proactive.time", lambda: now)
+    repo.set_policy("owner", sid, 0, **policy())
+    topic = "我1月2日有甲公司的面试"
+    turn = repo.chats.commit_turn(session, "mention", topic, "加油", "fixture")
+    other = "我1月2日有乙公司的面试"
+    for i in range(2):
+        repo.schedule("owner", sid, 1, f"manual-{i}", "event", other, now + 3600 * (i + 1), now=now)
+    candidate, = repo.candidates("owner", sid)
+    assert candidate["topic"] == topic
+    repo.schedule("owner", sid, 1, "candidate", "event", topic, candidate["suggested_at"], source_turn_id=turn["id"], now=now)
+    with pytest.raises(ValueError, match="已有安排"):
+        repo.schedule("owner", sid, 1, "duplicate", "event", topic, now + 1800, now=now)
+
+
 def test_edit_cancels_sourced_pending_job(proactive):
     repo, session = proactive
     owner, identity = "owner", session["id"]

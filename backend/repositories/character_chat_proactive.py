@@ -82,18 +82,24 @@ class CharacterChatProactiveRepository:
         rows = self.db.execute_sql(
             "SELECT j.source_turn_id,j.kind,j.topic,j.event_key,t.created_at FROM character_chat_proactive_jobs j "
             "LEFT JOIN character_chat_turns t ON t.id=j.source_turn_id AND t.session_id=j.session_id "
-            "WHERE j.session_id=:session AND j.source_turn_id IS NOT NULL AND j.status IN ('pending','failed','sent')",
+            "WHERE j.session_id=:session AND (j.source_turn_id IS NOT NULL OR j.kind='event') "
+            "AND j.status IN ('pending','failed','sent')",
             {"session": session_id},
         )
-        quotes, events = set(), set()
+        quotes, events, manual = set(), {}, set()
         for row in rows:
-            quotes.add((row["source_turn_id"], row["kind"], row["topic"]))
             key = row["event_key"]
+            if row["source_turn_id"] is None:
+                key = key or dated_event_key(row["topic"], None, timezone, calendar_only=True)
+                if key is not None:
+                    manual.add((key, row["topic"]))
+                continue
+            quotes.add((row["source_turn_id"], row["kind"], row["topic"]))
             if key is None and row["kind"] == "event" and row["created_at"]:
                 key = dated_event_key(row["topic"], row["created_at"], timezone)
             if key is not None:
-                events.add(key)
-        return quotes, events
+                events.setdefault(key, set()).add(row["topic"])
+        return quotes, events, manual
 
     def candidates(self, owner, session_id):
         if not self._supports_outreach(owner, session_id):
@@ -101,12 +107,13 @@ class CharacterChatProactiveRepository:
         policy = self._policy(session_id)
         if not policy["enabled"]:
             return []
-        used_quotes, used_events = self._used_candidates(session_id, policy["timezone"])
+        used_quotes, used_events, manual = self._used_candidates(session_id, policy["timezone"])
         return [
             {key: value for key, value in item.items() if key != "event_key"}
             for item in self._candidates(session_id, policy["timezone"], time())
             if (item["source_turn_id"], item["kind"], item["topic"]) not in used_quotes
             and item["event_key"] not in used_events
+            and (item["event_key"], item["topic"]) not in manual
         ][:8]
 
     @staticmethod
@@ -235,20 +242,31 @@ class CharacterChatProactiveRepository:
             return saved
         if not now <= due_at <= now + 366 * 86400 or kind not in (*_TEXT, "fiction") or not topic.strip():
             raise ValueError("请填写有效话题和未来一年内的提醒时间")
-        params["event_key"] = None
+        event_key = None
         if source_turn_id is not None:
             candidate = next((item for item in self._candidates(session_id, policy["timezone"], now)
                               if (item["source_turn_id"], item["kind"], item["topic"]) == (source_turn_id, kind, topic)), None)
             if candidate is None:
                 raise ValueError("候选话题已过期，请重新读取当前对话")
             event_key = candidate["event_key"]
-            if event_key is not None:
-                _, used_events = self._used_candidates(session_id, policy["timezone"])
-                if event_key in used_events:
-                    if saved := existing():
-                        return saved
-                    raise ValueError("该事件已有安排")
-            params["event_key"] = event_key
+        elif kind == "event":
+            event_key = dated_event_key(topic, datetime.fromtimestamp(now, UTC).isoformat(), policy["timezone"],
+                                        calendar_only=True)
+        if event_key is not None:
+            _, used_events, manual = self._used_candidates(session_id, policy["timezone"])
+            if source_turn_id is None:
+                duplicate = topic in used_events.get(event_key, ())
+            else:
+                duplicate = event_key in used_events or (event_key, topic) in manual
+            if duplicate:
+                if saved := existing():
+                    return saved
+                raise ValueError("该事件已有安排")
+        params["event_key"] = event_key
+        # Recheck after taking the session lock. Two manual schedules may
+        # intentionally repeat; crossing entry points requires the same text.
+        event_match = ("source_turn_id IS NOT NULL AND topic=:topic" if source_turn_id is None
+                       else "source_turn_id IS NOT NULL OR topic=:topic")
         self.db.revision_transaction([
             self._session_guard(session),
             ("UPDATE character_chat_proactive_policies SET revision=revision "
@@ -259,7 +277,8 @@ class CharacterChatProactiveRepository:
              "WHERE (SELECT COUNT(*) FROM character_chat_proactive_jobs WHERE session_id=:session AND status IN ('pending','failed'))<20 "
              "AND NOT EXISTS (SELECT 1 FROM character_chat_proactive_jobs WHERE session_id=:session "
              "AND kind=:kind AND status IN ('pending','failed','sent') "
-             "AND (event_key=:event_key OR (topic=:topic AND (due_at=:due OR source_turn_id=CAST(:source AS TEXT))))) "
+             f"AND ((event_key=:event_key AND ({event_match})) "
+             "OR (topic=:topic AND (due_at=:due OR source_turn_id=CAST(:source AS TEXT))))) "
              "ON CONFLICT (session_id,id) DO NOTHING", params, None),
         ])
         if saved := existing():

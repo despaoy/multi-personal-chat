@@ -26,8 +26,7 @@ _WEEKDAYS = {day: position for position, day in enumerate("一二三四五六日
 _WEEKDAYS["天"] = _WEEKDAYS["日"]
 
 
-def _event_day(quote, created_at, timezone):
-    local = datetime.fromisoformat(created_at).astimezone(ZoneInfo(timezone))
+def _event_day(quote, created_at, timezone, *, calendar_only=False):
     hints = list(_DATE_HINT.finditer(quote))
     if len(hints) != 1:
         return None
@@ -35,8 +34,15 @@ def _event_day(quote, created_at, timezone):
     if _ANOTHER_DAY.match(quote, hint.end()):
         return None
     try:
+        # Manual schedules have no source turn. A full date stands alone;
+        # only a new schedule has a reference year for a written month/day.
+        if calendar_only and not (hint["year"] or (created_at and hint["month_only"])):
+            return None
+        local = datetime.fromisoformat(created_at).astimezone(ZoneInfo(timezone)) if created_at else None
         if hint["year"]:
             day = date(int(hint["year"]), int(hint["month"]), int(hint["day"]))
+            if calendar_only:
+                return day
         elif hint["month_only"] and not re.search(r"明年|后年", quote):
             day = date(local.year, int(hint["month_only"]), int(hint["day_only"]))
         elif hint["week"]:
@@ -57,9 +63,10 @@ def _event_key(events, day):
     return f"{next(iter(events))}:{day.isoformat()}" if day is not None and len(events) == 1 else None
 
 
-def dated_event_key(quote, created_at, timezone):
-    """Recover the same identity from a saved source quote on older jobs."""
-    return _event_key(set(_EVENT.findall(quote)), _event_day(quote, created_at, timezone))
+def dated_event_key(quote, created_at, timezone, *, calendar_only=False):
+    """Use the event date in the topic, never the chosen reminder time."""
+    day = _event_day(quote, created_at, timezone, calendar_only=calendar_only)
+    return _event_key(set(_EVENT.findall(quote)), day)
 
 
 def outreach_candidates(turns, timezone, now):
