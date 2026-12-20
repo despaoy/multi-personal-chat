@@ -2,6 +2,7 @@
 
 import asyncio
 from hashlib import sha256
+from itertools import zip_longest
 from threading import BoundedSemaphore
 
 from knowledge.retrieval_core.tokenization import segment
@@ -42,11 +43,11 @@ def rerank_source_model(query, documents):
         _model_slots.release()
 
 
-async def rank_source_candidates(query, documents, *, rerank=None, timeout=None):
+async def rank_source_candidates(query, documents, *, rerank=None, timeout=None, lexical_ranks=None):
     if not documents:
         return []
     if rerank is None:
-        return await asyncio.to_thread(rank_verified_sources, query, documents)
+        return await asyncio.to_thread(rank_verified_sources, query, documents, lexical_ranks=lexical_ranks)
     try:
         async with asyncio.timeout(timeout):
             return await asyncio.to_thread(rank_verified_sources, query, documents, rerank=rerank)
@@ -58,7 +59,7 @@ async def rank_source_candidates(query, documents, *, rerank=None, timeout=None)
         raise SourceFailure("source_rerank_failed") from exc
 
 
-def rank_verified_sources(query, documents, *, rerank=None):
+def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
     if rerank is not None:
         ranked = rerank(query, [dict(document) for document in documents])
         by_id = {document["id"]: document for document in documents}
@@ -75,12 +76,17 @@ def rank_verified_sources(query, documents, *, rerank=None):
         title = document["title"].casefold()
         return sum(term in body for term in terms) + sum(term in title for term in terms)
 
-    # Literal matches can refine the hybrid order, but a paraphrased passage
-    # may have no overlapping words. Keep both rankings in the evidence window.
+    # Keep paraphrases from hybrid search. For a named chapter, also retain
+    # direct scene matches that were absent from the vector results.
     literal = sorted(documents, key=coverage, reverse=True)
+    scene = []
+    if lexical_ranks:
+        scene = sorted((d for d in documents if d["id"] in lexical_ranks), key=lambda d: lexical_ranks[d["id"]])
     selected = {}
-    for literal_hit, hybrid_hit in zip(literal, documents):
-        for hit in (literal_hit, hybrid_hit):
+    for group in zip_longest(literal, documents, scene):
+        for hit in group:
+            if hit is None:
+                continue
             selected.setdefault(hit["id"], hit)
             if len(selected) == SOURCE_EVIDENCE_LIMIT:
                 return list(selected.values())

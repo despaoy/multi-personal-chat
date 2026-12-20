@@ -42,6 +42,10 @@ def test_disabled_reranker_keeps_hybrid_hit_when_literal_matches_fill_evidence_w
     ranked = asyncio.run(rank_source_candidates("灯具还亮着吗？", [passage, *matches]))
     assert ranked[0] == matches[0] and passage in ranked
     assert len({doc["id"] for doc in ranked}) == len(ranked) == SOURCE_EVIDENCE_LIMIT
+    scene = {"id": "scene", "title": "夜航", "content": "他吹灭了灯芯。"}
+    ranked = asyncio.run(rank_source_candidates("《夜航》灯具还亮着吗？", [passage, *matches, scene],
+                                                lexical_ranks={"scene": 1}))
+    assert ranked[:3] == [matches[0], passage, scene]
 
 
 def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage(tmp_path):
@@ -66,7 +70,7 @@ def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage
             index = 'test-index'
             dimension = 3
 
-            async def candidates(self, scope, query, vector, *, limit):
+            async def candidates(self, scope, query, vector, *, limit, source_titles):
                 return candidates
 
         seen = []
@@ -190,7 +194,8 @@ def test_source_lookup_reaches_prompt_and_commits_only_live_authority(tmp_path, 
             index = 'test-index'
             dimension = 3
 
-            async def candidates(self, scope, query, vector, *, limit):
+            async def candidates(self, scope, query, vector, *, limit, source_titles):
+                assert source_titles == ['第一章']
                 assert scope.owner_id == 'owner' and scope.corpus_revision == corpus['id']
                 assert limit > 8
                 return [{**candidate, 'embedding_identity': identity, 'content': '索引里的伪造原文'}]
@@ -299,7 +304,7 @@ def test_reranking_expands_only_authoritative_neighbor_lines(tmp_path, mode):
             index = 'test-index'
             dimension = 3
 
-            async def candidates(self, scope, query, vector, *, limit):
+            async def candidates(self, scope, query, vector, *, limit, source_titles):
                 if mode == "search_unavailable":
                     raise httpx.ConnectError("fixture service unreachable")
                 return [{**c, 'content': '伪造索引内容'} for c in (unrelated, anchor)]

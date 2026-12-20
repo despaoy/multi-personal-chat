@@ -28,6 +28,20 @@ class CharacterSearchScope:
         return values
 
 
+def _lexical_query(query, source_titles):
+    # A chapter name is shared by all its chunks. Score the scene separately
+    # while allowing a title match alone for short follow-ups.
+    names = re.findall(r'《([^《》]+)》', query)
+    if len(names) == 1 and sum(names[0] in title for title in source_titles) == 1:
+        text = query.replace(f'《{names[0]}》', '').strip()
+        if any(char.isalnum() for char in text):
+            return {
+                'should': [{'match': {'content': text}}, {'match_phrase': {'title': names[0]}}],
+                'minimum_should_match': 1,
+            }
+    return {'must': [{'multi_match': {'query': query, 'fields': ['title^2', 'content']}}]}
+
+
 def index_definition(dimension):
     if type(dimension) is not int or not 1 <= dimension <= 16000:
         raise ValueError('Invalid embedding dimension')
@@ -118,7 +132,7 @@ class CharacterSearchIndex:
                     raise RuntimeError('Source indexing item was not acknowledged')
         return len(documents)
 
-    async def candidates(self, scope, query, vector, *, limit=8, candidate_count=40):
+    async def candidates(self, scope, query, vector, *, limit=8, candidate_count=40, source_titles=()):
         fields = scope.fields()
         if not isinstance(query, str) or not query.strip() or len(query) > 8000:
             raise ValueError('Invalid source query')
@@ -129,8 +143,9 @@ class CharacterSearchIndex:
         if not any(x != 0 for x in vector):
             raise ValueError('Zero source query vector')
         filters = [{'term': {key: value}} for key, value in fields.items()]
+        lexical = _lexical_query(query, source_titles)
         queries = [
-            {'bool': {'filter': filters, 'must': [{'multi_match': {'query': query, 'fields': ['title^2', 'content']}}]}},
+            {'bool': {'filter': filters, **lexical}},
             {'knn': {'embedding': {'vector': vector, 'k': candidate_count, 'filter': {'bool': {'filter': filters}}}}},
         ]
 
@@ -171,4 +186,7 @@ class CharacterSearchIndex:
                     raise ValueError('Source candidate changed between retrieval channels')
                 records[identity] = record
                 scores[identity] = scores.get(identity, 0) + 1 / (60 + position)
+        if 'should' in lexical:
+            for position, hit in enumerate(ranked[0], 1):
+                records[hit['_source']['chunk_id']]['lexical_rank'] = position
         return [dict(records[key], fusion_score=scores[key]) for key in sorted(records, key=lambda key: (-scores[key], key))[:limit]]

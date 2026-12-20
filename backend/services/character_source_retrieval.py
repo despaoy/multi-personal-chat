@@ -85,11 +85,14 @@ async def retrieve_source_context(request, session, *, database, index, provider
         validated = await asyncio.to_thread(validate, initial=True)
         if validated is None:
             return _revoked(request)
-        _, identity = validated
+        edition, identity = validated
         vector = await asyncio.to_thread(provider.embed_query, request.message)
         vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
         scope = CharacterSearchScope(owner, session['character_id'], session['character_revision'], corpus_id, identity)
-        candidates = await index.candidates(scope, request.message, vector, limit=SOURCE_CANDIDATE_LIMIT)
+        candidates = await index.candidates(
+            scope, request.message, vector, limit=SOURCE_CANDIDATE_LIMIT,
+            source_titles=[source['title'] for source in edition['sources']],
+        )
         documents = await asyncio.to_thread(repo.verify_candidates, owner, session['character_id'],
                                             session['character_revision'], corpus_id, candidates)
     except SourceIndexNotReadyError as exc:
@@ -99,7 +102,9 @@ async def retrieve_source_context(request, session, *, database, index, provider
         raise
     except Exception as exc:
         raise SourceFailure("source_search_failed") from exc
-    ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout)
+    lexical_ranks = {hit['chunk_id']: hit['lexical_rank'] for hit in candidates if 'lexical_rank' in hit}
+    ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout,
+                                          lexical_ranks=lexical_ranks)
     corpus, _ = await asyncio.to_thread(validate)
     documents = await asyncio.to_thread(_source_passages, ranked, documents, corpus, prior_passage_id)
     packets = document_evidence_packets(documents)

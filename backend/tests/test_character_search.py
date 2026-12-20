@@ -35,6 +35,39 @@ async def test_hybrid_search_filters_both_channels_and_returns_metadata_only():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('question, scene', [
+    ('《夜航》小满把信交给谁？', '小满把信交给谁？'),
+    ('《夜航》呢？', '呢？'),
+    ('《夜航》？', None),
+    ('《未收录》小满把信交给谁？', None),
+    ('《夜航》和《晨曲》有什么不同？', None),
+    ('《短篇集》小满是谁？', None),
+])
+async def test_only_a_unique_bound_title_separates_scene_from_title(question, scene):
+    def respond(request):
+        query = json.loads(request.content)['query']
+        if 'knn' in query:
+            hits = [hit('other'), hit('both')]
+        else:
+            lexical = query['bool']
+            assert lexical['filter'] == [{'term': {k: v}} for k, v in SCOPE.fields().items()]
+            if scene:
+                assert lexical['should'] == [{'match': {'content': scene}}, {'match_phrase': {'title': '夜航'}}]
+                assert lexical['minimum_should_match'] == 1 and 'must' not in lexical
+            else:
+                assert lexical['must'][0]['multi_match']['query'] == question
+            hits = [hit('scene'), hit('both')]
+        return httpx.Response(200, json={'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits}})
+
+    async with httpx.AsyncClient(base_url='http://localhost:9200', transport=httpx.MockTransport(respond)) as client:
+        results = await CharacterSearchIndex(client, 'test', 3).candidates(
+            SCOPE, question, [1, 0, 0], source_titles=['短篇集·夜航', '短篇集·晨曲'])
+    assert results[0]['chunk_id'] == 'both'
+    ranks = {r['chunk_id']: r['lexical_rank'] for r in results if 'lexical_rank' in r}
+    assert ranks == ({'scene': 1, 'both': 2} if scene else {})
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('failure', ['scope', 'duplicate', 'partial', 'timeout', 'lines', 'digest'])
 async def test_bad_or_partial_search_results_fail_closed(failure):
     def respond(request):
