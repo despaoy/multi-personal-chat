@@ -47,7 +47,7 @@ def _prompt_record(record):
             if key not in {"id", "source_session_id", "source_request_id", "source_turn_id"}}
 
 
-def _branch_premise_for_prompt(session):
+def _branch_premise_for_prompt(session, branch_edits):
     """Place current manual choices after the premises they superseded."""
     relationship = session["state"]["relationship"]
     premise = session["hypothesis"]
@@ -57,6 +57,10 @@ def _branch_premise_for_prompt(session):
     for field, label in (("stage", "关系阶段"), ("summary", "相处关系")):
         if field not in relationship:
             continue
+        change = f"\n随后用户手动调整了{label}：{relationship[field]}"
+        if field in branch_edits:
+            edits.append((len(premise), change))
+            continue
         active_premise = premise
         for turn in reversed(session["baseline"]["history"]):
             previous = (turn.get("state_after") or {}).get("relationship")
@@ -64,7 +68,7 @@ def _branch_premise_for_prompt(session):
                 break
             if previous.get(field) != relationship.get(field):
                 if premise.startswith(active_premise):
-                    edits.append((len(active_premise), f"\n随后用户手动调整了{label}：{relationship[field]}"))
+                    edits.append((len(active_premise), change))
                 break
             active_premise = turn.get("hypothesis", "")
     for offset, change in sorted(edits, reverse=True):
@@ -85,7 +89,7 @@ def _dialogue_dates(turns, today):
     return dates if any(day != today for day in dates.values()) else {}
 
 
-def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None):
+def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=()):
     inherited = session["baseline"]["history"]
     retained = [*inherited, *turns]
     revision = session.get("character_revision")
@@ -276,7 +280,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     reference = {
         "relationship": _prompt_record(relationship),
         "memories": [_prompt_record(item) for item in confirmed_memories],
-        "branch_hypothesis": _branch_premise_for_prompt(session),
+        "branch_hypothesis": _branch_premise_for_prompt(session, branch_edits),
         **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
     }
     required = {i for i, segment in enumerate(summaries)
@@ -403,7 +407,10 @@ class CharacterChatService:
         outreach = None
         if self.proactive_history and not replace_turn_id and session["mode"] != "branch":
             outreach = await asyncio.to_thread(self.proactive_history, session["owner_user_id"], session["id"])
-        request = prepare_request(session, turns, message, memories, proactive_messages=outreach)
+        branch_edits = ()
+        if session["mode"] == "branch" and session["hypothesis"] and session["state"]["relationship"].get("origin") == "user":
+            branch_edits = await asyncio.to_thread(self.repository.branch_relationship_edits, session, turns)
+        request = prepare_request(session, turns, message, memories, proactive_messages=outreach, branch_edits=branch_edits)
         if self.background or self.enrich:
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
         if self.sources:

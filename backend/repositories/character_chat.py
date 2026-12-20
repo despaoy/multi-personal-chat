@@ -306,6 +306,34 @@ class CharacterChatRepository:
             raise RevisionConflictError()
         return session, rows[0]["latest_id"]
 
+    def branch_relationship_edits(self, session, turns):
+        """Walk only the checkpoints preceding manual edits on this active path."""
+        current = session["state"]["relationship"]
+        anchor = current.get("source_turn_id")
+        changed = set()
+        for index in range(len(turns) - 1, -1, -1):
+            if not anchor or len(changed) == 2:
+                break
+            if turns[index]["id"] != anchor:
+                continue
+            if index == 0:
+                previous = session["baseline"]["state"]["relationship"]
+            else:
+                rows = self.database.execute_sql(
+                    "SELECT t.state_after_json FROM character_chat_turns t "
+                    "JOIN character_chat_sessions s ON s.id=t.session_id "
+                    "WHERE s.id=:session AND s.owner_user_id=:owner AND s.revision=:revision "
+                    "AND t.id=:turn AND t.active=1",
+                    {"owner": session["owner_user_id"], "session": session["id"],
+                     "revision": session["revision"], "turn": turns[index - 1]["id"]},
+                )
+                if not rows:
+                    raise RevisionConflictError()
+                previous = json.loads(rows[0]["state_after_json"])["relationship"]
+            changed.update(key for key in ("stage", "summary") if previous.get(key) != current.get(key))
+            anchor = previous.get("source_turn_id") if previous.get("origin") == "user" else None
+        return changed
+
     def continuation_preview(self, owner, session_id):
         from repositories.character_sources import CharacterSourceRepository
 

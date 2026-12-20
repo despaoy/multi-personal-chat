@@ -87,6 +87,47 @@ def test_branch_prompt_orders_manual_change_before_child_premise(tmp_path):
         db.close_connection()
 
 
+@pytest.mark.parametrize("restore", [True, False])
+def test_branch_restored_name_survives_tone_edit_but_not_rewriting_its_turn(tmp_path, restore):
+    db = SQLiteDB(tmp_path / "restored-name.db")
+    try:
+        repo = CharacterChatRepository(db)
+        role = repo.characters.create("1", CharacterSettings(name="迟禾", persona="谨慎", greeting="你好"))
+        root = repo.create("1", role["id"], "初识")
+        root = repo.update_relationship("1", root["id"], 1, "familiar", "叫我紫衣")
+        pivot = repo.commit_turn(root, "start", "你好", "请坐", "fixture")
+        branch = repo.create("1", role["id"], "改称", source_session_id=root["id"],
+                             source_revision=root["revision"] + 1, source_turn_id=pivot["id"], hypothesis="陌生人，叫我青竹")
+        sid = branch["id"]
+        repo.commit_turn(branch, "one", "开窗", "好", "fixture")
+        branch = repo.get("1", sid)
+        if restore:
+            branch = repo.update_relationship("1", sid, branch["revision"], "familiar", "叫我小兰")
+        turn = repo.commit_turn(branch, "two", "下雨了", "嗯", "fixture")
+        branch = repo.get("1", sid)
+        if restore:
+            branch = repo.update_relationship("1", sid, branch["revision"], "familiar", "叫我紫衣")
+        repo.commit_turn(branch, "three", "关窗", "好", "fixture")
+        branch = repo.update_relationship("1", sid, branch["revision"] + 1, "familiar", "叫我紫衣",
+                                          RelationshipDimensions(tone="restrained"))
+        premises = []
+
+        async def complete(request, *_):
+            premises.append(json.loads(request.character_context.conversation_reference_context)["branch_hypothesis"])
+            return "好", "test"
+
+        chat = CharacterChatService(db, complete)
+        asyncio.run(chat.generate("1", sid, revision=branch["revision"], request_id="ask", message="现在怎么叫我？"))
+        asyncio.run(chat.generate("1", sid, revision=branch["revision"] + 1, request_id="edit",
+                                  message="天晴了", replace_turn_id=turn["id"]))
+        assert ("紫衣" in premises[0]) is restore
+        assert ("小兰" in premises[1]) is restore
+        assert "小兰" not in premises[0] and "紫衣" not in premises[1]
+        assert all("关系阶段" not in premise and premise.startswith("陌生人，叫我青竹") for premise in premises)
+    finally:
+        db.close_connection()
+
+
 @pytest.fixture
 def proposal(monkeypatch):
     monkeypatch.setenv("RELATIONSHIP_LLM_ENABLED", "true")
