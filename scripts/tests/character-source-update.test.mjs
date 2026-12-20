@@ -1065,6 +1065,24 @@ test('another tab cannot silently replace the exported settings or the editor dr
   } finally { await unmount(h.renderer); }
 });
 
+test('source indexing warning counts Unicode characters and reports the original draft line', async () => {
+  const h = await page();
+  try {
+    await click(h.renderer, '查看或作为新版起点');
+    const body = () => h.renderer.root.findByProps({ id: 'source-body-a' });
+    const full = '字'.repeat(1499) + '🌙';
+    await change(body(), full);
+    assert.doesNotMatch(text(h.renderer.root), /索引会失败/);
+    const draft = '\n第一段\r\n' + full + '。';
+    await change(body(), draft);
+    assert.match(text(h.renderer.root), /资料 1 的第 3 行超过 1500 个字符/);
+    assert.equal(body().props.value, draft);
+    await change(body(), full + '\n下一段');
+    assert.doesNotMatch(text(h.renderer.root), /索引会失败/);
+    assert.equal(h.calls.publish, 0);
+  } finally { await unmount(h.renderer); }
+});
+
 test('read-only loaded sources are clean; cancel update preserves loaded content', async () => {
   const h = await page(); await click(h.renderer, '查看或作为新版起点');
   await click(h.renderer, '检查并预览'); assert.equal(h.confirmations(), 0);

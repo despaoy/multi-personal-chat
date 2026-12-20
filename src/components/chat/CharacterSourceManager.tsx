@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,6 +10,21 @@ import type { CharacterLibraryRecord, CharacterOriginalSource, CharacterSourceEd
 
 const processingLabels = { pending: '等待处理', submitted: '处理中', completed: '处理完成', failed: '处理失败' };
 
+// Match CharacterSourceRepository.chunks: Python splitlines and Unicode code points.
+const SOURCE_LINE_LIMIT = 1500;
+const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/u;
+function firstLongLine(sources: CharacterOriginalSource[]) {
+  for (const [index, source] of sources.entries()) {
+    if (source.content.length <= SOURCE_LINE_LIMIT) continue;
+    const lines = source.content.trim().split(LINE_BREAK);
+    const line = lines.findIndex(text => text.length > SOURCE_LINE_LIMIT && Array.from(text).length > SOURCE_LINE_LIMIT);
+    if (line >= 0) {
+      const leading = source.content.slice(0, source.content.length - source.content.trimStart().length);
+      return { index, line: line + leading.split(LINE_BREAK).length };
+    }
+  }
+}
+
 export function CharacterSourceManager({ character, disabled, draft, onDraftChange, acquire, release, onSaved }: {
   character: CharacterLibraryRecord; disabled: boolean;
   draft: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] };
@@ -18,6 +33,7 @@ export function CharacterSourceManager({ character, disabled, draft, onDraftChan
 }) {
   const [editions, setEditions] = useState<CharacterSourceEditionSummary[]>([]);
   const sources = draft.sources;
+  const longLine = useMemo(() => firstLongLine(sources), [sources]);
   const dirty = JSON.stringify(sources) !== JSON.stringify(draft.baseline);
   const flight = useRef(false);
   function setSources(value: CharacterOriginalSource[] | ((previous: CharacterOriginalSource[]) => CharacterOriginalSource[])) {
@@ -122,10 +138,13 @@ export function CharacterSourceManager({ character, disabled, draft, onDraftChan
         {sources.map((source, index) => <div key={source.id} className="space-y-2 rounded border p-3">
           <Label htmlFor={`source-title-${source.id}`}>资料 {index + 1} 标题</Label>
           <Input id={`source-title-${source.id}`} required maxLength={300} value={source.title} onChange={event => edit(index, 'title', event.target.value)} />
-          <Label htmlFor={`source-body-${source.id}`}>原文（按段落换行）</Label>
+          <Label htmlFor={`source-body-${source.id}`}>原文（按段落换行，每行最多 {SOURCE_LINE_LIMIT} 个字符）</Label>
           <textarea id={`source-body-${source.id}`} required rows={8} maxLength={200000} value={source.content} onChange={event => edit(index, 'content', event.target.value)} className="w-full rounded-md border bg-background p-3 text-sm" />
           <Button type="button" variant="outline" onClick={() => setSources(previous => previous.filter((_, i) => i !== index))}>从草稿移除此篇</Button>
         </div>)}
+        {longLine && <p role="alert" className="text-sm text-destructive">
+          资料 {longLine.index + 1} 的第 {longLine.line} 行超过 {SOURCE_LINE_LIMIT} 个字符，发布后索引会失败，新会话将无法使用该版资料。请在原文中换行后再发布。
+        </p>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={sources.length >= 100} onClick={() => setSources(previous => [...previous, { id: createClientId(), title: '', content: '' }])}>添加一篇资料</Button>
           <Button type="submit" disabled={!sources.length}>发布完整资料集为新版</Button>
