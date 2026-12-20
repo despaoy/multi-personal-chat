@@ -89,6 +89,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     summaries = valid_summaries(session["state"], retained)
     covered = {source["turn_id"] for segment in summaries for source in segment["sources"]}
     recent = {turn["id"] for turn in retained[-RECENT_TURNS:]}
+    foldable = covered - recent
     settings = session["character"]["settings"]
     persona = f"扮演以下角色，以人物的立场自然回应。角色名：{settings['name']}\n{settings['persona']}"
     today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
@@ -222,7 +223,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     folded_sources = {}
     greeting = {"role": "assistant", "content": settings["greeting"]}
     history = [] if mixed_settings else [greeting]
-    complete_history = list(history) if covered - recent else None
+    complete_history = list(history) if foldable else None
     folded_offsets = []
     non_restorable = set()
     dialogue_turns = []
@@ -240,7 +241,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         date_prefix = f"【对话日期 {dates[turn['id']]}】" if turn["id"] in dates else ""
         pair = ({"role": "user", "content": date_prefix + prefix + turn["message"]},
                 {"role": "assistant", "content": prefix + turn["reply"]})
-        folded = turn["id"] in covered and turn["id"] not in recent
+        folded = turn["id"] in foldable
         allowed = turn["id"] not in excluded and (
             index >= len(inherited) or (revision is not None and turn_revision == revision and not mixed_settings)
         )
@@ -325,7 +326,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
         review_citations_against_question=bool(session.get("source_corpus_id")),
         complete_history=tuple(complete_history or ()),
-        folded_turn_offsets=tuple(folded_offsets) if complete_history else (),
+        folded_turn_offsets=tuple(folded_offsets),
         with_summary_budget=with_summary_budget if folded_offsets else None,
     ))
 
