@@ -325,6 +325,47 @@ test('chat distinguishes a prior failure, a new explained failure and a committe
   }
 });
 
+test('a saved reply survives failed reads without turning the sent message back into a draft', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const session = { id: 'room', revision: 4 };
+  const turns = [];
+  const { useCharacterChatGeneration } = loader({
+    sendCharacterChat: async (_, body) => { turns.push(body); return body; },
+    getCharacterChat: async () => ({ session: { ...session, revision: 5 }, turns }),
+  })('src/hooks/useCharacterChatGeneration.ts');
+  let chat, renderer;
+  function Probe() {
+    const [snapshot, onPoll] = React.useState({ session, turns: [] });
+    chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll });
+    return null;
+  }
+  try {
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    await act(async () => chat.resetDraft('换个结尾', 'turn'));
+    await act(async () => assert.rejects(chat.send({
+      reload: async () => { throw new Error('offline'); },
+    }), /回复已保存.*刷新会话/));
+    assert.equal(chat.draft, '');
+    assert.equal(chat.editing, undefined);
+    assert.equal(chat.polling, true);
+    await act(async () => chat.setDraft('下一句'));
+    await act(async () => t.mock.timers.tick(1500));
+    assert.equal(chat.polling, false);
+    assert.equal(chat.draft, '下一句');
+    assert.equal(turns.length, 1);
+
+    await act(async () => assert.rejects(chat.send({
+      reload: async () => ({ session: { ...session, revision: 6 }, turns }),
+      refreshSessions: async () => { throw new TypeError('Failed to fetch'); },
+    }), /回复已保存.*会话列表刷新失败.*无需重发/));
+    assert.equal(chat.draft, '');
+    assert.equal(chat.polling, false);
+    assert.equal(turns.length, 2);
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('chat retains the draft but only reuses a request while polling confirms the same revision', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const initial = { session: { id: 'room', revision: 4 }, turns: [] };

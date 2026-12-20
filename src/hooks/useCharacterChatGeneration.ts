@@ -6,7 +6,7 @@ import { createClientId } from '@/lib/client-id';
 export type CharacterChatSnapshot = Awaited<ReturnType<typeof api.getCharacterChat>>;
 
 type PendingMessage = { sessionId: string; body: SendCharacterChatMessage };
-type Recovery = PendingMessage & { deadline: number; error: string; previousAttempt?: number };
+type Recovery = PendingMessage & { deadline: number; error: string; previousAttempt?: number; saved: boolean };
 const STATUS_READ_TIMEOUT_MS = 10_000;
 
 const generationErrors: Record<string, string> = {
@@ -37,6 +37,15 @@ function includesTurn(snapshot: CharacterChatSnapshot, requestId: string) {
 
 function sessionUnavailable(error: unknown) {
   return error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
+}
+
+async function refreshAfterSave(refresh: () => Promise<void>, list: '会话' | '共享') {
+  try {
+    await refresh();
+  } catch (cause) {
+    const action = list === '会话' ? '刷新会话' : '刷新共享列表';
+    throw new Error(`回复已保存，${list}列表刷新失败。请稍后点击“${action}”，无需重发。`, { cause });
+  }
 }
 
 export function useCharacterChatGeneration(
@@ -106,38 +115,44 @@ export function useCharacterChatGeneration(
     pending.current = { sessionId: session.id, body };
     setRecovery(null);
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
+    let saved = false;
     try {
       await api.sendCharacterChat(session.id, body);
-      await reloadSession();
+      // A successful POST returns a committed turn, even if the next read fails.
+      saved = true;
       resetDraft();
+      await reloadSession();
     } catch (error) {
-      // The server may have saved the reply before the connection failed.
+      if (saved && sessionUnavailable(error)) throw error;
+      let response: CharacterChatSnapshot | undefined;
       try {
-        const response = await reloadSession();
-        if (includesTurn(response, body.request_id)) {
-          resetDraft();
-          if (body.replace_turn_id) await refreshShared();
-          return;
-        }
-        // The recovery card already explains this failure. A prior attempt cannot explain a new transport error.
+        response = await reloadSession();
+      } catch (readError) {
+        if (sessionUnavailable(readError)) throw readError;
+      }
+      if (response && (saved || includesTurn(response, body.request_id))) {
+        if (!saved) resetDraft();
+        if (body.replace_turn_id) await refreshAfterSave(refreshShared, '共享');
+        return;
+      }
+      if (response) {
         if (generationFailure(stoppedAttempt(response, body, previousAttempt)?.error_code)) return;
         discardStaleRequest(response, body);
-      } catch (readError) {
-        if (sessionUnavailable(readError)) throw error;
       }
-      if (pending.current?.body === body && (!(error instanceof ApiRequestError) || error.status >= 500)) {
-        setRecovery({
-          sessionId: session.id, body, deadline: Date.now() + 60_000,
-          error: error instanceof Error ? error.message : String(error),
-          previousAttempt,
-        });
-      }
-      throw error;
+      if (!saved && (pending.current?.body !== body || (error instanceof ApiRequestError && error.status < 500))) throw error;
+      const failure = saved ? new Error('回复已保存，暂时无法读取会话。请刷新会话，无需重发。', { cause: error })
+        : error instanceof TypeError ? new Error('发送连接中断，暂时无法确认是否保存。请刷新会话核对结果。', { cause: error })
+        : error;
+      setRecovery({
+        sessionId: session.id, body, deadline: Date.now() + 60_000, previousAttempt, saved,
+        error: failure instanceof Error ? failure.message : String(failure),
+      });
+      throw failure;
     } finally {
       setStreamRequest(null);
     }
-    await refreshSessions();
-    if (body.replace_turn_id) await refreshShared();
+    await refreshAfterSave(refreshSessions, '会话');
+    if (body.replace_turn_id) await refreshAfterSave(refreshShared, '共享');
   }
 
   const watchedRequest = streamRequest && streamRequest.sessionId === sessionId
@@ -185,7 +200,8 @@ export function useCharacterChatGeneration(
         const denied = sessionUnavailable(error);
         const message = denied
           ? '无法读取会话，请检查登录状态和访问权限。'
-          : (waitingRevision === undefined ? '暂时无法确认回复状态，请勿重复发送。' : '回复已保存，暂时无法获取整理进度。')
+          : (recovering?.saved ? '回复已保存，暂时无法读取会话。'
+            : waitingRevision === undefined ? '暂时无法确认回复状态，请勿重复发送。' : '回复已保存，暂时无法获取整理进度。')
             + '正在自动重试查询，也可以点击“刷新会话”。';
         onPollError(message);
         if (denied) {
@@ -206,5 +222,5 @@ export function useCharacterChatGeneration(
     };
   }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, discardStaleRequest, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling };
+  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
 }

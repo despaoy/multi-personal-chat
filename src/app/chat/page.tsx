@@ -174,7 +174,7 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling } =
+  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const dismissMissing = useCallback((id: string) => {
@@ -828,7 +828,8 @@ function ChatWorkspace() {
             <textarea autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
           </form>}
-          {messageError && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{messageError}</p>}
+          {messageError && !(polling && pollError && messageError === recoveryError) &&
+            <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{messageError}</p>}
           {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
           {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
           {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
