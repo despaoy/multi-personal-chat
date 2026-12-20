@@ -286,19 +286,15 @@ class GroundedAnswerService:
             return
 
         # 生成阶段（流式）
-        prompt_start = time.perf_counter()
-        messages = self.prompt_builder.build_messages(
+        messages, receipts = await self._prepare_generation(
+            bundle,
             packet,
+            timings,
             persona_prompt=persona_prompt,
-            domain_supplement=self._supplement_for(packet),
             speaker=speaker,
             history=history,
             max_tokens=max_tokens,
         )
-        timings.prompt_ms = (time.perf_counter() - prompt_start) * 1000
-
-        receipts = curated_source_receipts(bundle)
-        await _validate_sources(receipts)
         generation_start = time.perf_counter()
         chunks: list[str] = []
         stream_iter: AsyncIterator[str] | None = None
@@ -363,6 +359,22 @@ class GroundedAnswerService:
     # ------------------------------------------------------------------
     # 内部编排
     # ------------------------------------------------------------------
+    async def _prepare_generation(self, bundle, packet, timings, *, persona_prompt, speaker, history, max_tokens):
+        prompt_start = time.perf_counter()
+        messages = self.prompt_builder.build_messages(
+            packet,
+            persona_prompt=persona_prompt,
+            domain_supplement=self._supplement_for(packet),
+            speaker=speaker,
+            history=history,
+            max_tokens=max_tokens,
+        )
+        timings.prompt_ms = (time.perf_counter() - prompt_start) * 1000
+
+        receipts = curated_source_receipts(bundle)
+        await _validate_sources(receipts)
+        return messages, receipts
+
     async def _retrieve(
         self,
         query: str,
@@ -433,19 +445,15 @@ class GroundedAnswerService:
             )
 
         # grounded 生成
-        prompt_start = time.perf_counter()
-        messages = self.prompt_builder.build_messages(
+        messages, receipts = await self._prepare_generation(
+            bundle,
             packet,
+            timings,
             persona_prompt=persona_prompt,
-            domain_supplement=self._supplement_for(packet),
             speaker=speaker,
             history=history,
             max_tokens=max_tokens,
         )
-        timings.prompt_ms = (time.perf_counter() - prompt_start) * 1000
-
-        receipts = curated_source_receipts(bundle)
-        await _validate_sources(receipts)
         generation_start = time.perf_counter()
         raw_answer = await asyncio.wait_for(
             generate(messages=messages, temperature=temperature, max_tokens=max_tokens, top_p=top_p),
