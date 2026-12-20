@@ -224,7 +224,7 @@ function harness(overrides = {}) {
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterSources: async () => ({ corpora: [{ id: 'edition', created_at: '2026-11-19', index_status: 'completed', index_attempt: 1 }] }),
     getCharacterSources: async () => ({ sources: [doc('a')] }),
-    publishCharacterSources: async () => { calls.publish++; return { id: 'new', index_status: 'completed', created_at: '2026-11-19' }; },
+    publishCharacterSources: async (_id, _revision, sources) => { calls.publish++; return { id: 'new', index_status: 'completed', created_at: '2026-11-19', sources }; },
     saveLibraryCharacter: async () => { calls.save++; return { ...character, revision: 2 }; },
     ...overrides,
   };
@@ -1069,7 +1069,8 @@ test('TXT import appends the whole batch locally and preserves the previous draf
   const published = [];
   const h = await page({ publishCharacterSources: async (_id, _revision, sources) => {
     published.push(sources);
-    return { id: 'new', index_status: 'completed', created_at: '2026-11-19' };
+    return { id: 'new', index_status: 'completed', created_at: '2026-11-19',
+      sources: sources.map(source => ({ ...source, content: source.content.trim() })) };
   } });
   const choose = files => act(async () => {
     const target = { files, value: 'selected' };
@@ -1078,19 +1079,25 @@ test('TXT import appends the whole batch locally and preserves the previous draf
   });
   try {
     await click(h.renderer, '查看或作为新版起点');
-    await change(h.renderer.root.findByProps({ id: 'source-body-a' }), '旧草稿');
+    const body = () => h.renderer.root.findByProps({ id: 'source-body-a' });
+    await change(body(), '\r\n旧草稿\r\n');
     const first = new File(['\uFEFF第一行\r\n第二行'], '第一章.txt');
     await choose([first, new File([Uint8Array.of(0xff)], '坏文件.txt')]);
     assert.match(text(h.renderer.root), /坏文件.txt.*UTF-8/);
-    assert.equal(h.renderer.root.findByProps({ id: 'source-body-a' }).props.value, '旧草稿');
+    assert.equal(body().props.value, '\r\n旧草稿\r\n');
     await choose([first, new File(['第二章正文'], '第二章.TXT')]);
     assert.match(text(h.renderer.root), /追加 2 篇资料/);
     assert.equal(published.length, 0);
     const form = h.renderer.root.findAllByType('form').find(item => text(item).includes('发布完整资料集'));
     await act(async () => form.props.onSubmit({ preventDefault() {} }));
-    assert.deepEqual(published[0].map(item => item.content), ['旧草稿', '第一行\r\n第二行', '第二章正文']);
+    assert.deepEqual(published[0].map(item => item.content), ['\r\n旧草稿\r\n', '第一行\r\n第二行', '第二章正文']);
     assert.deepEqual(published[0].slice(1).map(item => item.title), ['第一章.txt', '第二章.TXT']);
     assert.equal(new Set(published[0].map(item => item.id)).size, 3);
+    assert.equal(body().props.value, '旧草稿');
+    await change(body(), '未保存');
+    h.answer(true);
+    await click(h.renderer, '丢弃资料编辑，恢复载入版本');
+    assert.equal(body().props.value, '旧草稿');
   } finally { await unmount(h.renderer); }
 });
 
@@ -1112,6 +1119,21 @@ test('source indexing warning counts Unicode characters and reports the original
   } finally { await unmount(h.renderer); }
 });
 
+test('a delayed first page keeps the newly published edition and older versions', async () => {
+  let finish;
+  const initial = new Promise(resolve => { finish = resolve; });
+  const h = await page({ listCharacterSources: () => initial });
+  try {
+    await click(h.renderer, '添加一篇资料');
+    const form = h.renderer.root.findAllByType('form').find(item => text(item).includes('发布完整资料集'));
+    await change(form.findByType('textarea'), '第一行');
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.equal(h.calls.publish, 1);
+    await act(async () => finish({ corpora: [{ id: 'older', created_at: '2026-11-19', index_status: 'completed' }] }));
+    assert.match(text(h.renderer.root), /已加载 2 版/);
+  } finally { await unmount(h.renderer); }
+});
+
 test('read-only loaded sources are clean; cancel update preserves loaded content', async () => {
   const h = await page(); await click(h.renderer, '查看或作为新版起点');
   await click(h.renderer, '检查并预览'); assert.equal(h.confirmations(), 0);
@@ -1122,7 +1144,10 @@ test('read-only loaded sources are clean; cancel update preserves loaded content
 
 test('dirty source edits survive cancellation, failed save, role save and selection attempts; saved source reloads plan', async () => {
   let fail = true;
-  const h = await page({ publishCharacterSources: async () => { if (fail) throw new Error('save failed'); return { id: 'new', index_status: 'completed' }; } });
+  const h = await page({ publishCharacterSources: async (_id, _revision, sources) => {
+    if (fail) throw new Error('save failed');
+    return { id: 'new', index_status: 'completed', sources };
+  } });
   await click(h.renderer, '查看或作为新版起点'); await change(h.renderer.root.findByProps({ id: 'source-body-a' }), 'keep me');
   const before = h.calls.get;
   await click(h.renderer, '检查并预览'); assert.equal(h.calls.get, before);
@@ -1167,7 +1192,7 @@ test('in-flight source save excludes duplicate saves and competing update/revisi
   assert.equal(writes, 1);
   assert.ok(button(h.renderer, '检查并预览').props.disabled);
   assert.ok(button(h.renderer, '创建角色').props.disabled);
-  await act(async () => finish({ id: 'saved', index_status: 'completed' }));
+  await act(async () => finish({ id: 'saved', index_status: 'completed', sources: [doc('a', 'pending edit')] }));
   assert.equal(h.renderer.root.findByProps({ id: 'source-body-a' }).props.value, 'pending edit');
   assert.ok(!button(h.renderer, '检查并预览').props.disabled);
   await unmount(h.renderer);

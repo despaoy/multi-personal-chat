@@ -55,6 +55,11 @@ function firstLongLine(sources: CharacterOriginalSource[]) {
   }
 }
 
+function appendEditions(current: CharacterSourceEditionSummary[], incoming: CharacterSourceEditionSummary[]) {
+  const known = new Set(current.map(item => item.id));
+  return [...current, ...incoming.filter(item => !known.has(item.id))];
+}
+
 export function CharacterSourceManager({ character, disabled, draft, dirty, onDraftChange, acquire, release, onSaved }: {
   character: CharacterLibraryRecord; disabled: boolean; dirty: boolean;
   draft: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] };
@@ -108,7 +113,10 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
   useEffect(() => {
     let active = true;
     api.listCharacterSources(character.id, character.revision).then(result => {
-      if (active) { setEditions(result.corpora); setMore(result.corpora.length === 50); }
+      if (!active) return;
+      // A publication can finish before this first page arrives.
+      setEditions(previous => appendEditions(previous, result.corpora));
+      setMore(result.corpora.length === 50);
     }).catch(error => { if (active) setError(String(error)); });
     return () => { active = false; };
   }, [character.id, character.revision]);
@@ -137,8 +145,8 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
         <span className="text-sm">{new Date(edition.created_at).toLocaleString()} · {edition.id.slice(0, 8)}</span>
         <span className="text-sm" role="status">{processingLabels[edition.index_status]} · 第 {edition.index_attempt} 次处理</span>
         {edition.index_status === 'failed' && <Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void run(async () => {
-          const result = await api.retryCharacterSources(character.id, edition.id, edition.index_attempt);
-          setEditions(previous => previous.map(item => item.id === result.id ? result : item));
+          const { index_status, index_attempt } = await api.retryCharacterSources(character.id, edition.id, edition.index_attempt);
+          setEditions(previous => previous.map(item => item.id === edition.id ? { ...item, index_status, index_attempt } : item));
           setNotice('已重新提交处理，完成后可用于原作问答。');
         })}>重试处理</Button>}
         <Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void run(async () => {
@@ -153,7 +161,7 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
       </li>)}</ul>
       {more && <Button type="button" variant="outline" disabled={busy || disabled} onClick={() => void run(async () => {
         const result = await api.listCharacterSources(character.id, character.revision, editions.length);
-        setEditions(previous => [...previous, ...result.corpora]); setMore(result.corpora.length === 50);
+        setEditions(previous => appendEditions(previous, result.corpora)); setMore(result.corpora.length === 50);
       })}>加载更多版本</Button>}
     </details>
     {dirty && <p role="status">有未保存的原作资料编辑，保存后需重新检查作者更新。</p>}
@@ -161,8 +169,11 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
       if (window.confirm('确定丢弃未保存的原作资料编辑？')) onDraftChange({ sources: draft.baseline, baseline: draft.baseline });
     }}>丢弃资料编辑，恢复载入版本</Button>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void run(async () => {
-      const result = await api.publishCharacterSources(character.id, character.revision, sources);
-      setEditions(previous => [result, ...previous]); onDraftChange({ sources, baseline: sources }); onSaved(); setNotice('新版资料已保存。现有会话没有切换版本。');
+      const { sources: saved, ...edition } = await api.publishCharacterSources(character.id, character.revision, sources);
+      setEditions(previous => appendEditions([edition], previous));
+      onDraftChange({ sources: saved, baseline: saved });
+      onSaved();
+      setNotice('新版资料已保存。现有会话没有切换版本。');
     }); }}>
       <fieldset disabled={busy || disabled} className="space-y-4">
         <div className="space-y-2">
