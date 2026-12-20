@@ -393,7 +393,9 @@ def test_background_cannot_support_an_unmentioned_objects_attribute():
     assert not recovery.disclaims_requested_detail(question, reply, ["后来她说，没提帽子，更没提颜色。"])
 
 
-@pytest.mark.parametrize("invalid", [None, "wrong_source", "fabricated_quote", "timeout"])
+@pytest.mark.parametrize("invalid", [
+    None, "wrong_source", "fabricated_quote", "timeout", "question_quote", "answer_quote", "source_quote",
+])
 async def test_character_review_keeps_reply_and_binds_only_verified_claims(invalid):
     original = result()
     marked = original.plan.retrieval.citations[0]
@@ -409,12 +411,15 @@ async def test_character_review_keeps_reply_and_binds_only_verified_claims(inval
         assert set(payload["sources"]) == {"S1"}
         if invalid == "timeout":
             raise TimeoutError
-        return json.dumps({"claims": [{
+        claim = {
             "question_quote": "在哪儿上课",
             "source_key": "S2" if invalid == "wrong_source" else "S1",
             "answer_quote": "课程地点在兰亭教室",
             "source_quote": "未提交的原文" if invalid == "fabricated_quote" else A,
-        }]})
+        }
+        if invalid in claim:
+            claim[invalid] = "？" if invalid == "question_quote" else "。"
+        return json.dumps({"claims": [claim]})
 
     checked = await recovery.review_character_citations(
         original, model, question="在哪儿上课？", context_window_tokens=65536, before_model_call=authorized,

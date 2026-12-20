@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import unicodedata
 from dataclasses import replace
 from difflib import SequenceMatcher
 
@@ -187,7 +188,11 @@ def _reviewed_claims(raw, question, reply, eligible):
             raise ValueError("Invalid source claim")
         key, answer, quote = claim["source_key"], claim["answer_quote"], claim["source_quote"]
         asked = claim["question_quote"]
-        if not all(isinstance(value, str) and value.strip() for value in (key, asked, answer, quote)):
+        # Require a letter, number or symbol. Punctuation alone matches unrelated passages.
+        if not all(
+            isinstance(span, str) and any(unicodedata.category(char)[0] in "LNS" for char in span)
+            for span in (key, asked, answer, quote)
+        ):
             raise ValueError("Missing source claim text")
         if key not in eligible or asked not in question or answer not in reply or quote not in eligible[key]["body"]:
             raise ValueError("Unbound source claim")
