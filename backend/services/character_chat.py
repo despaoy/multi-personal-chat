@@ -41,6 +41,12 @@ from services.character_chat_summary import (
 )
 
 
+def _prompt_record(record):
+    """Keep provenance for authorization and writes, outside the model prompt."""
+    return {key: value for key, value in record.items()
+            if key not in {"id", "source_session_id", "source_request_id", "source_turn_id"}}
+
+
 def _branch_premise_for_prompt(session):
     """Place current manual choices after the premises they superseded."""
     relationship = session["state"]["relationship"]
@@ -264,8 +270,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             complete_history.append(greeting)
     prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates)
     reference = {
-        "relationship": relationship,
-        "memories": confirmed_memories,
+        "relationship": _prompt_record(relationship),
+        "memories": [_prompt_record(item) for item in confirmed_memories],
         "branch_hypothesis": _branch_premise_for_prompt(session),
         **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
     }

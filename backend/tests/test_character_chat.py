@@ -894,7 +894,11 @@ def test_continuation_without_history_withholds_embedded_quotes_from_models(repo
     })
     start = dict(source_session_id=source["id"], source_revision=source["revision"])
     full = repo.create("1", role["id"], "带原文", **start)
-    assert quote in prepare_request(full, [], "你好").character_context.conversation_reference_context
+    prompt = json.loads(prepare_request(full, [], "你好").character_context.conversation_reference_context)
+    assert prompt["relationship"]["evidence"][0]["quote"] == prompt["memories"][0]["evidence"] == quote
+    for record in (prompt["relationship"], *prompt["memories"]):
+        assert not {"id", "source_session_id", "source_request_id", "source_turn_id"}.intersection(record)
+    assert full["state"]["memories"][0]["id"] == "tea"
     clean = repo.create("1", role["id"], "只带关系和记忆", inherit_history=False, **start)
     clean, pivot = turn(repo, clean)
     branch = repo.create("1", role["id"], "子分支", source_session_id=clean["id"],
