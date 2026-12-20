@@ -4,7 +4,7 @@ import copy
 import json
 
 from db.errors import RevisionConflictError
-from repositories.character_chat import CharacterChatRepository
+from repositories.character_chat import CharacterChatRepository, finish_pending_processing
 from repositories.character_library import CharacterNotFoundError
 
 
@@ -88,9 +88,7 @@ class CharacterChatEnrichmentRepository:
             return "inactive"
         session, turn = loaded
         state = copy.deepcopy(session["state"])
-        for field in ("memory_processing", "relationship_processing", "summary_processing"):
-            if state.get(field) == "pending":
-                state[field] = "failed"
+        finish_pending_processing(state, "failed")
         try:
             self.database.revision_transaction([
                 self.chats.cas(session, state),

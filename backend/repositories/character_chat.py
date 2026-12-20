@@ -29,6 +29,12 @@ def initial_state():
     return {"relationship": {"stage": "stranger", "summary": ""}, "memories": []}
 
 
+def finish_pending_processing(state, status):
+    for field in ("memory_processing", "relationship_processing", "summary_processing"):
+        if state.get(field) == "pending":
+            state[field] = status
+
+
 class CharacterChatRepository:
     def __init__(self, database):
         self.database = database
@@ -778,6 +784,8 @@ class CharacterChatRepository:
 
     def _save_at_latest_turn(self, session, latest_id, state):
         owner, session_id = session["owner_user_id"], session["id"]
+        # A manual edit advances the revision, fencing out the previous job.
+        finish_pending_processing(state, "skipped")
         statements = [self.cas(session, state)]
         if state["memories"] != session["state"]["memories"]:
             statements.extend(self.revoke_changed_shares(session_id, state))
@@ -872,6 +880,7 @@ class CharacterChatRepository:
             return result
 
         current_state = changed(session["state"])
+        finish_pending_processing(current_state, "skipped")
         statements = [self.cas(session, current_state), *self.revoke_changed_shares(session_id, current_state)]
         baseline = copy.deepcopy(session["baseline"])
         baseline["state"] = changed(baseline["state"])
@@ -891,6 +900,8 @@ class CharacterChatRepository:
         )
         for row in snapshots:
             state = changed(json.loads(row["state_after_json"]))
+            if row["id"] == latest_id:
+                finish_pending_processing(state, "skipped")
             statements.append(
                 (
                     "UPDATE character_chat_turns SET state_after_json=:state WHERE id=:id AND session_id=:session",

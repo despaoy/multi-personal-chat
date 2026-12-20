@@ -1,6 +1,7 @@
 """Generation retries, expired writers and transactional result persistence."""
 
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
@@ -73,7 +74,8 @@ def test_terminal_enrichment_failure_is_idempotent_and_preserves_user_changes(se
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
     db, repo, session, _ = setup
-    state = dict(session["state"], memory_processing="pending", relationship_processing="pending")
+    state = dict(session["state"], memory_processing="pending", relationship_processing="pending",
+                 summary_processing="disabled")
     turn = repo.commit_turn(session, "request", "你好", "已保存", "test",
                             state=state, enqueue_enrichment=True)
     worker = CharacterChatEnrichmentRepository(db)
@@ -81,6 +83,10 @@ def test_terminal_enrichment_failure_is_idempotent_and_preserves_user_changes(se
     if changed:
         repo.update_relationship("1", session["id"], 2, "close", "用户决定")
         before = repo.get("1", session["id"])
+        assert not worker.is_pending(before)
+        assert before["state"]["memory_processing"] == before["state"]["relationship_processing"] == "skipped"
+        assert before["state"]["summary_processing"] == "disabled"
+        assert json.loads(repo.turns("1", session["id"])[0]["state_after_json"]) == before["state"]
         assert worker.fail(turn["id"]) == "inactive"
         assert repo.get("1", session["id"]) == before
     else:
