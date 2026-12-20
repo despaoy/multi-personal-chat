@@ -656,6 +656,48 @@ test('inbox on a different character opens the linked session even outside the f
   }
 });
 
+test('a delayed chat link cannot replace the session selected while it loads', async () => {
+  const previous = globalThis.window;
+  globalThis.window = {
+    location: new URL('http://test/chat?character=copy&session=linked'),
+    history: { replaceState: (_, __, url) => { globalThis.window.location = new URL(url); } },
+  };
+  const listed = { id: 'listed', title: '手动选择', character_id: character.id, character, revision: 1,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [] } };
+  let finish;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character, { ...character, id: 'other' }] }),
+    listCharacterChats: async () => ({ sessions: [listed] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactiveInbox: async () => ({ messages: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async id => {
+      if (id === 'linked') await new Promise(resolve => { finish = resolve; });
+      return { session: { ...listed, id, title: id }, turns: [] };
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    await click(renderer, '手动选择');
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    await change(input(), '只发给手动选择的会话');
+    await act(async () => finish());
+    assert.equal(globalThis.window.location.searchParams.get('session'), 'listed');
+    assert.ok(renderer.root.findAllByType('h2').some(node => text(node) === 'listed'));
+    await click(renderer, '手动选择');
+    assert.equal(input().props.value, '只发给手动选择的会话');
+    await click(renderer, '新会话');
+    const title = () => renderer.root.findByProps({ id: 'chat-title' });
+    await change(title(), '私人标题');
+    await change(renderer.root.findByProps({ id: 'chat-character' }), 'other');
+    assert.equal(title().props.value, '新的相遇');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('failed background work can be retried without blaming individual models or resending', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };

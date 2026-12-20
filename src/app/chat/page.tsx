@@ -21,6 +21,8 @@ const relationshipStages = { stranger: '初识', acquaintance: '认识', familia
 const relationshipTones = { restrained: '保持克制', playful: '可以轻松接梗' };
 const relationshipInitiatives = { wait: '跟随我的话题', offer: '适时追问或提议' };
 
+const DEFAULT_SESSION_TITLE = '新的相遇';
+
 function rememberChatLocation(characterId: string, sessionId?: string) {
   const url = new URL(window.location.href);
   if (url.pathname !== '/chat') return;
@@ -66,7 +68,7 @@ function ChatWorkspace() {
   const [pollError, setPollError] = useState('');
   const [snapshot, setSnapshot] = useState<CharacterChatSnapshot>();
   const [source, setSource] = useState('');
-  const [title, setTitle] = useState('新的相遇');
+  const [title, setTitle] = useState(DEFAULT_SESSION_TITLE);
   const [acceptChange, setAcceptChange] = useState(false);
   const [previewResult, setPreview] = useState<ContinuationPreview>();
   const [previewNeedsRefresh, setPreviewNeedsRefresh] = useState(false);
@@ -124,10 +126,16 @@ function ChatWorkspace() {
     ? revisionDraft ?? preview?.relationship.summary ?? '' : undefined;
   const canStart = !busy && !!selectedCharacter && (!source || (preview && !previewNeedsRefresh))
     && !needsSourceChoice && (!settingsChanged || acceptChange) && revisedSummary?.trim() !== '';
-  const loadVersion = useRef(0);
   const activeChat = useRef<{ sessionId: string; index: number; id?: string } | null>(null);
   const [historyRewrite, setHistoryRewrite] = useState(0);
-  const requestedSession = useRef<{ characterId: string; sessionId: string } | null>(null);
+  const requestedSession = useRef<{ id: string; controller: AbortController } | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
+  function cancelRestore() {
+    requestedSession.current?.controller.abort();
+    requestedSession.current = null;
+    setRestoring(false);
+  }
 
   const applySnapshot = useCallback((response: CharacterChatSnapshot, recoveredError?: string) => {
     if (recoveredError) setMessageError(current => current === recoveredError ? '' : current);
@@ -206,18 +214,18 @@ function ChatWorkspace() {
     setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
   }, []);
 
-  const open = useCallback(async (id: string, { initial, signal, previous }: {
-    initial?: { version: number; characterId: string }; signal?: AbortSignal;
+  const open = useCallback(async (id: string, { expectedCharacter, signal, previous }: {
+    expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
   } = {}) => {
     const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
-      if (error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
+      if (!signal?.aborted && error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
         throw new Error('会话已删除或不可访问。');
       }
       throw error;
     });
-    if (initial && initial.version !== loadVersion.current) return response;
-    if (initial && response.session.character_id !== initial.characterId) throw new Error('会话不属于所选角色');
+    signal?.throwIfAborted();
+    if (expectedCharacter && response.session.character_id !== expectedCharacter) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
     applySnapshot(response);
     setStageDraft(undefined);
@@ -257,15 +265,18 @@ function ChatWorkspace() {
       setCharacters(choices);
       setCharacterOffset(characters.length); setMoreCharacters(characters.length === 100);
       const selected = requested ? choices.find(item => item.id === requested) : choices[0];
-      if (requested && selected && sessionId) requestedSession.current = { characterId: requested, sessionId };
+      if (requested && selected && sessionId) {
+        requestedSession.current = { id: sessionId, controller: new AbortController() };
+        setRestoring(true);
+      }
       setCharacterId(selected?.id ?? '');
     }).catch(error => { if (active) setError(String(error)); });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    const version = ++loadVersion.current;
     setSessions([]);
+    setTitle(DEFAULT_SESSION_TITLE);
     setDeleteSelection([]);
     setDeletionPreview(undefined);
     setRelatedDeletionIds([]);
@@ -279,14 +290,26 @@ function ChatWorkspace() {
     resetDraft();
     setBranchTurn(undefined);
     if (!characterId) return;
+    let active = true;
     const initial = requestedSession.current;
-    requestedSession.current = null;
     api.listCharacterChats(characterId).then(async response => {
-      if (version === loadVersion.current) {
-        setSessions(response.sessions); setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
-        if (initial?.characterId === characterId) await open(initial.sessionId, { initial: { version, characterId } });
+      if (!active) return;
+      setSessions(response.sessions); setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
+      if (initial && !initial.controller.signal.aborted) {
+        const { signal } = initial.controller;
+        await open(initial.id, { expectedCharacter: characterId, signal }).catch(error => {
+          if (!signal.aborted) setError(String(error));
+        });
       }
-    }).catch(error => { if (version === loadVersion.current) setError(String(error)); });
+    }).catch(error => {
+      if (active) setError(String(error));
+    }).finally(() => {
+      if (active && initial && requestedSession.current === initial) {
+        requestedSession.current = null;
+        setRestoring(false);
+      }
+    });
+    return () => { active = false; initial?.controller.abort(); };
   }, [characterId, resetDraft, open]);
 
   const run = useCallback(async (operation: () => Promise<void>, report: (message: string) => void = setError) => {
@@ -487,6 +510,7 @@ function ChatWorkspace() {
         <Label htmlFor="chat-character">角色</Label>
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
           const nextCharacter = event.target.value;
+          cancelRestore();
           rememberChatLocation(nextCharacter);
           setError('');
           setCharacterId(nextCharacter);
@@ -501,12 +525,16 @@ function ChatWorkspace() {
         })}>加载更多角色</Button>}
         {!characters.length && <p className="text-sm text-muted-foreground">先在“我的角色”中创建或导入角色。</p>}
         <Button disabled={busy || !characterId} className="w-full" onClick={() => {
+          cancelRestore();
           rememberChatLocation(characterId);
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         <nav aria-label="会话列表" className="space-y-2">
           {sessions.map(item => <button key={item.id} disabled={busy} onClick={() => void run(async () => {
-            await open(item.id); resetDraft();
+            if (!newSession && session?.id === item.id) return;
+            cancelRestore();
+            await open(item.id);
+            if (session?.id !== item.id) resetDraft();
           })} className={`w-full rounded-lg border p-3 text-left ${session?.id === item.id && !newSession ? 'bg-muted' : ''}`}>
             <span className="block">{item.title}</span>
             <span className="text-xs text-muted-foreground">{item.mode === 'branch' ? '假想分支' : item.mode === 'continuation' ? '延续关系' : '初识'} · 角色版本 {item.character_revision}</span>
@@ -557,7 +585,7 @@ function ChatWorkspace() {
         </details>}
       </aside>
       <section className="min-w-0 space-y-4">
-        {newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
+        {restoring ? <p role="status">正在打开会话…</p> : newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
           if (!selectedCharacter || !canStart) return;
           const created = await api.createCharacterChat({ character_id: characterId, title,
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
