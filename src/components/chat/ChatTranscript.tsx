@@ -3,6 +3,20 @@ import { Button } from '@/components/ui/button';
 import { turnMemoryLabel } from '@/components/chat/MemoryList';
 import type { CharacterChatEvidence, CharacterChatSession, CharacterChatTurn } from '@/lib/api-contracts';
 
+type AnswerSource = NonNullable<CharacterChatEvidence['sources']>[number];
+
+function quoteLocation(source: AnswerSource, quote?: string) {
+  const { excerpt, truncated, line_start: start, line_end: end } = source;
+  if (!quote || !excerpt || truncated || !start || !end) return '';
+  const offset = excerpt.indexOf(quote);
+  if (offset < 0 || offset !== excerpt.lastIndexOf(quote)) return '';
+  // Only label an exact match within a complete, consistently numbered snapshot.
+  if (excerpt.split('\n').length !== end - start + 1) return '';
+  const first = start + excerpt.slice(0, offset).split('\n').length - 1;
+  const last = first + quote.split('\n').length - 1;
+  return first === last ? `（第 ${first} 行）` : `（第 ${first}—${last} 行）`;
+}
+
 function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
   if (!evidence) return null;
   return <div className="space-y-2 text-sm">
@@ -19,7 +33,7 @@ function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
           <dl key={i} className="space-y-1">
             <dt className="text-xs text-muted-foreground">这份资料支持的回答片段</dt>
             <dd className="whitespace-pre-wrap break-words">{claim.answer_excerpt}</dd>
-            <dt className="text-xs text-muted-foreground">对应原文</dt>
+            <dt className="text-xs text-muted-foreground">对应原文{quoteLocation(source, claim.evidence_quote)}</dt>
             <dd className="whitespace-pre-wrap break-words">{claim.evidence_quote}</dd>
           </dl>)}
         {source.line_start != null && <p className="text-xs text-muted-foreground">所收录资料内第 {source.line_start}{source.line_end != null ? `—${source.line_end}` : ''} 行</p>}

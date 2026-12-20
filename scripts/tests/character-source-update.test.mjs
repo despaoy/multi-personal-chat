@@ -247,6 +247,34 @@ async function choices(renderer) {
 }
 async function unmount(renderer) { await act(async () => renderer.unmount()); }
 
+test('chat citations locate unique quotes only within complete saved passages', async () => {
+  const { ChatTranscript } = loader()('src/components/chat/ChatTranscript.tsx');
+  const source = {
+    id: 'chapter', title: '夜航', excerpt: '船靠岸了。\n\n灯亮了。\n风停了。\n灯亮了。',
+    line_start: 20, line_end: 24, truncated: false,
+    answer_excerpt: '靠岸', evidence_quote: '船靠岸了。',
+    additional_claims: [
+      { answer_excerpt: '风停', evidence_quote: '灯亮了。\n风停了。' },
+      { answer_excerpt: '开灯', evidence_quote: '灯亮了。' },
+    ],
+  };
+  const turns = [{}, { truncated: true }, { line_end: 23 }, { line_start: null }].map((overrides, i) =>
+    ({ id: String(i), evidence: { sources: [{ ...source, ...overrides }] } }));
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(ChatTranscript, {
+        session: { character: { settings }, baseline: { history: [] } }, turns, turnMemories: new Map(),
+      }));
+    });
+    const sections = renderer.root.findAllByType('section');
+    assert.equal(sections.length, turns.length);
+    const labels = section => section.findAllByType('dt').map(text).filter(label => label.startsWith('对应原文'));
+    assert.deepEqual(labels(sections[0]), ['对应原文（第 20 行）', '对应原文（第 22—23 行）', '对应原文']);
+    for (const section of sections.slice(1)) assert.deepEqual(labels(section), Array(3).fill('对应原文'));
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('turn counts reflect current extractions without grouping private copies or manual notes by position', () => {
   const { memoriesByTurn, turnMemoryLabel } = loader({})('src/components/chat/MemoryList.tsx');
   const record = { source_session_id: 'here', source_turn_id: 'turn', source_request_id: 'request',
