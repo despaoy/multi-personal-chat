@@ -432,6 +432,27 @@ async def test_character_review_keeps_reply_and_binds_only_verified_claims(inval
         assert checked.response_citations == (dict(marked, answer_excerpt="课程地点在兰亭教室", evidence_quote=A),)
 
 
+async def test_character_review_keeps_distinct_claims_under_one_followup_source():
+    from services.character_chat_evidence import evidence_snapshot, followup_passage_id
+
+    question = "在哪儿上课？几点结束？"
+    original = replace(result(), reply="在兰亭教室上课，下午四点半结束。")
+    place = dict(source_key="S1", question_quote="在哪儿上课", answer_quote="兰亭教室", source_quote=A)
+    end = dict(source_key="S1", question_quote="几点结束", answer_quote="下午四点半结束", source_quote="16:30结束")
+
+    async def model(**kwargs):
+        return json.dumps({"claims": [place, end, place]})
+
+    reviewed = await recovery.review_character_citations(
+        original, model, question=question, context_window_tokens=65536, before_model_call=None,
+    )
+    snapshot = evidence_snapshot(reviewed, question=question)
+    source, = snapshot["sources"]
+    assert (source["answer_excerpt"], source["evidence_quote"]) == ("兰亭教室", A)
+    assert source["additional_claims"] == [{"answer_excerpt": "下午四点半结束", "evidence_quote": "16:30结束"}]
+    assert followup_passage_id("那几点开始？", [{"evidence": snapshot}]) == source["id"]
+
+
 async def test_character_review_resolves_followup_using_only_last_admitted_exchange():
     original = result()
     question = "那是在哪里？"

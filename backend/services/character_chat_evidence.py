@@ -52,7 +52,7 @@ def evidence_snapshot(result, *, question=""):
         if not identity or identity in documents:
             raise ValueError("Retrieved source snapshot has missing or duplicate identity")
         documents[identity] = item
-    sources = []
+    sources = {}
     for citation in result.response_citations:
         identity = str(citation.get("source_id") or citation.get("id") or "")
         if not identity:
@@ -69,21 +69,24 @@ def evidence_snapshot(result, *, question=""):
             utterance = result.reply.strip().rstrip("。.!！")
             if not re.search(r"(?<!\w)" + re.escape(utterance) + r"(?!\w)", text):
                 continue
-        source = {
+        source = sources.setdefault(identity, {
             "id": identity,
             "title": str(document.get("title") or document.get("original_title") or identity),
             "excerpt": text[:12000],
             "truncated": len(text) > 12000,
             "line_start": citation.get("line_start"),
             "line_end": citation.get("line_end"),
-        }
+        })
         answer = citation.get("answer_excerpt")
         quote = citation.get("evidence_quote")
         if answer and quote and answer in result.reply and quote in text:
-            source.update(answer_excerpt=answer, evidence_quote=quote)
-        sources.append(source)
+            # Keep the original pair readable by older clients and one anchor per passage.
+            if "answer_excerpt" in source:
+                source.setdefault("additional_claims", []).append({"answer_excerpt": answer, "evidence_quote": quote})
+            else:
+                source.update(answer_excerpt=answer, evidence_quote=quote)
     snapshot = {
-        "sources": sources,
+        "sources": list(sources.values()),
         "retrieval_status": retrieval.status,
         "response_mode": result.response_mode,
         "reason": retrieval.reason,

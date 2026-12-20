@@ -196,7 +196,7 @@ def _reviewed_claims(raw, question, reply, eligible):
             raise ValueError("Missing source claim text")
         if key not in eligible or asked not in question or answer not in reply or quote not in eligible[key]["body"]:
             raise ValueError("Unbound source claim")
-        bound.setdefault(key, dict(eligible[key]["metadata"], answer_excerpt=answer, evidence_quote=quote))
+        bound[key, answer, quote] = dict(eligible[key]["metadata"], answer_excerpt=answer, evidence_quote=quote)
     return tuple(bound.values())
 
 
