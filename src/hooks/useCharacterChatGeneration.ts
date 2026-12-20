@@ -82,10 +82,18 @@ export function useCharacterChatGeneration(
     pending.current = { sessionId, body };
   }
 
-  const discardStaleRequest = useCallback((response: CharacterChatSnapshot, body: SendCharacterChatMessage) => {
-    if (response.session.revision === body.revision) return false;
-    if (pending.current?.body === body) pending.current = null;
-    return true;
+  const reconcileDraft = useCallback((response: CharacterChatSnapshot) => {
+    const waiting = pending.current;
+    if (!waiting || waiting.sessionId !== response.session.id) return;
+    const { body } = waiting;
+    if (includesTurn(response, body.request_id)) {
+      setDraft(current => current === body.message ? '' : current);
+      setEditing(undefined);
+    } else if (body.revision === response.session.revision) {
+      return;
+    }
+    pending.current = null;
+    setRecovery(null);
   }, []);
 
   async function send({
@@ -137,7 +145,7 @@ export function useCharacterChatGeneration(
       }
       if (response) {
         if (generationFailure(stoppedAttempt(response, body, previousAttempt)?.error_code)) return;
-        discardStaleRequest(response, body);
+        reconcileDraft(response);
       }
       if (!saved && (pending.current?.body !== body || (error instanceof ApiRequestError && error.status < 500))) throw error;
       const failure = saved ? new Error('回复已保存，暂时无法读取会话。请刷新会话，无需重发。', { cause: error })
@@ -175,13 +183,8 @@ export function useCharacterChatGeneration(
         const saved = recovering && includesTurn(response, recovering.body.request_id);
         const stopped = recovering ? stoppedAttempt(response, recovering.body, recovering.previousAttempt) : undefined;
         onPoll(response, saved || generationFailure(stopped?.error_code) ? recovering?.error : undefined);
-        const waiting = pending.current;
-        if (waiting?.sessionId === sessionId && includesTurn(response, waiting.body.request_id)) {
-          pending.current = null;
-          setDraft(current => current === waiting.body.message ? '' : current);
-          setEditing(undefined);
-        }
-        if (recovering && (saved || discardStaleRequest(response, recovering.body) || stopped)) {
+        reconcileDraft(response);
+        if (recovering && (saved || response.session.revision !== recovering.body.revision || stopped)) {
           setRecovery(null);
           return;
         }
@@ -220,7 +223,7 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, discardStaleRequest, recovering, waitingRevision, previous]);
+  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, reconcileDraft, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
+  return { draft, setDraft, editing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
 }

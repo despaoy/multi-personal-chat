@@ -421,6 +421,41 @@ test('a saved reply survives failed reads without turning the sent message back 
   }
 });
 
+test('manual refresh reconciles restored edits without resending or losing the next draft', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  const body = { request_id: 'edit', revision: 4, message: '改成桂花茶', replace_turn_id: 'old' };
+  let snapshot = { session, turns: [{ id: 'old', message: '红茶', reply: '好' }],
+    generation: { status: 'failed', request_id: 'edit', body } };
+  const sent = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async () => snapshot,
+    sendCharacterChat: async (_, message) => { sent.push(message); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    await click(renderer, '恢复到输入框');
+    assert.equal(input().props.value, body.message);
+    await change(input(), '下一句');
+    snapshot = { session: { ...session, revision: 5 }, turns: [{ id: 'new', request_id: 'edit', message: body.message, reply: '好' }] };
+    await click(renderer, '刷新会话');
+    assert.equal(input().props.value, '下一句');
+    assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
+    assert.equal(sent.length, 0);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('chat retains the draft but only reuses a request while polling confirms the same revision', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const initial = { session: { id: 'room', revision: 4 }, turns: [] };

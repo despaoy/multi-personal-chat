@@ -175,7 +175,7 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, editing, resetDraft, restoreDraft, watchedRequest, canSend, send, polling, recoveryError } =
+  const { draft, setDraft, editing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const dismissMissing = useCallback((id: string) => {
@@ -228,6 +228,7 @@ function ChatWorkspace() {
     signal?.throwIfAborted();
     if (expectedCharacter && response.session.character_id !== expectedCharacter) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
+    reconcileDraft(response);
     applySnapshot(response);
     setStageDraft(undefined);
     setSummaryDraft(undefined);
@@ -239,7 +240,7 @@ function ChatWorkspace() {
     setNewSession(false);
     setBranchTurn(undefined);
     return response;
-  }, [applySnapshot, dismissMissing]);
+  }, [applySnapshot, dismissMissing, reconcileDraft]);
 
   useEffect(() => {
     if (branchOrigin) focusTurn(branchOrigin);
