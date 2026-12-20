@@ -201,6 +201,7 @@ class GenerationRequest:
     # Authorized chronological history before summary compaction.
     complete_history: tuple[Message, ...] = field(default=(), repr=False)
     folded_turn_offsets: tuple[int, ...] = field(default=(), repr=False)
+    summary_recent_turns: int = 0
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
@@ -425,16 +426,32 @@ def _with_creator_material(request: GenerationRequest, plan: GenerationPlan) -> 
     return plan
 
 
-def _budget_summaries(request: GenerationRequest) -> tuple[GenerationRequest, GenerationPlan]:
+def _replaceable_prefix_length(request: GenerationRequest, history: tuple[Message, ...]) -> int:
+    """Keep the oldest visible turn if omitting it would change which quotes are recovered."""
+    starts = [i for i, message in enumerate(history) if message["role"] == "user"]
+    recover = request.trimmed_dialogue_quotes
+    if not recover or not 0 < request.summary_recent_turns < len(starts):
+        return 0
+    suffix = history[starts[0]:]  # A leading greeting may precede the folded turns.
+    if tuple(request.history[-len(suffix):]) != suffix:
+        return 0
+    omitted = sum(m["role"] == "user" for m in request.history) - len(starts)
+    quotes = recover(omitted, 0)
+    if not quotes or quotes != recover(omitted + 1, 0):
+        return 0
+    return starts[1]
+
+
+def _budget_summaries(request: GenerationRequest) -> GenerationPlan:
     """Reserve authoritative input and history before spending space on duplicate summaries."""
     fit = request.with_summary_budget
     if not fit:
-        return request, _with_creator_material(request, _build_generation_request_core(request))
+        return _restore_dialogue(request, _with_creator_material(request, _build_generation_request_core(request)))
 
     base = fit(request, 0)
     plan = _build_generation_request_core(replace(base, history=request.history))
     if not plan.should_generate or plan.history_policy != "conversation":
-        return base, _with_creator_material(base, plan)
+        return _with_creator_material(base, plan)
     validate_history(base.complete_history)
     fixed = tuple(m for m in plan.messages[:-1] if m["role"] == "system")
     limit = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
@@ -452,21 +469,33 @@ def _budget_summaries(request: GenerationRequest) -> tuple[GenerationRequest, Ge
     spare = limit - (full_cost if fits else _message_cost(plan.messages)) - reserve
     # Allow for a token shared with the surrounding JSON. Recheck the rendered request below.
     candidate = fit(request, spare + 1) if spare > 0 else base
+    minimum = len(plan.messages)
+    if not fits and candidate.folded_turn_offsets == base.folded_turn_offsets:
+        # When no segment fits, trade at most one older turn for a complete
+        # summary. The recent turns protected by the summarizer stay intact.
+        history = plan.messages[len(fixed):-1]
+        count = _replaceable_prefix_length(base, history)
+        if count:
+            minimum -= count
+            candidate = fit(request, spare + _message_cost(history[:count]) + 1)
     if fits:
         if candidate is base:
-            return base, authored
+            return authored
         candidate = replace(candidate, history=base.history, complete_history=(), folded_turn_offsets=())
     window = request.context_window_tokens - reserve
     try:
         expanded = _build_generation_request_core(replace(candidate, context_window_tokens=window))
     except InputBudgetError:
         expanded = None
-    if expanded is None or expanded.retrieval != plan.retrieval or len(expanded.messages) < len(plan.messages):
-        if fits:
-            return base, authored
-        candidate = base
-        expanded = _build_generation_request_core(replace(base, context_window_tokens=window))
-    return candidate, _with_creator_material(candidate, expanded)
+    if expanded is not None and expanded.retrieval == plan.retrieval and len(expanded.messages) >= minimum:
+        result = _restore_dialogue(candidate, _with_creator_material(candidate, expanded))
+        # A remaining quote must not displace another pair after a summary exchange.
+        if minimum == len(plan.messages) or len(result.messages) >= minimum:
+            return result
+    if fits:
+        return authored
+    fallback = _build_generation_request_core(replace(base, context_window_tokens=window))
+    return _restore_dialogue(base, _with_creator_material(base, fallback))
 
 
 def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
@@ -489,7 +518,10 @@ def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
         if request.retrieval.public_task_query != request.message:
             raise ValueError("Curated task review discarded the original message")
     request = admit_deferred_sources(request, _build_generation_request_core)
-    request, plan = _budget_summaries(request)
+    return _budget_summaries(request)
+
+
+def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> GenerationPlan:
     limit = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
 
     def with_omitted_quotes(primary, folded, fixed):

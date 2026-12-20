@@ -336,6 +336,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         review_citations_against_question=bool(session.get("source_corpus_id")),
         complete_history=tuple(complete_history or ()),
         folded_turn_offsets=tuple(folded_offsets),
+        summary_recent_turns=RECENT_TURNS,
         with_summary_budget=with_summary_budget if folded_offsets else None,
     ))
 

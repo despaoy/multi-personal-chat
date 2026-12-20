@@ -383,6 +383,51 @@ def test_long_chat_focus_uses_admitted_turns_and_only_spare_capacity(conversatio
     assert build_generation_request(replace(request, context_window_tokens=limit)).messages == plain
 
 
+def test_scene_summary_keeps_the_recent_six_turns_at_the_budget_boundary(conversation):
+    _, _, session, turns = conversation
+    turns[0]["message"] = "信物交给了老周。"
+    turns[1]["message"] = "我们刚到梅花渡。"
+    state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
+    state["summaries"][0]["summary"] = "两人到达梅花渡，信物已交给老周。"
+    turns[6:6] = [dict(turns[6], id=str(i), message="翻阅画册。" * 180) for i in (90, 91)]
+    question = "信物在谁那里？现在到了哪儿？"
+    raw = prepare_request(session, turns, question)
+    full = build_generation_request(replace(raw, context_window_tokens=100_000))
+    # The next older pair fits on its own, but would crowd out the entire scene.
+    limit = sum(estimated_tokens(m["content"]) + 4 for m in (full.messages[0], *full.messages[-15:]))
+    limit += raw.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
+    request = prepare_request({**session, "state": state}, turns, question)
+    for window in (limit - 1, limit, limit + 1, limit + 60):
+        plan = build_generation_request(replace(request, context_window_tokens=window))
+        assert plan.messages[-13:-1] == full.messages[-13:-1]
+        assert "梅花渡" in plan.messages[-1]["content"] and "老周" in plan.messages[-1]["content"]
+        assert sum(estimated_tokens(m["content"]) + 4 for m in plan.messages) + raw.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS <= window
+
+
+@pytest.mark.parametrize(("summary", "pages"), [
+    ("约好在西门会合。", 4),
+    ("西门集合后要交接木匣。", 60),
+])
+def test_scene_summary_does_not_displace_the_answer_or_recent_turns(conversation, summary, pages):
+    _, _, session, turns = conversation
+    turns[0]["message"] = "约好在西门会合。"
+    turns[1]["message"] = "西门集合后要交接木匣。"
+    turns[5]["message"] = "清点库存。" * 200
+    state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
+    state["summaries"][0]["summary"] = summary
+    turns.insert(6, dict(turns[6], id="box", message="木匣的校验词是纸鸢四七。" + "翻阅画册。" * pages))
+    question = "木匣的校验词是什么？"
+    raw = prepare_request(session, turns, question)
+    full = build_generation_request(replace(raw, context_window_tokens=100_000)).messages
+    # Exactly seven turns fit, including the only one containing the answer.
+    limit = sum(estimated_tokens(m["content"]) + 4 for m in (full[0], *full[-15:]))
+    limit += raw.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
+    request = prepare_request({**session, "state": state}, turns, question)
+    messages = build_generation_request(replace(request, context_window_tokens=limit)).messages
+    assert messages[-13:-1] == full[-13:-1]
+    assert any("纸鸢四七" in m["content"] for m in messages)
+
+
 def test_trimmed_quote_has_room_after_unsummarized_history_fills_window(conversation):
     _, _, session, turns = conversation
     turns[0] = {**turns[0], "message": "木匣的校验词是纸鸢四七。"}
