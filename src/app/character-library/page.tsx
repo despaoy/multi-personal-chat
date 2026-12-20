@@ -130,11 +130,11 @@ function CharacterLibrary() {
     await refresh();
   }
 
-  async function publish(enabled: boolean) {
+  async function closeSharing() {
     if (!current) return;
-    const result = await api.publishLibraryCharacter(current, enabled);
+    const result = await api.setLibraryCharacterSharing(current, null);
     setCurrent({ ...current, ...result });
-    setNotice(enabled ? '已分享当前保存版本' : '分享已关闭');
+    setNotice('分享已关闭');
     await refresh();
   }
 
@@ -258,7 +258,7 @@ function CharacterLibrary() {
             {current && <>
               <Button type="button" variant="outline" asChild><Link href={`/chat?character=${encodeURIComponent(current.id)}`}>开始聊天</Link></Button>
               <Button type="button" variant="outline" onClick={() => void run(exportCharacter)}>导出角色</Button>
-              {current.share_token && <Button type="button" variant="outline" onClick={() => void run(() => publish(false))}>关闭分享</Button>}
+              {current.share_token && <Button type="button" variant="outline" onClick={() => void run(closeSharing)}>关闭分享</Button>}
             </>}
           </div>
           {shareUrl && <div className="space-y-2"><Label htmlFor="character-share">分享链接 · 版本 {current?.shared_revision}</Label>

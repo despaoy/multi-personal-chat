@@ -744,9 +744,9 @@ class ApiClient {
     });
   }
 
-  publishLibraryCharacter(current: CharacterLibraryRecord, enabled: boolean, preview?: import('./api-contracts').CharacterPublicationPreview) {
+  setLibraryCharacterSharing(current: CharacterLibraryRecord, preview: import('./api-contracts').CharacterPublicationPreview | null) {
     return this.request<{ share_token: string | null; shared_revision: number | null; publication_id: string | null }>(`/character-library/${current.id}/sharing`, {
-      method: 'PUT', body: JSON.stringify({ revision: current.revision, enabled,
+      method: 'PUT', body: JSON.stringify({ revision: current.revision, enabled: preview !== null,
         ...(preview ? { corpus_id: preview.corpus_id, source_ids: preview.sources.map(source => source.id),
           preview_id: preview.preview_id, previous_publication_id: preview.previous_publication_id } : {}) }),
     });
