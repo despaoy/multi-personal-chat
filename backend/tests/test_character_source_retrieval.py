@@ -25,7 +25,7 @@ from services.character_chat import CharacterChatService, prepare_request
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
 from services.character_chat_vectors import embedding_identity
 from services.character_source_indexing import publish_source_index
-from services.character_source_retrieval import retrieve_configured_sources, retrieve_source_context
+from services.character_source_retrieval import _source_passages, retrieve_configured_sources, retrieve_source_context
 
 
 class Provider:
@@ -135,6 +135,39 @@ def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage
         assert all('schools' not in rows for rows in seen[1:])
     finally:
         db.close_connection()
+
+
+def test_adjacent_followup_protects_only_verified_neighbors_of_the_expanded_citation():
+    lines = ['雾' * 1480, '别来找我。', '灯' * 350 + '随即离去。']
+    corpus = {'id': 'v1', 'sources': [{'id': name, 'content': '\n'.join(lines)} for name in ('scene', 'other')]}
+
+    def passage(source, start, end, version='v1'):
+        return {'id': f'{version}:{source}:{start}:{end}', 'source_id': source, 'corpus_revision': version,
+                'line_start': start, 'line_end': end, 'content': '\n'.join(lines[start - 1:end])}
+
+    first, last = passage('scene', 1, 2), passage('scene', 3, 3)
+    others = [passage('other', 1, 2), passage('other', 3, 3)]
+    for i in range(SOURCE_EVIDENCE_LIMIT - 2):
+        corpus['sources'].append({'id': str(i), 'content': lines[0]})
+        others.append(passage(str(i), 1, 1))
+
+    def ids(question, anchor, tail, *remaining):
+        ranked = [*others[:-1], tail]
+        result = _source_passages(ranked, [*ranked, *remaining], corpus, anchor, question)
+        assert len({item['id'] for item in result}) == len(result) == SOURCE_EVIDENCE_LIMIT
+        return [item['id'] for item in result if item['source_id'] == 'scene']
+
+    left, right = first['id'], 'v1:scene:2:3'
+    assert ids('下一句呢？', left, last, first) == [left, right]
+    assert ids('上一句呢？', right, first, last) == [right, left]
+    assert ids('那他呢？', left, last, first) == [left]
+    assert ids('那你能续写下一句吗？', left, last, first) == [left]
+    assert ids('那这句话的下一句呢？', left, last, first) == [left, right]
+    assert ids('上一句呢？', left, last, first) == [left]
+    assert ids('下一句呢？', left, first, passage('scene', 2, 3, 'v2')) == [left]
+    assert ids('下一句呢？', left, others[-1], last) == []
+    assert ids('下一句呢？', left, others[-1], first, last) == [left, right]
+    assert ids('上一句和下一句呢？', left, last, first, passage('scene', 2, 3)) == [left, right]
 
 
 def test_timed_out_source_rerank_keeps_its_slot_without_blocking_following_requests(monkeypatch):

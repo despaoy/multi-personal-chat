@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 from dataclasses import replace
 
 import httpx
@@ -39,17 +40,36 @@ def _bound_edition_revoked(repo, session):
     )
 
 
-def _source_passages(ranked, verified, corpus, prior_passage_id):
+def _source_passages(ranked, verified, corpus, prior_passage_id, question):
     passages = expand_source_context(ranked, corpus)
     if not prior_passage_id:
         return passages
     # Rebuild the exact edition and span from this search's verified hits.
     # The previous citation supplies only an ID, never an answer or excerpt.
-    if not any(item['id'] == prior_passage_id for item in passages):
+    directions = re.findall(
+        r'(?:^|[，,、和与及的那这他她它]|刚才|当时|接着|随后|后来|然后|这句(?:话)?)\s*([上下])一?句', question,
+    )
+    candidates = passages
+    if directions or not any(item['id'] == prior_passage_id for item in passages):
         remaining = [item for item in verified if item not in ranked]
-        passages.extend(item for item in expand_source_context(remaining, corpus) if item['id'] == prior_passage_id)
-    passages.sort(key=lambda item: item['id'] != prior_passage_id)
-    return passages[:SOURCE_EVIDENCE_LIMIT]
+        candidates = [*passages, *expand_source_context(remaining, corpus)]
+    anchor = next((item for item in candidates if item['id'] == prior_passage_id), None)
+    if not anchor:
+        return passages
+
+    # Expanded spans may overlap or coincide. Protect the requested boundary
+    # before filling the remaining slots in the original ranking order.
+    selected = {anchor['id']: anchor}
+    for direction in dict.fromkeys(directions):
+        line = anchor['line_start'] - 1 if direction == '上' else anchor['line_end'] + 1
+        for item in candidates:
+            if (item['corpus_revision'] == anchor['corpus_revision'] and item['source_id'] == anchor['source_id']
+                    and item['line_start'] <= line <= item['line_end']):
+                selected.setdefault(item['id'], item)
+                break
+    for item in passages:
+        selected.setdefault(item['id'], item)
+    return list(selected.values())[:SOURCE_EVIDENCE_LIMIT]
 
 
 async def retrieve_source_context(request, session, *, database, index, provider, rerank=None, rerank_timeout=None,
@@ -109,7 +129,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
                                           lexical_ranks=lexical_ranks)
     edition_digest = edition['content_digest']
     await asyncio.to_thread(validate, edition_digest)
-    documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id)
+    documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id, request.message)
     packets = document_evidence_packets(documents)
     retrieval = RetrievalResult(status='ok' if documents else 'character_abstention',
                                 evidence='\n\n'.join(p['text'] for p in packets), evidence_packets=packets,
