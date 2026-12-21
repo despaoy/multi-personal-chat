@@ -1417,6 +1417,27 @@ test('removing every draft document is still dirty and cancelled update does not
   await unmount(h.renderer);
 });
 
+test('a failed list refresh cannot reopen a stale character after a successful save', async () => {
+  let reads = 0;
+  const h = await page({
+    listCharacterLibrary: async () => {
+      if (reads++) throw new Error('offline');
+      return { characters: [character] };
+    },
+    saveLibraryCharacter: async settings => ({ ...character, settings, revision: 2 }),
+  });
+  const name = () => h.renderer.root.findByProps({ id: 'character-name' });
+  await change(name(), '远行者');
+  const form = h.renderer.root.findAllByType('form').find(item => text(item).includes('保存角色'));
+  await act(async () => form.props.onSubmit({ preventDefault() {} }));
+  assert.match(text(h.renderer.root), /角色列表刷新失败/);
+  await click(h.renderer, '创建角色');
+  await click(h.renderer, '远行者');
+  assert.equal(name().props.value, '远行者');
+  assert.match(text(h.renderer.root), /正在编辑版本 2/);
+  await unmount(h.renderer);
+});
+
 test('retrying the same new character reuses its request ID until the draft changes or is discarded', async () => {
   const ids = [];
   const h = await page({ saveLibraryCharacter: async (_settings, _current, id) => {

@@ -94,10 +94,20 @@ function CharacterLibrary() {
   const [importPreview, setImportPreview] = useState<CharacterPackage & { request_id: string }>();
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const refresh = useCallback(async () => {
-    const response = await api.listCharacterLibrary();
-    setCharacters(response.characters);
-    setHasMore(response.characters.length === 100);
+  const listRequest = useRef(0);
+  const refresh = useCallback(async (updated?: CharacterLibraryRecord) => {
+    const request = ++listRequest.current;
+    if (updated) setCharacters(items => [updated, ...items.filter(item => item.id !== updated.id)]);
+    try {
+      const response = await api.listCharacterLibrary();
+      if (request !== listRequest.current) return;
+      setCharacters(response.characters);
+      setHasMore(response.characters.length === 100);
+    } catch (error) {
+      if (request !== listRequest.current) return;
+      if (!updated) throw error;
+      setError(`当前角色已更新，但角色列表刷新失败。请点击“刷新列表”。${error instanceof Error ? error.message : error}`);
+    }
   }, []);
 
   useEffect(() => {
@@ -117,6 +127,12 @@ function CharacterLibrary() {
 
   function choose(character?: CharacterLibraryRecord) {
     if (!gate.current && discardAllowed()) select(character);
+  }
+
+  function openSaved(character: CharacterLibraryRecord, notice: string) {
+    select(character);
+    setNotice(notice);
+    return refresh(character);
   }
 
   async function run(operation: () => Promise<void>) {
@@ -141,16 +157,15 @@ function CharacterLibrary() {
       if (creation.current?.key !== key) creation.current = { key, id: createClientId() };
     }
     const saved = await api.saveLibraryCharacter(settings, current, creation.current?.id);
-    select(saved);
-    setNotice('角色设定已保存');
-    await refresh();
+    await openSaved(saved, '角色设定已保存');
   }
 
   async function sharingChanged(result: Awaited<ReturnType<typeof api.setLibraryCharacterSharing>>) {
     if (!current) return;
-    setCurrent({ ...current, ...result });
+    const updated = { ...current, ...result };
+    setCurrent(updated);
     if (!result.share_token) setNotice('分享已关闭');
-    await refresh();
+    await refresh(updated);
   }
 
   async function exportCharacter() {
@@ -179,9 +194,7 @@ function CharacterLibrary() {
         <Button disabled={busy} variant="outline" onClick={() => void run(async () => {
           if (!discardAllowed()) return;
           const preset = await api.installLibraryPreset('kamimaho-kisaki');
-          select(preset);
-          setNotice('已打开月社妃预设。可在资料版本面板查看出处和索引状态。');
-          await refresh();
+          await openSaved(preset, '已打开月社妃预设。可在资料版本面板查看出处和索引状态。');
         })}>添加预设 · 月社妃</Button>
         <Button disabled={busy} variant="outline" onClick={() => fileInput.current?.click()}>导入角色</Button>
         <Button disabled={busy} variant="outline" onClick={() => void run(async () => {
@@ -220,8 +233,8 @@ function CharacterLibrary() {
         <Button disabled={busy} onClick={() => void run(async () => {
           if (!discardAllowed()) return;
           const imported = await api.importLibraryCharacter(importPreview);
-          select(imported); setImportPreview(undefined); setNotice('角色已导入，可继续编辑或开始试聊。');
-          await refresh();
+          setImportPreview(undefined);
+          await openSaved(imported, '角色已导入，可继续编辑或开始试聊。');
         })}>确认导入为新角色</Button>
         <Button disabled={busy} variant="outline" onClick={() => setImportPreview(undefined)}>取消导入</Button>
       </div>
@@ -229,13 +242,13 @@ function CharacterLibrary() {
     {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{error}</p>}
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     {shareToken && <SharedCharacterPreview key={shareToken} token={shareToken} disabled={busy} acquire={() => !gate.current && discardAllowed() && acquire()} release={release} onCopied={async character => {
-      select(character); setShareToken('');
+      setShareToken('');
       window.history.replaceState(null, '', '/character-library');
-      setNotice('已复制为独立角色，资料处理状态见下方。'); await refresh();
+      await openSaved(character, '已复制为独立角色，资料处理状态见下方。');
     }} />}
     {current?.source_character_id && <CharacterSourceUpdatePanel key={`update:${current.id}:${current.revision}:${sourceEpoch}`}
       character={current} disabled={busy} begin={beginUpdate} end={release} onImported={async saved => {
-        select(saved); setNotice('已导入最终预览中的更新，已有会话保持原版本。'); await refresh();
+        await openSaved(saved, '已导入最终预览中的更新，已有会话保持原版本。');
       }} />}
     <div className="grid gap-6 md:grid-cols-[220px_1fr]">
       <nav aria-label="角色列表" className="space-y-2">
@@ -263,7 +276,7 @@ function CharacterLibrary() {
               if (!discardAllowed()) return;
               const latest = await api.getLibraryCharacter(current.id);
               select(latest);
-              await refresh();
+              await refresh(latest);
             })}>载入最新版本</Button>
           </div>}
           <div className="space-y-2"><Label htmlFor="character-name">名字</Label>
