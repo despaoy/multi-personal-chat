@@ -5,7 +5,7 @@ from time import time
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from character.proactive_candidates import dated_event_key, outreach_candidates
+from character.proactive_candidates import dated_event_key, outreach_candidates, overlaps_event
 from db.errors import RevisionConflictError
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_library import CharacterNotFoundError
@@ -112,7 +112,7 @@ class CharacterChatProactiveRepository:
             {key: value for key, value in item.items() if key != "event_key"}
             for item in self._candidates(session_id, policy["timezone"], time())
             if (item["source_turn_id"], item["kind"], item["topic"]) not in used_quotes
-            and item["event_key"] not in used_events
+            and not overlaps_event(item["event_key"], item["topic"], used_events.get(item["event_key"]))
             and (item["event_key"], item["topic"]) not in manual
         ][:8]
 
@@ -257,12 +257,15 @@ class CharacterChatProactiveRepository:
         elif kind == "event":
             event_key = dated_event_key(topic, datetime.fromtimestamp(now, UTC).isoformat(), policy["timezone"],
                                         calendar_only=True)
+        distinct = ()
         if event_key is not None:
             _, used_events, manual = self._used_candidates(session_id, policy["timezone"])
+            previous = used_events.get(event_key, ())
             if source_turn_id is None:
-                duplicate = topic in used_events.get(event_key, ())
+                duplicate = topic in previous
             else:
-                duplicate = event_key in used_events or (event_key, topic) in manual
+                duplicate = overlaps_event(event_key, topic, previous) or (event_key, topic) in manual
+                distinct = previous
             if duplicate:
                 if saved := existing():
                     return saved
@@ -272,6 +275,11 @@ class CharacterChatProactiveRepository:
         # intentionally repeat; crossing entry points requires the same text.
         event_match = ("source_turn_id IS NOT NULL AND topic=:topic" if source_turn_id is None
                        else "source_turn_id IS NOT NULL OR topic=:topic")
+        if distinct:
+            # Exempt only the companies checked above. Unseen concurrent inserts still block the write.
+            others = {f"other_{i}": text for i, text in enumerate(distinct)}
+            params.update(others)
+            event_match = f"({event_match}) AND topic NOT IN ({','.join(':' + k for k in others)})"
         self.db.revision_transaction([
             self._session_guard(session),
             ("UPDATE character_chat_proactive_policies SET revision=revision "

@@ -153,6 +153,40 @@ def test_rephrasing_a_dated_event_does_not_create_a_second_reminder(proactive, m
     assert choice["id"] == "different-reminder"
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_same_day_interviews_distinguish_explicit_companies(proactive, monkeypatch, legacy):
+    repo, session = proactive
+    sid = session["id"]
+    created = "2026-11-20T17:00:00+00:00"
+    now = datetime.fromisoformat(created).timestamp()
+    monkeypatch.setattr("repositories.character_chat.timestamp", lambda: created)
+    monkeypatch.setattr("repositories.character_chat_proactive.time", lambda: now)
+    repo.set_policy("owner", sid, 0, **policy(quiet_start=None, quiet_end=None))
+
+    def mention(request, text):
+        return repo.chats.commit_turn(repo.chats.get("owner", sid), request, text, "好", "fixture")
+
+    morning = mention("am", "我11月25日上午参加甲公司的面试")
+    afternoon = mention("pm", "下周三我去乙公司面试")
+    second, first = repo.candidates("owner", sid)
+    due = first["suggested_at"]
+    repo.schedule("owner", sid, 1, "am", "event", first["topic"], due, source_turn_id=morning["id"])
+    repo.change_schedule("owner", sid, "am", due, due + 3600)
+    if legacy:
+        repo.db.execute_sql("UPDATE character_chat_proactive_jobs SET event_key=NULL WHERE session_id=:sid", {"sid": sid})
+    assert repo.candidates("owner", sid) == [second]
+    repo.schedule("owner", sid, 1, "pm", "event", second["topic"], due + 90000, source_turn_id=afternoon["id"])
+    for request, text in (("repeat", "下周三我有甲公司面试"), ("plan", "我下周三准备去甲公司面试"),
+                          ("again", "我下周三有一场甲公司面试"), ("uncertain", "我下周三有面试")):
+        turn = mention(request, text)
+        assert not repo.candidates("owner", sid)
+        with pytest.raises(ValueError, match="已有安排"):
+            repo.schedule("owner", sid, 1, request, "event", text, due + 7200, source_turn_id=turn["id"])
+    assert repo.deliver_due(now=due) == 0
+    assert repo.deliver_due(now=due + 3600) == 1
+    assert repo.deliver_due(now=due + 90000) == 1
+
+
 @pytest.mark.parametrize("manual_first", [False, True])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_dated_event_is_not_sent_twice_across_manual_and_candidate(proactive, monkeypatch, manual_first, legacy):

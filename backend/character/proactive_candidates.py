@@ -69,11 +69,42 @@ def dated_event_key(quote, created_at, timezone, *, calendar_only=False):
     return _event_key(set(_EVENT.findall(quote)), day)
 
 
+_INTERVIEW_PREFIX = re.compile(
+    r"^我?(?:上午|下午|晚上|早上|中午)?我?(?:还|也)?(?:准备|打算|要|会|将|得)?"
+    r"(?:去|在|有)?(?:参加)?(?:一场|一个)?"
+)
+
+
+def _company(quote):
+    if quote.count("公司") != 1:
+        return None
+    phrase = _DATE_HINT.sub("", quote).replace(" ", "").strip("，,")
+    match = re.fullmatch(r"([甲乙丙丁戊己庚辛壬癸A-Za-z]|[一-鿿A-Za-z0-9]{2,20})公司的?面试",
+                         _INTERVIEW_PREFIX.sub("", phrase))
+    if not match:
+        return None
+    name = match[1].casefold()
+    # A leftover time, verb or demonstrative is not evidence of a different employer.
+    if re.search(r"点|去|参加|收到|面试|准备|安排|通知|公司|这|那|同一|某|另|家$|个$", name):
+        return None
+    if name in {"他们", "自己", "对方", "我们", "你们"}:
+        return None
+    return name
+
+
+def overlaps_event(key, topic, previous):
+    """Only explicitly distinct companies separate interviews on the same date."""
+    if not previous:
+        return False
+    name = _company(topic) if key.startswith("面试:") else None
+    return not name or any(_company(other) in (None, name) for other in previous)
+
+
 def outreach_candidates(turns, timezone, now):
     """Read newest-first active user turns. Dates only prefill a user-confirmed draft."""
     candidates = []
     seen_events = set()
-    seen_dated = set()
+    seen_dated = {}
     seen_undated = set()
     seen_topics = set()
     for turn in turns:
@@ -88,8 +119,13 @@ def outreach_candidates(turns, timezone, now):
                     unseen = events - seen_events
                     seen_undated.update(events)
                 else:
-                    unseen = {event for event in events - seen_undated if (event, day) not in seen_dated}
-                    seen_dated.update((event, day) for event in events)
+                    unseen = set()
+                    for event in events:
+                        key = _event_key({event}, day)
+                        previous = seen_dated.setdefault(key, [])
+                        if event not in seen_undated and not overlaps_event(key, quote, previous):
+                            unseen.add(event)
+                        previous.append(quote)
                 seen_events.update(events)
                 if not excluded and unseen and not _PAST.search(quote) and (
                     _DATE_HINT.search(quote) or _EVENT_INTENT.search(quote)
