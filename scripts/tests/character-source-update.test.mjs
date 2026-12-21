@@ -984,10 +984,12 @@ test('a delayed chat link cannot replace the session selected while it loads', a
   }
 });
 
-test('failed background work can be retried without blaming individual models or resending', async () => {
+test('background retry keeps the draft and polls through a disconnect without requeueing', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
   const retries = [];
+  let reads = 0;
   const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
     mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
   const load = loader({
@@ -997,11 +999,13 @@ test('failed background work can be retried without blaming individual models or
     getCharacterProactiveInbox: async () => ({ messages: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
     getCharacterChat: async () => {
+      if (retries.length && ++reads === 1) throw new Error('断线');
       const status = retries.length ? 'completed' : 'failed';
-      return { session: { ...session, state: { ...session.state, memory_processing: status, relationship_processing: status } },
+      return { session: { ...session, revision: retries.length ? 6 : 4,
+        state: { ...session.state, memory_processing: status, relationship_processing: status } },
         turns: [{ id: 't', message: '还在吗？', reply: '茶刚泡好。' }], enrichment_retryable: !retries.length };
     },
-    retryChatEnrichment: async (id, revision) => { retries.push([id, revision]); },
+    retryChatEnrichment: async (id, revision) => { retries.push([id, revision]); return { queued: true }; },
   });
   let renderer;
   try {
@@ -1013,7 +1017,17 @@ test('failed background work can be retried without blaming individual models or
       assert.match(text(panel), /保存修改后将无法重试/);
     }
     assert.doesNotMatch(page(), /自动关系更新失败|自动记忆提取失败/);
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    await change(input(), '下一句');
     await click(renderer, '重试后台整理');
+    assert.match(page(), /正在整理记忆/);
+    await act(async () => t.mock.timers.tick(500));
+    assert.match(page(), /暂时无法获取整理进度/);
+    assert.equal(button(renderer, '发送').props.disabled, true);
+    await act(async () => t.mock.timers.tick(3000));
+    assert.equal(input().props.value, '下一句');
+    assert.equal(button(renderer, '发送').props.disabled, false);
+    assert.equal(reads, 2);
     assert.deepEqual(retries, [['room', 4]]);
     assert.doesNotMatch(page(), /后台整理失败|保存修改后将无法重试/);
     assert.equal(renderer.root.findAllByType('article').length, 1);

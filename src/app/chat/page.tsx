@@ -870,7 +870,10 @@ function ChatWorkspace() {
             <p>回复已保存，本轮后台整理失败。要补充这轮的记忆、关系和摘要，请在继续聊天前重试，无需重发消息。</p>
             <Button variant="outline" disabled={busy} onClick={() => run(async () => {
               await api.retryChatEnrichment(session.id, session.revision);
-              await open(session.id);
+              // Poll from the last observed revision, even if the first status read fails.
+              setSnapshot(current => current?.session === session
+                ? { ...current, enrichment_pending: true, enrichment_retryable: false }
+                : current);
             }, setMessageError)}>重试后台整理</Button>
           </div>}
           {generation && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
