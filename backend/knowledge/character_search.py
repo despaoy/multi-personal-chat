@@ -28,11 +28,24 @@ class CharacterSearchScope:
         return values
 
 
+def _unique_chapter(name, source_titles):
+    matches = [title for title in source_titles if name in title]
+    if len(matches) <= 1:
+        return bool(matches)
+    # Preset excerpts cite their parent file in the title. Only collapse
+    # those references when the complete file is also bound to this edition.
+    files = [title for title in matches if title.endswith('.txt')]
+    if len(files) != 1:
+        return False
+    reference = re.compile(r'（' + re.escape(files[0]) + r' 第\d+–\d+行）$')
+    return all(title == files[0] or reference.search(title) for title in matches)
+
+
 def _lexical_query(query, source_titles):
     # A chapter name is shared by all its chunks. Score the scene separately
     # while allowing a title match alone for short follow-ups.
     names = re.findall(r'《([^《》]+)》', query)
-    if len(names) == 1 and sum(names[0] in title for title in source_titles) == 1:
+    if len(names) == 1 and _unique_chapter(names[0], source_titles):
         text = query.replace(f'《{names[0]}》', '').strip()
         if any(char.isalnum() for char in text):
             return {

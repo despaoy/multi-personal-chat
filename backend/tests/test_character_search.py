@@ -58,6 +58,7 @@ async def test_hybrid_search_filters_both_channels_and_returns_metadata_only():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('excerpts', [[], ['选段 · 送信（短篇集·夜航.txt 第10–15行）']])
 @pytest.mark.parametrize('question, scene', [
     ('《夜航》小满把信交给谁？', '小满把信交给谁？'),
     ('《夜航》呢？', '呢？'),
@@ -66,7 +67,7 @@ async def test_hybrid_search_filters_both_channels_and_returns_metadata_only():
     ('《夜航》和《晨曲》有什么不同？', None),
     ('《短篇集》小满是谁？', None),
 ])
-async def test_only_a_unique_bound_title_separates_scene_from_title(question, scene):
+async def test_only_a_unique_bound_title_separates_scene_from_title(question, scene, excerpts):
     def respond(request):
         query = json.loads(request.content)['query']
         if 'knn' in query:
@@ -84,7 +85,7 @@ async def test_only_a_unique_bound_title_separates_scene_from_title(question, sc
 
     async with httpx.AsyncClient(base_url='http://localhost:9200', transport=httpx.MockTransport(respond)) as client:
         results = await CharacterSearchIndex(client, 'test', 3).candidates(
-            SCOPE, question, [1, 0, 0], source_titles=['短篇集·夜航', '短篇集·晨曲'])
+            SCOPE, question, [1, 0, 0], source_titles=[*excerpts, '短篇集·夜航.txt', '短篇集·晨曲.txt'])
     assert results[0]['chunk_id'] == 'both'
     ranks = {r['chunk_id']: r['lexical_rank'] for r in results if 'lexical_rank' in r}
     assert ranks == ({'scene': 1, 'both': 2} if scene else {})
