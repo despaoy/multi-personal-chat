@@ -1092,6 +1092,29 @@ def test_continuation_choices_isolate_memory_relationship_and_raw_history(repo):
         repo.create("1", entry["id"], "初识不能调整继承", reset_relationship=True)
 
 
+def test_mixed_branch_recalls_only_inherited_turns_from_its_bound_version(repo):
+    entry = character(repo)
+    source = repo.create("1", entry["id"], "旧版")
+    source, _ = turn(repo, source, "借书卡上写着白桦坡。")
+    repo.characters.update("1", entry["id"], 1, CharacterSettings(name="旅人", persona="店主", greeting="欢迎。"))
+    parent = repo.create("1", entry["id"], "新版", source_session_id=source["id"],
+                         source_revision=source["revision"], accept_settings_change=True, expected_character_revision=2)
+    parent, item = turn(repo, parent, "风铃上写着紫竹巷。")
+    parent, _ = turn(repo, parent, "清点货架。" * 2600)
+    parent, pivot = turn(repo, parent, "走吧。")
+    branch = repo.create("1", entry["id"], "分支", source_session_id=parent["id"],
+                         source_revision=parent["revision"], source_turn_id=pivot["id"])
+
+    def prompt():
+        request = prepare_request(branch, [], "风铃上写着什么？借书卡上又写着什么？")
+        return build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+
+    text = prompt()
+    assert "紫竹巷" in text and "白桦坡" not in text
+    branch["state"]["summary_excluded_turn_ids"] = [item["id"]]
+    assert "紫竹巷" not in prompt()
+
+
 def test_versioned_continuation_places_new_greeting_after_marked_old_dialogue(repo):
     entry = character(repo)
     source = repo.create("1", entry["id"], "旧版")

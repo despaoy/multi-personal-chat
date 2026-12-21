@@ -260,8 +260,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         pair = ({"role": "user", "content": date_prefix + prefix + turn["message"]},
                 {"role": "assistant", "content": prefix + turn["reply"]})
         folded = turn["id"] in foldable
+        # A branch can inherit both old and current versions. Check the individual turn.
         allowed = turn["id"] not in excluded and (
-            index >= len(inherited) or (revision is not None and turn_revision == revision and not mixed_settings)
+            index >= len(inherited) or (revision is not None and turn_revision == revision)
         )
         dialogue_turns.append((turn, allowed, folded, len(folded_offsets) if folded else primary_count))
         if not folded:
