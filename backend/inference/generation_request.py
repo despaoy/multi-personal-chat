@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass, field, replace
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Literal
 
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS as CONTEXT_SAFETY_MARGIN_TOKENS
@@ -24,6 +24,7 @@ from inference.prompt_policy import (
     compose_system_prompt,
     sanitize_speaker_label,
 )
+from inference.request_context import get_request_context, use_request_context
 
 if TYPE_CHECKING:  # pragma: no cover - 仅类型注解使用，避免运行时反向依赖
     from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -408,6 +409,16 @@ def _system_prompt(request: GenerationRequest) -> str:
 
 def build_generation_request(request: GenerationRequest) -> GenerationPlan:
     """Build the one canonical model-facing message and parameter contract."""
+    context = get_request_context()
+    if context is None or not (request.history or request.complete_history):
+        return _build_dialogue_plan(request)
+    # Summary fitting, dialogue restoration and focus revisit the same turns.
+    # Share counts only during this synchronous build, never across providers.
+    with use_request_context(replace(context, count_tokens=cache(context.count_tokens))):
+        return _build_dialogue_plan(request)
+
+
+def _build_dialogue_plan(request: GenerationRequest) -> GenerationPlan:
     plan = _plan_dialogue(request)
     if request.focus_long_dialogue and plan.should_generate and plan.history_policy == "conversation":
         from inference.dialogue_focus import focus_dialogue

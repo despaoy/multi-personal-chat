@@ -6,6 +6,26 @@ from character.memory_llm import build_memory_llm_messages
 from character.source_memory import compile_sources
 from evaluation.deepseek_live_adapter import cloud_context_budgets
 from inference.generation_request import GenerationRequest, build_generation_request
+from inference.request_context import InferenceRequestContext, get_request_context, use_request_context
+
+
+def test_history_token_counts_are_reused_only_within_one_build():
+    history = [{"role": "user", "content": "去渡口"}, {"role": "assistant", "content": "走吧"}]
+    request = GenerationRequest(message="到了吗？", history=history, complete_history=tuple(history),
+                                context_window_tokens=8192)
+    counted = []
+
+    def count(text):
+        counted.append(text)
+        return len(text)
+
+    context = InferenceRequestContext("mock", None, count)
+    with use_request_context(context):
+        for attempt in (1, 2):
+            plan = build_generation_request(request)
+            assert list(plan.messages[-3:-1]) == history
+            assert counted.count("去渡口") == attempt
+            assert get_request_context() is context
 
 
 def test_cloud_budget_does_not_change_local_serving_window(monkeypatch):
@@ -42,10 +62,9 @@ def test_expanded_source_budget_preserves_whole_long_source():
 
 def test_selector_and_semantic_keep_complete_large_inputs():
     from character.evidence_selector import selection_messages
-    from inference.context_budget import InputBudgetError
     from character.models import InteractionState, MemoryItem
     from character.semantic_state_estimator import build_semantic_review_messages
-    from inference.context_budget import ReviewContextBudget
+    from inference.context_budget import InputBudgetError, ReviewContextBudget
 
     message = '待分析材料。' * 2200 + '末尾限定不是我的经历。'
     history = [{'role': 'user', 'content': '历史前提。' * 1800 + '不是现实承诺。'},
