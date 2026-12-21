@@ -572,6 +572,33 @@ def turn(repo, session, text="你好", state=None):
     return repo.get("1", session["id"]), result
 
 
+@pytest.mark.parametrize("action", ["retract", "replace", "correct", "delete"])
+def test_rewriting_chat_state_removes_obsolete_vectors(repo, action):
+    from repositories.character_chat_vectors import CharacterChatVectorRepository
+
+    session, pivot = turn(repo, repo.create("1", character(repo)["id"], "饮品"))
+    sid = session["id"]
+    session = repo.manage_memory("1", sid, session["revision"], content="我平时喝茶")
+    memory_id = session["state"]["memories"][0]["id"]
+    vectors = CharacterChatVectorRepository(repo.database)
+    index = {memory_id: [1.0, 0.0]}
+    vectors.replace(session, "tea", index)
+    assert vectors.ready(session, "tea", 2)
+    if action == "retract":
+        repo.retract("1", sid, pivot["id"], session["revision"])
+    elif action == "replace":
+        repo.commit_turn(session, "new", "再见", "明天见", "test", replace_turn_id=pivot["id"],
+                         state=session["baseline"]["state"])
+    else:
+        repo.manage_memory("1", sid, session["revision"], memory_id=memory_id,
+                           content="我平时喝牛奶" if action == "correct" else None)
+    with pytest.raises(RevisionConflictError):
+        vectors.replace(session, "tea", index)
+    assert not repo.database.execute_sql(
+        "SELECT memory_id FROM character_chat_memory_vectors WHERE session_id=:sid", {"sid": sid},
+    )
+
+
 def test_initial_and_explicit_inheritance_versions(repo):
     entry = character(repo)
     original = repo.create("1", entry["id"], "初识")

@@ -27,6 +27,11 @@ from repositories.character_library import CharacterLibraryRepository, Character
 EvidenceScope = Literal["all", "latest", "after_cursor", "none"]
 
 
+def _discard_memory_vectors(session_id):
+    # The revision check blocks reuse, but an empty memory set never triggers an index rebuild.
+    return "DELETE FROM character_chat_memory_vectors WHERE session_id=:id", {"id": session_id}, None
+
+
 @with_config(ConfigDict(extra="ignore"))
 class _OmittedCheckpoint(TypedDict):
     """Keep one placeholder per turn without decoding its nested state_after."""
@@ -787,6 +792,7 @@ class CharacterChatRepository:
     def deactivate_after(session_id, position):
         params = {"id": session_id, "position": position}
         return (
+            _discard_memory_vectors(session_id),
             ("UPDATE character_chat_proactive_jobs SET status='cancelled',topic='',content=NULL "
              "WHERE session_id=:id AND status IN ('pending','failed','sent') AND source_turn_id IN ("
              "SELECT id FROM character_chat_turns WHERE session_id=:id AND position>=:position AND active=1)",
@@ -963,7 +969,11 @@ class CharacterChatRepository:
         if memory_id is None:
             current_state["memories"].append(memory)
         finish_pending_processing(current_state, "skipped")
-        statements = [self.cas(session, current_state), *self.revoke_changed_shares(session_id, current_state)]
+        statements = [
+            self.cas(session, current_state),
+            _discard_memory_vectors(session_id),
+            *self.revoke_changed_shares(session_id, current_state),
+        ]
         baseline = copy.deepcopy(session["baseline"])
         # Keep the original evidence source and the session that supplied the corrected wording.
         if (current is not None and content is not None and content != current["content"]
