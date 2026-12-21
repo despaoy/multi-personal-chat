@@ -85,7 +85,7 @@ class CharacterChatEnrichmentRepository:
              {"turn": turn_id, "revision": expected_revision}, None)
         ])
 
-    def fail(self, turn_id, expected_revision=None):
+    def fail(self, turn_id, expected_revision=None, stage=None):
         job = self._active_job(turn_id, expected_revision)
         if job is None:
             return "inactive"
@@ -98,6 +98,8 @@ class CharacterChatEnrichmentRepository:
             return "inactive"
         state = copy.deepcopy(session["state"])
         finish_pending_processing(state, "failed")
+        if stage:
+            state["enrichment_failed_stage"] = stage
         try:
             self.database.revision_transaction([
                 self.chats.cas(session, state),
@@ -125,6 +127,7 @@ class CharacterChatEnrichmentRepository:
             raise RevisionConflictError()
         state = copy.deepcopy(session["state"])
         state.update(memory_processing="pending", relationship_processing="pending", summary_processing="pending")
+        state.pop("enrichment_failed_stage", None)
         self.database.revision_transaction([
             self.chats.cas(session, state),
             ("UPDATE character_chat_enrichment_jobs SET status='pending',expected_revision=:next "

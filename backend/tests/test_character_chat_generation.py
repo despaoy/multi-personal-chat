@@ -31,7 +31,7 @@ def setup(tmp_path):
     db.close_connection()
 
 
-@pytest.mark.parametrize("failure", ["memory", "relationship", "summary", "embeddings"])
+@pytest.mark.parametrize("failure", ["memory", "relationship", "summary", "embeddings", "commit"])
 def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monkeypatch, caplog, failure):
     from services import temporal_chat
 
@@ -58,8 +58,14 @@ def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monk
 
     def vectors(state):
         calls.append("embeddings")
-        raise TimeoutError("PRIVATE-PAYLOAD")
+        if failure == "embeddings":
+            raise TimeoutError("PRIVATE-PAYLOAD")
 
+    def commit(*args):
+        calls.append("commit")
+        raise RuntimeError("PRIVATE-SQL")
+
+    monkeypatch.setattr(temporal_chat.CharacterChatEnrichmentRepository, "commit", commit)
     monkeypatch.setattr(temporal_chat, "enrich_state", memory)
     monkeypatch.setattr(temporal_chat, "enrich_relationship", relationship)
     monkeypatch.setattr(temporal_chat, "enrich_summary", summary)
@@ -69,14 +75,17 @@ def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monk
     job = {"turn_id": turn["id"], "expected_revision": 2}
     with pytest.raises(temporal_chat.ApplicationError) as error:
         asyncio.run(activities.enrich(job))
-    stages = ["memory", "relationship", "summary", "embeddings"]
+    stages = ["memory", "relationship", "summary", "embeddings", "commit"]
     assert calls == stages[:stages.index(failure) + 1]
     assert repo.get("1", session["id"])["state"] == state
     assert error.value.type == "ChatEnrichmentUnavailable" and error.value.__context__ is None
+    assert tuple(error.value.details) == (failure,)
     assert "PRIVATE-" not in caplog.text + str(error.value)
     assert f"stage={failure}" in caplog.text
     if failure == "embeddings":
         assert "type=TimeoutError" in caplog.text
+    assert asyncio.run(activities.fail({**job, "failed_stage": failure})) == "failed"
+    assert repo.get("1", session["id"])["state"]["enrichment_failed_stage"] == failure
 
 
 @pytest.mark.parametrize("changed", [False, True])

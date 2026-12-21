@@ -228,6 +228,7 @@ export interface CharacterChatSession extends CharacterChatSummary {
     memory_processing?: 'pending' | 'disabled' | 'skipped' | 'completed' | 'failed';
     relationship_processing?: 'pending' | 'disabled' | 'skipped' | 'completed' | 'failed';
     summary_processing?: 'pending' | 'disabled' | 'skipped' | 'completed' | 'failed';
+    enrichment_failed_stage?: 'memory' | 'relationship' | 'summary' | 'embeddings' | 'commit';
     summaries?: Array<{ summary: string; source_request_id: string; evidence: Array<{ turn_id: string; role: 'user' | 'assistant'; quote: string }> }>;
   };
 }

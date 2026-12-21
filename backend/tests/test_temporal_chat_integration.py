@@ -150,13 +150,16 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
                     assert "PRIVATE-" not in history
                     assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 0
                     if outcome == "fail":
+                        assert current["state"]["enrichment_failed_stage"] == "memory"
                         retries = CharacterChatEnrichmentRepository(db)
                         retries.retry("1", session["id"], current["revision"])
+                        assert "enrichment_failed_stage" not in repo.get("1", session["id"])["state"]
                         assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 1
                         retry_handle = env.client.get_workflow_handle("character-enrichment-" + turn["id"] + "-4")
                         assert await asyncio.wait_for(retry_handle.result(), 30) == "completed"
                         assert len(repo.turns("1", session["id"])) == 1
                         assert repo.get("1", session["id"])["state"]["memory_processing"] == "completed"
+                        assert "enrichment_failed_stage" not in repo.get("1", session["id"])["state"]
                 assert attempts == {"success": 1, "fail": 4}
 
             # Accept an outbox job while no worker is polling, then start a new worker.

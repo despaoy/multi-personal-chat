@@ -468,6 +468,9 @@ class CharacterChatRepository:
                     raise ValueError("角色设定已有新版本，请查看差异并确认继承")
                 if settings_changed and expected_character_revision is None:
                     raise ValueError("请先查看并指定确认的角色设定版本")
+            state.pop("enrichment_failed_stage", None)
+            for turn in history:
+                turn.get("state_after", {}).pop("enrichment_failed_stage", None)
             baseline = {"history": history, "state": state}
             # Lock/check the source revision in the same transaction as the new snapshot.
             statements.append(
@@ -698,6 +701,7 @@ class CharacterChatRepository:
         if not reply.strip():
             raise ValueError("模型回复为空")
         state = copy.deepcopy(session["state"] if state is None else state)
+        state.pop("enrichment_failed_stage", None)
         turn_id = uuid.uuid4().hex
         relationship = state["relationship"]
         if relationship.get("source_request_id") == request_id and relationship.get("source_session_id") == session_id:

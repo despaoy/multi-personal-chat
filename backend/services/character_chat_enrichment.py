@@ -9,6 +9,12 @@ from repositories.character_chat_enrichment import CharacterChatEnrichmentReposi
 logger = logging.getLogger(__name__)
 
 
+class EnrichmentStageError(RuntimeError):
+    def __init__(self, stage):
+        super().__init__("Auxiliary model processing failed")
+        self.stage = stage
+
+
 @contextmanager
 def _stage(name):
     try:
@@ -16,13 +22,13 @@ def _stage(name):
     except Exception as exc:
         # The worker can identify the stage without recording private payloads.
         logger.warning("Chat enrichment failed stage=%s type=%s", name, type(exc).__name__)
-        raise
+        raise EnrichmentStageError(name) from exc
 
 
 def _require_success(state, stage):
     if state.get(f"{stage}_processing") == "failed":
         logger.warning("Chat enrichment failed stage=%s", stage)
-        raise RuntimeError("Auxiliary model processing failed")
+        raise EnrichmentStageError(stage)
 
 
 async def process_enrichment(turn_id, *, database, enrich, relationship, expected_revision=None, summary=None, embeddings=None):

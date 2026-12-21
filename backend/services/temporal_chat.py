@@ -11,12 +11,12 @@ from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
 from infra.environment import read_bool
 from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
-from services.character_chat_enrichment import process_enrichment
+from services.character_chat_enrichment import EnrichmentStageError, process_enrichment
 from services.character_chat_memory import enrich_state
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_summary import enrich_summary
 from services.character_chat_vectors import build_memory_vectors
-from workflows.chat_enrichment import ChatEnrichmentWorkflow
+from workflows.chat_enrichment import FAILURE_STAGES, ChatEnrichmentWorkflow
 
 
 class ChatEnrichmentActivities:
@@ -25,6 +25,7 @@ class ChatEnrichmentActivities:
 
     @activity.defn(name="enrich_character_chat")
     async def enrich(self, job: dict) -> str:
+        details = ()
         try:
             return await process_enrichment(
                 job["turn_id"], database=self.database, expected_revision=job["expected_revision"],
@@ -33,16 +34,21 @@ class ChatEnrichmentActivities:
                 summary=partial(enrich_summary, database=self.database),
                 embeddings=build_memory_vectors if read_bool(os.environ, "CHARACTER_CHAT_VECTORS_ENABLED", False) else None,
             )
+        except EnrichmentStageError as exc:
+            if exc.stage in FAILURE_STAGES:
+                details = (exc.stage,)
         except Exception:
             # Do not persist SQL parameters, model payloads or private exceptions in history.
             pass
-        raise ApplicationError("Background enrichment unavailable", type="ChatEnrichmentUnavailable")
+        raise ApplicationError("Background enrichment unavailable", *details, type="ChatEnrichmentUnavailable")
 
     @activity.defn(name="fail_character_chat_enrichment")
     async def fail(self, job: dict) -> str:
         try:
             repo = CharacterChatEnrichmentRepository(self.database)
-            return await asyncio.to_thread(repo.fail, job["turn_id"], job["expected_revision"])
+            stage = job.get("failed_stage")
+            return await asyncio.to_thread(repo.fail, job["turn_id"], job["expected_revision"],
+                                           stage if stage in FAILURE_STAGES else None)
         except Exception:
             pass
         raise ApplicationError("Background status unavailable", type="ChatEnrichmentStatusUnavailable")
