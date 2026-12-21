@@ -176,7 +176,7 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, editing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
+  const { draft, setDraft, editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const dismissMissing = useCallback((id: string) => {
@@ -923,7 +923,9 @@ function ChatWorkspace() {
             void sendMessage(event.currentTarget);
           }}>
             <Label htmlFor="chat-message">{editing ? '编辑消息并替换后续走向' : '发送消息'}</Label>
-            {editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
+            {editMissing
+              ? <p role="alert" className="text-sm text-destructive">原消息已撤回或被替换，无法保存此次编辑。请先复制需要保留的文字，再取消编辑。</p>
+              : editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
             <textarea ref={messageInput} id="chat-message" required maxLength={8000} disabled={busy} rows={4} className="w-full rounded-md border bg-background p-3" value={draft} onChange={event => setDraft(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy || !canSend}>{busy ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
               {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => resetDraft()}>取消编辑</Button>}

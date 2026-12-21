@@ -338,7 +338,7 @@ test('event excerpts distinguish two records without relabeling corrected or sha
 test('chat distinguishes a prior failure, a new explained failure and a committed edit after a timeout', async () => {
   const body = { request_id: 'original', revision: 4, message: '上一次编辑', replace_turn_id: 'turn' };
   const generation = { status: 'failed', request_id: body.request_id, attempt: 1, error_code: 'local_model_required', body };
-  const snapshot = { session: { id: 'room', revision: 4 }, turns: [], generation };
+  const snapshot = { session: { id: 'room', revision: 4 }, turns: [{ id: 'turn' }], generation };
   const submissions = [];
   const timeout = new Error('send timed out');
   const { useCharacterChatGeneration } = loader({
@@ -390,7 +390,7 @@ test('a saved reply survives failed reads without turning the sent message back 
   })('src/hooks/useCharacterChatGeneration.ts');
   let chat, renderer;
   function Probe() {
-    const [snapshot, onPoll] = React.useState({ session, turns: [] });
+    const [snapshot, onPoll] = React.useState({ session, turns: [{ id: 'turn' }] });
     chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll });
     return null;
   }
@@ -498,6 +498,15 @@ test('manual refresh reconciles restored edits without resending or losing the n
     await click(renderer, '刷新会话');
     assert.equal(input().props.value, '下一句');
     assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
+    await click(renderer, '编辑');
+    await change(input(), '还没发出的改写');
+    snapshot = { session: { ...session, revision: 6 }, turns: [] };
+    await click(renderer, '刷新会话');
+    assert.equal(input().props.value, '还没发出的改写');
+    assert.match(text(renderer.root), /原消息已撤回或被替换/);
+    assert.equal(buttons(renderer).find(button => text(button) === '保存并继续').props.disabled, true);
+    await click(renderer, '取消编辑');
+    assert.equal(input().props.value, '');
     assert.equal(sent.length, 0);
   } finally {
     if (renderer) await unmount(renderer);

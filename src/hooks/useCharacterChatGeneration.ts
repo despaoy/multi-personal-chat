@@ -68,7 +68,8 @@ export function useCharacterChatGeneration(
   const enrichmentPending = snapshot?.enrichment_pending;
   const previous = snapshot?.turns?.length ? snapshot.turns : undefined;
 
-  const canSend = !!draft.trim() && generationStatus !== 'running' && (!enrichmentPending || !!editing);
+  const editMissing = !!editing && !snapshot?.turns.some(turn => turn.id === editing);
+  const canSend = !!draft.trim() && !editMissing && generationStatus !== 'running' && (!enrichmentPending || !!editing);
 
   const resetDraft = useCallback((message = '', turnId?: string) => {
     setRecovery(null);
@@ -225,5 +226,5 @@ export function useCharacterChatGeneration(
     };
   }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, reconcileDraft, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, editing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
+  return { draft, setDraft, editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
 }
