@@ -892,8 +892,13 @@ function ChatWorkspace() {
           {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
             <p>回复已保存，本轮后台整理失败。要补充这轮的记忆、关系和摘要，请在继续聊天前重试，无需重发消息。</p>
             <Button variant="outline" disabled={busy} onClick={() => run(async () => {
-              await api.retryChatEnrichment(session.id, session.revision);
-              // Poll from the last observed revision, even if the first status read fails.
+              try {
+                await api.retryChatEnrichment(session.id, session.revision);
+              } catch (error) {
+                if (error instanceof ApiRequestError && error.status < 500 && error.status !== 408) throw error;
+                setPollError('暂时无法确认后台重试是否已受理，正在查询整理进度。');
+              }
+              // A lost response may follow a committed retry. Poll without resubmitting.
               setSnapshot(current => current?.session === session
                 ? { ...current, enrichment_pending: true, enrichment_retryable: false }
                 : current);

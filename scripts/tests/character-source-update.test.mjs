@@ -1029,7 +1029,7 @@ test('a saved relationship survives a failed refresh without reviving proposals 
   }
 });
 
-test('background retry keeps the draft and polls through a disconnect without requeueing', async t => {
+for (const response of ['accepted', 'lost', 'rejected']) test(`background retry with ${response} response preserves the draft without requeueing`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
@@ -1050,7 +1050,12 @@ test('background retry keeps the draft and polls through a disconnect without re
         state: { ...session.state, memory_processing: status, relationship_processing: status } },
         turns: [{ id: 't', message: '还在吗？', reply: '茶刚泡好。' }], enrichment_retryable: !retries.length };
     },
-    retryChatEnrichment: async (id, revision) => { retries.push([id, revision]); return { queued: true }; },
+    retryChatEnrichment: async (id, revision) => {
+      retries.push([id, revision]);
+      if (response === 'lost') throw new TypeError('offline');
+      if (response === 'rejected') throw new ErrorClass(403);
+      return { queued: true };
+    },
   });
   let renderer;
   try {
@@ -1065,7 +1070,14 @@ test('background retry keeps the draft and polls through a disconnect without re
     const input = () => renderer.root.findByProps({ id: 'chat-message' });
     await change(input(), '下一句');
     await click(renderer, '重试后台整理');
-    assert.match(page(), /正在整理记忆/);
+    if (response === 'rejected') {
+      await act(async () => t.mock.timers.tick(3000));
+      assert.match(page(), /HTTP 403/);
+      assert.equal(reads, 0);
+      assert.equal(input().props.value, '下一句');
+      return;
+    }
+    assert.match(page(), response === 'lost' ? /无法确认后台重试是否已受理/ : /正在整理记忆/);
     await act(async () => t.mock.timers.tick(500));
     assert.match(page(), /暂时无法获取整理进度/);
     assert.equal(button(renderer, '发送').props.disabled, true);
