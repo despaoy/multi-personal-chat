@@ -664,6 +664,56 @@ test('chat polls after a transient disconnect and ignores a response after chang
   }
 });
 
+test('lost creation receipts reuse the request until a new chat or branch is started', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
+  const session = { id: 'old', character_id: character.id, character, title: '茶馆', revision: 1,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [] } };
+  const requests = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    getCharacterChat: async () => ({ session, turns: [{ id: 'turn', message: '你好', reply: '好久不见' }] }),
+    createCharacterChat: async body => { requests.push(body); throw new Error('回执丢失'); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const submit = label => act(async () => {
+      const form = renderer.root.findAllByType('form').find(node => text(node).includes(label));
+      form.props.onSubmit({ preventDefault() {} });
+    });
+    await submit('开始聊天');
+    await submit('开始聊天');
+    assert.ok(requests[0].request_id);
+    assert.deepEqual(requests[1], requests[0]);
+    await click(renderer, '新会话');
+    await submit('开始聊天');
+    assert.notEqual(requests[2].request_id, requests[0].request_id);
+
+    await click(renderer, '茶馆');
+    const startBranch = async () => {
+      await click(renderer, '创建分支');
+      await change(renderer.root.findByProps({ id: 'chat-hypothesis' }), '假如没有下雨');
+    };
+    await startBranch();
+    await submit('保存并进入分支');
+    await submit('保存并进入分支');
+    assert.equal(requests[3].source_turn_id, 'turn');
+    assert.ok(requests[3].request_id);
+    assert.deepEqual(requests[4], requests[3]);
+    await click(renderer, '取消');
+    await startBranch();
+    await submit('保存并进入分支');
+    assert.notEqual(requests[5].request_id, requests[3].request_id);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('retry after creation only reads the saved session even if details and list fail in turn', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
@@ -724,7 +774,8 @@ test('continuation binds a new source edition only after user selection', async 
     }),
     createCharacterChat: async body => {
       submissions.push(body);
-      return submissions.length === 1 ? Promise.reject(new Error('模拟刷新前的失败')) : result;
+      if (submissions.length <= 2) throw new Error('模拟刷新前的失败');
+      return result;
     },
     getCharacterChat: async id => ({ session: { ...result, ...source, id }, turns: [] }),
     getCharacterProactive: async () => ({
@@ -740,12 +791,16 @@ test('continuation binds a new source edition only after user selection', async 
     await submit();
     assert.equal(submissions[0].source_session_id, 'old');
     assert.equal(submissions[0].source_corpus_id, undefined);
+    await submit();
+    assert.deepEqual(submissions[1], submissions[0]);
     const option = renderer.root.findAllByType('label').find(node => text(node).includes('在新会话中使用最新资料版本'));
     assert.ok(option);
     assert.equal(option.findByType('input').props.checked, false);
     await act(async () => option.findByType('input').props.onChange({ target: { checked: true } }));
     await submit();
-    assert.equal(submissions[1].source_corpus_id, 'new-source');
+    assert.equal(submissions[2].source_corpus_id, 'new-source');
+    assert.ok(submissions[0].request_id);
+    assert.notEqual(submissions[2].request_id, submissions[0].request_id);
 
     // Reopening the same source must read its new revision and discard the prior form.
     source.revision++;
@@ -753,8 +808,8 @@ test('continuation binds a new source edition only after user selection', async 
     await act(async () => list.findByType('button').props.onClick());
     await click(renderer, '延续此会话');
     await submit();
-    assert.equal(submissions[2].source_revision, source.revision);
-    assert.equal(submissions[2].source_corpus_id, undefined);
+    assert.equal(submissions[3].source_revision, source.revision);
+    assert.equal(submissions[3].source_corpus_id, undefined);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = originalWindow;

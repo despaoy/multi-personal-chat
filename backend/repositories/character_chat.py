@@ -1,6 +1,7 @@
 """Persist version-bound sessions, inherited snapshots and revision-checked turns."""
 
 import copy
+import hashlib
 import json
 import uuid
 from collections import defaultdict, deque
@@ -65,6 +66,11 @@ class CharacterChatRepository:
         self.characters = CharacterLibraryRepository(database)
 
     def get(self, owner, session_id, *, include_inherited_states=True):
+        session = self._read_session(owner, session_id, include_inherited_states=include_inherited_states)
+        session["baseline"].pop("creation_digest", None)
+        return session
+
+    def _read_session(self, owner, session_id, *, include_inherited_states=True):
         rows = self.database.execute_sql(
             "SELECT * FROM character_chat_sessions WHERE id=:id AND owner_user_id=:owner",
             {"id": session_id, "owner": owner},
@@ -298,7 +304,8 @@ class CharacterChatRepository:
 
     def session_with_latest_turn_id(self, owner, session_id, revision, *, include_history=True):
         """Anchor a state change without loading every message and rewind snapshot."""
-        session = self.get(owner, session_id) if include_history else self.current_checkpoint(owner, session_id)
+        # Baseline rewrites must preserve the private creation receipt.
+        session = self._read_session(owner, session_id) if include_history else self.current_checkpoint(owner, session_id)
         rows = self.database.execute_sql(
             "SELECT s.revision, (SELECT t.id FROM character_chat_turns t "
             "WHERE t.session_id=s.id AND t.active=1 ORDER BY t.position DESC LIMIT 1) AS latest_id "
@@ -407,11 +414,43 @@ class CharacterChatRepository:
                     first["relationship_edits"] = changed
         return history
 
-    def create(
+    def create(self, owner, character_id, title, *, request_id=None, **options):
+        if request_id is None:
+            return self._create(owner, character_id, title, uuid.uuid4().hex, None, **options)
+
+        key = json.dumps(["character-chat", owner, request_id])
+        session_id = uuid.uuid5(uuid.NAMESPACE_URL, key).hex
+        payload = json.dumps([character_id, title, options], sort_keys=True)
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+
+        def replay():
+            try:
+                session = self._read_session(owner, session_id)
+            except CharacterNotFoundError:
+                return None
+            if session["baseline"].pop("creation_digest", None) != digest:
+                raise ValueError("本次创建请求已用于其他会话内容，请重新发起创建")
+            return session
+
+        # The source revision or character settings may have changed since the first response.
+        existing = replay()
+        if existing is not None:
+            return existing
+        try:
+            return self._create(owner, character_id, title, session_id, digest, **options)
+        except RevisionConflictError:
+            existing = replay()
+            if existing is not None:
+                return existing
+            raise
+
+    def _create(
         self,
         owner,
         character_id,
         title,
+        session_id,
+        creation_digest,
         *,
         source_session_id=None,
         source_revision=None,
@@ -550,7 +589,7 @@ class CharacterChatRepository:
                     1,
                 )
             )
-        session_id, now = uuid.uuid4().hex, timestamp()
+        now = timestamp()
         shared_lineage = {}
         if source_session_id:
             # A relationship can outlive both the transcript and an intermediate session.
@@ -640,6 +679,8 @@ class CharacterChatRepository:
                  'revision': character['settings_revision']}, 1,
             ))
         baseline['source_corpus_id'] = source_corpus_id
+        if creation_digest is not None:
+            baseline["creation_digest"] = creation_digest
         params = {
             "id": session_id,
             "owner": owner,
@@ -658,11 +699,20 @@ class CharacterChatRepository:
             (
                 "INSERT INTO character_chat_sessions (id,owner_user_id,character_id,character_revision,title,revision,mode,"
                 "source_session_id,source_turn_id,hypothesis,baseline_json,state_json,created_at,updated_at) "
-                "VALUES (:id,:owner,:character,:version,:title,1,:mode,:source,:turn,:hypothesis,:baseline,:state,:now,:now)",
+                "VALUES (:id,:owner,:character,:version,:title,1,:mode,:source,:turn,:hypothesis,:baseline,:state,:now,:now) "
+                "ON CONFLICT (id) DO NOTHING",
                 params,
                 1,
             )
         )
+        if creation_digest is not None:
+            # A concurrent delete may commit while PostgreSQL waits on the unique ID.
+            # Check its erasure receipt in a fresh statement after acquiring the row.
+            statements.append((
+                "UPDATE character_chat_sessions SET revision=revision WHERE id=:id "
+                f"AND NOT EXISTS (SELECT 1 FROM {ERASURE_TABLE} WHERE session_id=:id)",
+                {"id": session_id}, 1,
+            ))
         statements.extend(create_path(owner, session_id, baseline["history"]))
         self.database.revision_transaction(statements)
         return self.get(owner, session_id)

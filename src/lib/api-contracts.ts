@@ -247,6 +247,7 @@ export interface CharacterChatGeneration {
 }
 
 export interface CreateCharacterChat {
+  request_id?: string;
   source_corpus_id?: string;
   without_original_sources?: boolean;
   network_policy?: 'cloud_allowed' | 'local_only';

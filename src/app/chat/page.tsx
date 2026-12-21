@@ -15,7 +15,8 @@ import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/compo
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
-import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions } from '@/lib/api-contracts';
+import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat } from '@/lib/api-contracts';
+import { createClientId } from '@/lib/client-id';
 import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory } from '@/lib/api-contracts';
 
 const relationshipStages = { stranger: '初识', acquaintance: '认识', familiar: '熟悉', close: '亲近' };
@@ -95,6 +96,8 @@ function ChatWorkspace() {
   const [error, setError] = useState('');
   const [messageError, setMessageError] = useState('');
   const [newSession, setNewSession] = useState(true);
+  const pendingCreation = useRef<{ payload: string; id: string } | null>(null);
+  const resetCreation = useCallback(() => { pendingCreation.current = null; }, []);
   const [unopenedSession, setUnopenedSession] = useState<string>();
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
@@ -250,12 +253,13 @@ function ChatWorkspace() {
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
+    resetCreation();
     setSource('');
     setNewSession(false);
     setUnopenedSession(undefined);
     setBranchTurn(undefined);
     return response;
-  }, [applySnapshot, dismissMissing, reconcileDraft, resetRelationshipDraft]);
+  }, [applySnapshot, dismissMissing, reconcileDraft, resetCreation, resetRelationshipDraft]);
 
   useEffect(() => {
     if (branchOrigin) focusTurn(branchOrigin);
@@ -304,6 +308,7 @@ function ChatWorkspace() {
     setSnapshot(undefined);
     setSource('');
     setAcceptChange(false);
+    resetCreation();
     setNewSession(true);
     resetDraft();
     setBranchTurn(undefined);
@@ -328,7 +333,7 @@ function ChatWorkspace() {
       }
     });
     return () => { active = false; initial?.controller.abort(); };
-  }, [characterId, resetDraft, open]);
+  }, [characterId, resetCreation, resetDraft, open]);
 
   const run = useCallback(async (operation: () => Promise<void>, report: (message: string) => void = setError) => {
     setBusy(true);
@@ -342,6 +347,16 @@ function ChatWorkspace() {
     }
     finally { setBusy(false); }
   }, []);
+
+  async function createSession(body: CreateCharacterChat) {
+    const payload = JSON.stringify(body);
+    if (pendingCreation.current?.payload !== payload) {
+      pendingCreation.current = { payload, id: createClientId() };
+    }
+    const created = await api.createCharacterChat({ ...body, request_id: pendingCreation.current.id });
+    resetCreation();
+    await enterCreatedSession(created.id);
+  }
 
   async function enterCreatedSession(id: string) {
     try {
@@ -364,9 +379,10 @@ function ChatWorkspace() {
   }
 
   const startBranch = useCallback((turnId: string) => {
+    resetCreation();
     setBranchTurn(turnId);
     setHypothesis('');
-  }, []);
+  }, [resetCreation]);
 
   const showMemories = useCallback((turnId: string) => {
     setMemoryTurn(turnId);
@@ -589,6 +605,7 @@ function ChatWorkspace() {
           cancelRestore();
           rememberChatLocation(characterId);
           setUnopenedSession(undefined);
+          resetCreation();
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         <nav aria-label="会话列表" className="space-y-2">
@@ -649,9 +666,9 @@ function ChatWorkspace() {
       <section className="min-w-0 space-y-4">
         {restoring ? <p role="status">正在打开会话…</p> : unopenedSession ? (
           <Button disabled={busy} onClick={() => void run(() => enterCreatedSession(unopenedSession))}>重新打开会话</Button>
-        ) : newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
+        ) : newSession ? <form className="space-y-4 rounded-xl border p-5" onChange={resetCreation} onSubmit={event => { event.preventDefault(); void run(async () => {
           if (!selectedCharacter || !canStart) return;
-          const created = await api.createCharacterChat({ character_id: characterId, title,
+          await createSession({ character_id: characterId, title,
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
             expected_character_revision: preview?.character_revision ?? selectedCharacter.revision,
             ...(!source ? { shared_memory_ids: selectedShared } : {}),
@@ -662,7 +679,6 @@ function ChatWorkspace() {
               ...(relationshipScope === 'settings' ? { relationship_settings_only: true } : {}),
               ...(revisedSummary !== undefined ? { revised_relationship_summary: revisedSummary.trim() } : {}),
               inherit_history: inheritHistory } : {}) });
-          await enterCreatedSession(created.id);
         }); }}>
           <h2 className="text-lg font-medium">开始新的对话</h2>
           <label className="flex items-center gap-2"><input type="checkbox" checked={localOnly} disabled={busy} onChange={event => setLocalOnly(event.target.checked)} />仅使用本地模型</label>
@@ -877,14 +893,11 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
-          {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onSubmit={event => {
+          {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
             event.preventDefault();
             const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();
-            void run(async () => {
-              const branch = await api.createCharacterChat({ character_id: characterId, title: branchTitle || defaultBranchTitle,
-                source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis });
-              await enterCreatedSession(branch.id);
-            });
+            void run(() => createSession({ character_id: characterId, title: branchTitle || defaultBranchTitle,
+              source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis }));
           }}>
             <Label htmlFor="branch-title">分支名称（可选）</Label>
             <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle} />

@@ -3,8 +3,10 @@
 import asyncio
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from threading import Barrier
 
 import pytest
 from fastapi import FastAPI
@@ -185,6 +187,55 @@ def repo(tmp_path):
 
 def character(repo):
     return repo.characters.create("1", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+
+
+def test_create_receipt_survives_edits_is_owner_scoped_and_cannot_revive_deleted_session(repo):
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+    app.dependency_overrides[repository] = lambda: repo
+    body = {"character_id": character(repo)["id"], "title": "初识", "request_id": "create"}
+    url = "/api/character-chats"
+    with TestClient(app) as client:
+        first = client.post(url, json=body).json()
+        assert "creation_digest" not in first["baseline"]
+        edited = repo.manage_memory("1", first["id"], 1, content="喜欢雨声")
+        assert client.post(url, json=body).json() == edited
+        assert client.post(url, json={**body, "network_policy": "local_only"}).status_code == 409
+        second = client.post(url, json={**body, "request_id": "another"}).json()
+        assert second["id"] != first["id"]
+        repo.delete_sessions("1", [edited])
+        assert client.post(url, json=body).status_code == 409
+        assert [row["id"] for row in repo.list("1")] == [second["id"]]
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+        assert client.post(url, json=body).status_code == 404
+        other = repo.characters.create("2", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        assert client.post(url, json={**body, "character_id": other["id"]}).status_code == 201
+
+
+@pytest.mark.parametrize("branch", [False, True])
+def test_concurrent_creation_replays_original_snapshot_after_source_changes(repo, branch, monkeypatch):
+    character_id = character(repo)["id"]
+    source, first = turn(repo, repo.create("1", character_id, "来源"))
+    barrier = Barrier(2)
+    create = repo._create
+
+    def simultaneous(*args, **kwargs):
+        barrier.wait(timeout=5)
+        return create(*args, **kwargs)
+
+    def submit():
+        return repo.create("1", character_id, "副本", request_id="retry", source_session_id=source["id"],
+                           source_revision=source["revision"], source_turn_id=first["id"] if branch else None)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(repo, "_create", simultaneous)
+        requests = [pool.submit(submit) for _ in range(2)]
+        created, replayed = [future.result() for future in requests]
+    assert created == replayed
+    assert len(repo.list("1")) == 2
+    turn(repo, source, text="后来又发生的事")
+    assert submit() == created
 
 
 def test_large_import_admits_creator_material_without_displacing_history_or_sources(repo):

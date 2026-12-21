@@ -43,6 +43,7 @@ router = APIRouter(prefix="/api/character-chats", tags=["character-chats"])
 
 class CreateSession(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: str | None = Field(default=None, min_length=1, max_length=100)
     character_id: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=100)
     source_session_id: str | None = Field(default=None, min_length=1, max_length=100)
