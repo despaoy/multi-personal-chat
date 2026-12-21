@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, ApiRequestError } from '@/lib/api';
 
@@ -22,7 +22,10 @@ async function currentDevice(sessionId: string) {
   return { id: await deviceId(sessionId, subscription.endpoint), key: subscription.options.applicationServerKey };
 }
 
-export function BrowserPushControl({ sessionId, authorized }: { sessionId: string; authorized: boolean }) {
+const stalePolicy = '主动联系设置已变化，请刷新页面核对后重新开启浏览器提醒。';
+
+export function BrowserPushControl({ sessionId, policyRevision }: { sessionId: string; policyRevision?: number }) {
+  const registrationEpoch = useRef(0);
   const localKey = `character-browser-push:${sessionId}`;
   const [supported, setSupported] = useState<boolean>();
   const [publicKey, setPublicKey] = useState<string | null>();
@@ -34,6 +37,7 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const epoch = registrationEpoch.current;
     let active = true;
     const available = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     setSupported(available);
@@ -60,8 +64,8 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
         setSubscriptionId(local);
       }
     });
-    return () => { active = false; };
-  }, [authorized, localKey, sessionId]);
+    return () => { active = false; registrationEpoch.current = epoch + 1; };
+  }, [policyRevision, localKey, sessionId]);
 
   useEffect(() => {
     if (!subscriptionId || !supported || !publicKey) return;
@@ -106,8 +110,13 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
         localStorage.removeItem(localKey);
         return;
       }
-      if (!authorized || !publicKey || !supported) return;
+      if (!policyRevision || !publicKey || !supported) return;
+      const epoch = registrationEpoch.current;
+      function checkPolicy() {
+        if (epoch !== registrationEpoch.current) throw new Error(stalePolicy);
+      }
       const permission = await Notification.requestPermission();
+      checkPolicy();
       if (permission !== 'granted') throw new Error('浏览器未授予通知权限，应用内消息仍可查看。');
       await navigator.serviceWorker.register('/character-push-worker.js', { scope: '/' });
       const registration = await navigator.serviceWorker.ready;
@@ -117,15 +126,21 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
       if (existingKey && new Uint8Array(existingKey).join(',') !== key.join(',')) {
         throw new Error('浏览器订阅使用了旧密钥，请清除该站点的通知权限后重试。');
       }
+      checkPolicy();
       const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       const { endpoint, keys } = subscription.toJSON();
       if (!endpoint || !keys?.p256dh || !keys.auth) throw new Error('浏览器未提供完整通知订阅。');
-      const result = await api.registerCharacterBrowserPush(sessionId, { endpoint, p256dh: keys.p256dh, auth: keys.auth })
+      checkPolicy();
+      const result = await api.registerCharacterBrowserPush(sessionId, {
+        endpoint, p256dh: keys.p256dh, auth: keys.auth, policy_revision: policyRevision,
+      })
         .catch(async error => {
+          if (error instanceof ApiRequestError && error.status === 409) throw new Error(stalePolicy);
           const id = await deviceId(sessionId, endpoint);
           await verifyChange(error, id, true);
           return { id };
         });
+      checkPolicy();
       setSubscriptionId(result.id);
       localStorage.setItem(localKey, result.id);
     } catch (error) {
@@ -143,7 +158,7 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
       : subscriptionId && deviceReady === false ? <p role="status">此浏览器的通知权限或订阅已失效。请关闭旧登记，再重新开启。</p>
       : <p>提醒不显示聊天内容，点击后可进入收件箱。</p>}
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    <Button type="button" variant="outline" disabled={busy || (!subscriptionId && (!authorized || !publicKey || !supported))}
+    <Button type="button" variant="outline" disabled={busy || (!subscriptionId && (!policyRevision || !publicKey || !supported))}
       onClick={() => void toggle()}>
       {subscriptionId ? '关闭此浏览器提醒' : '为此会话开启浏览器提醒'}
     </Button>

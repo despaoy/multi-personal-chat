@@ -201,7 +201,7 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
     </details>
     <details className="space-y-3 rounded-lg border p-4">
     <summary className="cursor-pointer">主动联系与消息</summary>
-    <BrowserPushControl sessionId={sessionId} authorized={Boolean(view?.policy.enabled)} />
+    <BrowserPushControl sessionId={sessionId} policyRevision={view?.policy.enabled ? view.policy.revision : undefined} />
     {draft && <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       void run(async () => {

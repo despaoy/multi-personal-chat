@@ -792,7 +792,7 @@ test('viewing a delivered character message does not request notification permis
   }
 });
 
-for (const scenario of ['normal', 'lost responses', 'configuration failure']) test(`push control enables and disables this device with ${scenario}`, async () => {
+for (const scenario of ['normal', 'lost responses', 'configuration failure', 'revoked permission request', 'stale policy']) test(`push control enables and disables this device with ${scenario}`, async () => {
   const lost = scenario === 'lost responses';
   let unavailable = false;
   const saved = new Map();
@@ -830,8 +830,10 @@ for (const scenario of ['normal', 'lost responses', 'configuration failure']) te
       if (unavailable) throw new ErrorClass(503);
       return { public_key: 'AQ', subscription_ids: [...registered] };
     },
-    registerCharacterBrowserPush: async session => {
+    registerCharacterBrowserPush: async (session, body) => {
       requests.push(session);
+      assert.equal(body.policy_revision, 1);
+      if (scenario === 'stale policy') throw new ErrorClass(409);
       registered.push(id);
       if (lost) throw new TypeError('offline');
       return { id };
@@ -853,13 +855,31 @@ for (const scenario of ['normal', 'lost responses', 'configuration failure']) te
       }
     };
     const mount = async sessionId => {
-      await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId, authorized: true })); });
+      await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId, policyRevision: 1 })); });
       await waitForControl();
     };
     await mount('session');
     assert.deepEqual(requests, []);
+    if (scenario === 'revoked permission request') {
+      let grant;
+      Notification.requestPermission = () => new Promise(resolve => { grant = resolve; });
+      await click(renderer, '为此会话开启浏览器提醒');
+      for (const policyRevision of [undefined, 3]) {
+        await act(async () => renderer.update(React.createElement(BrowserPushControl, { sessionId: 'session', policyRevision })));
+      }
+      await act(async () => grant('granted'));
+      assert.match(text(renderer.root), /主动联系设置已变化/);
+      assert.deepEqual(requests, []);
+      assert.equal(subscription, null);
+      return;
+    }
     await click(renderer, '为此会话开启浏览器提醒');
     await waitForControl();
+    if (scenario === 'stale policy') {
+      assert.match(text(renderer.root), /主动联系设置已变化/);
+      assert.equal(saved.size, 0);
+      return;
+    }
     assert.equal(button(renderer, '关闭此浏览器提醒').props.disabled, false);
     assert.deepEqual(requests, ['permission', 'session']);
     // Losing the local receipt must not hide an active registration, or select another device.

@@ -140,6 +140,7 @@ class ProactiveScheduleChange(BaseModel):
 
 class BrowserSubscription(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    policy_revision: int | None = Field(default=None, ge=1)
     endpoint: str = Field(min_length=1, max_length=2048)
     p256dh: str = Field(min_length=1, max_length=100)
     auth: str = Field(min_length=1, max_length=32)

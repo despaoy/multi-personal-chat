@@ -559,7 +559,7 @@ class ApiClient {
     );
   }
 
-  registerCharacterBrowserPush(id: string, subscription: { endpoint: string; p256dh: string; auth: string }) {
+  registerCharacterBrowserPush(id: string, subscription: { endpoint: string; p256dh: string; auth: string; policy_revision: number }) {
     return this.request<{ id: string }>(`/character-chats/${encodeURIComponent(id)}/browser-push`, {
       method: 'POST', body: JSON.stringify(subscription),
     });

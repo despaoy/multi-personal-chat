@@ -36,14 +36,15 @@ class CharacterChatPushRepository:
         self.db = database
         self.outreach = CharacterChatProactiveRepository(database)
 
-    def register(self, owner, session_id, endpoint, p256dh, auth):
+    def register(self, owner, session_id, endpoint, p256dh, auth, *, policy_revision=None):
         validate_endpoint(endpoint)
         validate_keys(p256dh, auth)
         session = self.outreach.checkpoint(owner, session_id)
-        policy = self.outreach._policy(session_id)
+        if policy_revision is None:
+            policy_revision = self.outreach._policy(session_id)["revision"]
         params = {"id": _subscription_id(session_id, endpoint), "session": session_id,
                   "endpoint": endpoint, "p256dh": p256dh, "auth": auth, "now": time(),
-                  "revision": policy["revision"]}
+                  "revision": policy_revision}
         self.db.revision_transaction([
             self.outreach._session_guard(session),
             ("UPDATE character_chat_proactive_policies SET revision=revision "

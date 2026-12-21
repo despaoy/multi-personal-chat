@@ -233,7 +233,7 @@ def test_unregister_and_revocation_prevent_queued_push(setup):
 
 
 def test_browser_push_http_owner_and_endpoint_validation(setup, monkeypatch):
-    proactive, _, session, _ = setup
+    proactive, _, session, settings = setup
     owner = "a"
     app = FastAPI()
     app.include_router(router)
@@ -249,6 +249,11 @@ def test_browser_push_http_owner_and_endpoint_validation(setup, monkeypatch):
         monkeypatch.setenv("CHARACTER_WEB_PUSH_PRIVATE_KEY", encoded((1).to_bytes(32, "big")))
         monkeypatch.setenv("CHARACTER_WEB_PUSH_SUBJECT", "mailto:test@example.invalid")
         assert client.post(path, json={**payload, "endpoint": "https://127.0.0.1/fixture"}).status_code == 422
+        proactive.set_policy(owner, session["id"], 1, **{**settings, "enabled": False})
+        proactive.set_policy(owner, session["id"], 2, **settings)
+        assert client.post(path, json={**payload, "policy_revision": 1}).status_code == 409
+        assert client.get(path).json()["subscription_ids"] == []
+        assert client.post(path, json={**payload, "policy_revision": 3}).status_code == 201
         response = client.post(path, json=payload)
         assert response.status_code == 201
         identity = response.json()["id"]
