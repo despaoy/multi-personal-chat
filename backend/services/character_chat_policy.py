@@ -7,8 +7,10 @@ from dataclasses import replace
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
+
 from character.memory_llm import MemoryLlmConfig
-from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS
+from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, InputBudgetError
 from inference.token_counting import text_token_counter
 
 
@@ -97,6 +99,13 @@ def chat_task_config(
     return replace(config, bypass_proxy=local_endpoint_allowed(config.base_url))
 
 
+def chat_task_error_type(error: Exception) -> str:
+    """Keep provider status useful without exposing the URL, body or credentials."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"HTTPStatusError status={error.response.status_code}"
+    return type(error).__name__
+
+
 def chat_task_messages(config: MemoryLlmConfig, instruction: str, payload: str, *, max_tokens: int):
     """Budget the exact auxiliary request against its writer, independent of the chat model."""
     messages = [{"role": "system", "content": instruction}, {"role": "user", "content": payload}]
@@ -104,9 +113,9 @@ def chat_task_messages(config: MemoryLlmConfig, instruction: str, payload: str, 
         count = text_token_counter("openai_compat", config.base_url, config.model)
         required = sum(count(item["content"]) + 4 for item in messages)
         if required + max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS > config.context_window_tokens:
-            raise ValueError("Chat task exceeds model context budget")
+            raise InputBudgetError("Chat task exceeds model context budget")
     elif len(payload) > config.max_input_chars:
-        raise ValueError("Chat task exceeds input budget")
+        raise InputBudgetError("Chat task exceeds input budget")
     return messages
 
 

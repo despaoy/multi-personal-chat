@@ -17,6 +17,7 @@ from infra.environment import read_bool
 from services.character_chat_policy import (
     ModelHistoryScope,
     chat_task_config,
+    chat_task_error_type,
     chat_task_messages,
     is_local_only,
     local_endpoint_allowed,
@@ -139,7 +140,7 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
     except Exception as exc:
         state["relationship"] = copy.deepcopy(session["state"]["relationship"])
         state["relationship_processing"] = "failed"
-        logger.warning("Relationship extraction failed type=%s", type(exc).__name__)
+        logger.warning("Relationship extraction failed type=%s", chat_task_error_type(exc))
     finally:
         if writer is not None and completion is None:
             try:

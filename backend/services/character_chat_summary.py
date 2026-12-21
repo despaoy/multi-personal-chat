@@ -17,7 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.memory_extractor import memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from infra.environment import read_bool
-from services.character_chat_policy import chat_task_config, chat_task_messages, is_local_only, local_endpoint_allowed
+from services.character_chat_policy import (
+    chat_task_config,
+    chat_task_error_type,
+    chat_task_messages,
+    is_local_only,
+    local_endpoint_allowed,
+)
 
 logger = logging.getLogger(__name__)
 SEGMENT_SIZE = 6
@@ -348,7 +354,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
     except Exception as exc:
         state = copy.deepcopy(session["state"])
         state["summary_processing"] = "failed"
-        logger.warning("Summary extraction failed type=%s", type(exc).__name__)
+        logger.warning("Summary extraction failed type=%s", chat_task_error_type(exc))
     finally:
         if writer is not None and completion is None:
             try:

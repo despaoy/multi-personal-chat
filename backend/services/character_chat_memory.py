@@ -16,7 +16,12 @@ from character.memory_llm import (
 )
 from inference.token_counting import text_token_counter
 from repositories.character_chat import timestamp
-from services.character_chat_policy import ModelHistoryScope, is_local_only, local_endpoint_allowed
+from services.character_chat_policy import (
+    ModelHistoryScope,
+    chat_task_error_type,
+    is_local_only,
+    local_endpoint_allowed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +192,7 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
         # A failed extraction must not lose a successful chat reply or fabricate facts.
         state = copy.deepcopy(session["state"])
         state["memory_processing"] = "failed"
-        logger.warning("Character chat memory extraction failed type=%s", type(exc).__name__)
+        logger.warning("Character chat memory extraction failed type=%s", chat_task_error_type(exc))
     finally:
         if completion is None:
             try:

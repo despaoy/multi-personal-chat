@@ -149,12 +149,12 @@ async def test_background_budgets_follow_the_writer_model(monkeypatch, main, wri
 
 
 @pytest.mark.parametrize("window", ["32", "16384"])
-def test_dedicated_model_failure_never_falls_back_to_memory(monkeypatch, window):
+def test_dedicated_model_failure_never_falls_back_to_memory(monkeypatch, window, caplog):
     calls = []
 
     async def unavailable(client, request, **kwargs):
         calls.append((request.url.host, request.headers.get("authorization")))
-        return httpx.Response(503, request=request)
+        return httpx.Response(503, request=request, text="PRIVATE-RESPONSE")
 
     monkeypatch.setattr(httpx.AsyncClient, "send", unavailable)
     monkeypatch.setenv("MEMORY_LLM_BASE_URL", "https://memory.invalid")
@@ -173,6 +173,9 @@ def test_dedicated_model_failure_never_falls_back_to_memory(monkeypatch, window)
     assert relationship["relationship_processing"] == summary["summary_processing"] == "failed"
     expected = [("relationship.invalid", None), ("summary.invalid", "Bearer dedicated")]
     assert calls == ([] if window == "32" else expected)
+    reason = "InputBudgetError" if window == "32" else "HTTPStatusError status=503"
+    assert caplog.text.count(reason) == 2
+    assert not any(value in caplog.text for value in (".invalid", "PRIVATE-RESPONSE", "Bearer dedicated"))
 
 
 def test_main_completion_rejects_cloud_before_generation(monkeypatch):
