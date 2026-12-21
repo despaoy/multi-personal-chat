@@ -197,6 +197,7 @@ def test_changed_plan_recovers_original_and_revision_with_other_questions(conver
     turns[1]["message"] = "我保管青铜钥匙，你保管白瓷茶盏。"
     turns[2]["message"] = "会合地点改成了北山灯塔，原先的分工不变。"
     turns[3]["message"] = "清点库存。" * 3000
+    turns[-1].update(message="现在我在哪儿，你跟我还在一起吗？", reply="咱们还在白鹭茶馆。")
 
     def prompt(question):
         request = prepare_request(session, turns, question)
@@ -206,6 +207,7 @@ def test_changed_plan_recovers_original_and_revision_with_other_questions(conver
     text = prompt(question)
     assert text.index("旧码头") < text.index("北山灯塔")
     assert turns[1]["message"] in text and text.count('"quote"') == 3
+    assert "北山灯塔" in prompt("咱们最早约定在哪儿会合，后来改到哪儿了？现在我又在哪？")
     assert "旧码头" not in prompt("会合地点后来改到哪儿了？")
     turns[1]["message"] = "我保管青铜钥匙。"
     turns[2]["reply"] = "我保管白瓷茶盏。"

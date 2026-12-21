@@ -166,8 +166,8 @@ def _recall_terms(query, earliest):
     from knowledge.retrieval_core.tokenization import segment
 
     terms = {t for t in segment(query.casefold()) if len(t) > 1 and t.isalnum()} - {
-        "现在", "之前", "原话", "什么", "哪个", "哪里", "怎么", "回答", "告诉", "不确定",
-        "我们", "你们", "the", "what", "which", "was", "were", "where", "before",
+        "现在", "之前", "原话", "什么", "哪个", "哪里", "哪儿", "怎么", "回答", "告诉", "不确定",
+        "我们", "咱们", "你们", "the", "what", "which", "was", "were", "where", "before",
     }
     if earliest:
         terms -= {"的是", "说过", "提到", "那时", "当时"}
