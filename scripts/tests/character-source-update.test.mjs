@@ -421,6 +421,55 @@ test('a saved reply survives failed reads without turning the sent message back 
   }
 });
 
+test('retraction clears only removed edit targets, even when the session list fails to refresh', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  let turns = ['红茶', '花茶', '绿茶'].map(id => ({ id, message: id, reply: '好' }));
+  let fail = false;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => {
+      if (!turns.length) throw new Error('列表刷新失败');
+      return { sessions: [session] };
+    },
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async () => ({ session: { ...session }, turns }),
+    retractCharacterChat: async (_, id) => {
+      if (fail) throw new Error('撤回失败');
+      turns = turns.slice(0, turns.findIndex(turn => turn.id === id));
+      session.revision++;
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    const retract = index => act(async () => buttons(renderer).filter(b => text(b) === '从此处撤回')[index].props.onClick());
+    await change(input(), '下一句');
+    await retract(2);
+    assert.equal(input().props.value, '下一句');
+    await click(renderer, '编辑');
+    await change(input(), '改成乌龙');
+    await retract(1);
+    assert.equal(input().props.value, '改成乌龙');
+    fail = true;
+    await retract(0);
+    assert.equal(input().props.value, '改成乌龙');
+    assert.match(text(renderer.root), /编辑消息并替换后续走向/);
+    fail = false;
+    await retract(0);
+    assert.match(text(renderer.root), /列表刷新失败/);
+    assert.equal(input().props.value, '');
+    assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('manual refresh reconciles restored edits without resending or losing the next draft', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };

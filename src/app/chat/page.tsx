@@ -350,12 +350,15 @@ function ChatWorkspace() {
     if (!session || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
     void run(async () => {
       await api.retractCharacterChat(session.id, turnId, session.revision);
+      if (editing && snapshot) {
+        const start = snapshot.turns.findIndex(turn => turn.id === turnId);
+        if (start >= 0 && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
+      }
       await open(session.id);
       await refreshSessions(characterId);
       await refreshShared();
-      resetDraft();
     });
-  }, [session, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
+  }, [session, snapshot, editing, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
 
   async function sendMessage(form: HTMLFormElement) {
     const viewport = form.closest('main');
