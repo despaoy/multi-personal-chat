@@ -359,6 +359,26 @@ def test_earliest_user_quote_follows_omitted_summary_turn_across_budgets(convers
     assert turns[0]["message"] in prompt(8192)[-1]["content"]
 
 
+def test_summary_does_not_hide_a_later_change_outside_its_segment(conversation):
+    _, _, session, turns = conversation
+    turns[0]["message"] = "退件袋定在赤杉码头交接。"
+    turns[6]["message"] = "退件袋改在银杏钟楼交接。"
+    turns[7]["message"] = "清点木箱。" * 3000
+    state = asyncio.run(summarizer(Writer(turns[0]))(session, turns, "summary"))
+    state["summaries"][0]["summary"] = turns[0]["message"]
+
+    def prompt():
+        request = prepare_request({**session, "state": state}, turns, "最后定下的退件袋交接地点是哪里？")
+        return build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+
+    assert turns[6]["message"] in prompt()
+    state["memories"] = [{"origin": "user", "status": "confirmed", "content": "退件袋在东站交接。"}]
+    assert turns[6]["message"] not in prompt()
+    state["memories"] = []
+    state["summary_excluded_turn_ids"] = [turns[6]["id"]]
+    assert turns[6]["message"] not in prompt()
+
+
 def test_latest_agreement_survives_compaction_when_summary_omits_correction(conversation):
     _, _, session, turns = conversation
     turns[1] = {**turns[1], "message": "退件袋定在赤杉码头交接。"}

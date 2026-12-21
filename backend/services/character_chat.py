@@ -297,6 +297,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     def with_summary_budget(request, budget=None):
         selected = prompt_summaries
+        selected_indices = range(len(summaries))
         indexed = dialogue_turns
         if budget is not None:
             # Preserve summaries with no authorized raw substitute. Add newer segments whole.
@@ -311,7 +312,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if budget < 0:
                     break
                 keep.add(i)
-            selected = [prompt_summaries[i] for i in sorted(keep)]
+            selected_indices = sorted(keep)
+            selected = [prompt_summaries[i] for i in selected_indices]
             if len(selected) < len(summaries):
                 # A turn without a retained summary is ordinary history again.
                 summarized = {src["turn_id"] for i in keep for src in summaries[i]["sources"]}
@@ -329,9 +331,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 hidden = {i for offset in offsets for i in (offset, offset + 1)}
                 request = replace(request, folded_turn_offsets=tuple(offsets),
                                   history=[m for i, m in enumerate(complete_history) if i not in hidden])
-        available = [m["content"] for m in confirmed_memories]
-        available.extend(s["summary"] for s in selected)
-        available.extend(item["quote"] for s in selected for item in s["evidence"])
+        # Current memories apply now. A summary only covers turns through its last source.
+        available = {None: [m["content"] for m in confirmed_memories]}
+        for i in selected_indices:
+            end = summaries[i]["sources"][-1]["turn_id"]
+            section = prompt_summaries[i]
+            available[end] = [section["summary"], *(item["quote"] for item in section["evidence"])]
         context = replace(
             request.character_context,
             conversation_reference_context=json.dumps({

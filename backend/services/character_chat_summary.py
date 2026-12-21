@@ -195,13 +195,16 @@ def _recover_statements(
         return sum(len(term) for term in terms if term in text)
 
     # Current memory can answer ordinary questions, but cannot attest to a past utterance.
-    if not (first or earliest) and any(score(text) for text in available):
+    oldest_first = first or bool(earliest)
+    if not oldest_first and any(score(text) for text in available[None]):
         return []
-    turns = dialogue_turns if first or earliest else reversed(dialogue_turns)
+    turns = dialogue_turns if oldest_first else reversed(dialogue_turns)
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
         speakers = (("user", "message"),) if earliest[1] == "我" else (("assistant", "reply"),)
     for turn, allowed, folded, index in turns:
+        if not oldest_first and turn["id"] in available and any(score(text) for text in available[turn["id"]]):
+            return []
         matches = [turn[key] for _, key in speakers if score(turn[key])]
         if not matches:
             continue
