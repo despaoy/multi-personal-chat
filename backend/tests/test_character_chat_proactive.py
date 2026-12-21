@@ -660,6 +660,42 @@ def test_fiction_failure_requires_manual_retry(proactive, monkeypatch):
     assert entry["content"] == "【角色虚构日常】找到了旧地图。"
 
 
+@pytest.mark.parametrize("change", ["none", "revoke", "cancel", "reschedule", "delete", "expire"])
+def test_fiction_rechecks_consent_after_waiting_for_model(proactive, monkeypatch, change):
+    from inference.generation_request import generate_character_response
+    from repositories import character_chat_proactive
+
+    repo, session = proactive
+    sid = session["id"]
+    settings = policy(quiet_start=None, quiet_end=None)
+    repo.set_policy("owner", sid, 0, **settings)
+    repo.schedule("owner", sid, 1, "job", "fiction", "旧地图", 101, now=100)
+    monkeypatch.setattr(character_chat_proactive, "time", lambda: 101)
+    monkeypatch.setattr(WebPushConfig, "from_env", staticmethod(lambda: None))
+    calls = []
+
+    async def model(**kwargs):
+        calls.append(1)
+        return "找到了旧地图。"
+
+    async def complete(request, *_):
+        if change == "revoke":
+            repo.set_policy("owner", sid, 1, **{**settings, "enabled": False})
+            repo.set_policy("owner", sid, 2, **settings)
+        elif change in ("cancel", "reschedule"):
+            repo.change_schedule("owner", sid, "job", 101, 201 if change == "reschedule" else None)
+        elif change == "delete":
+            repo.chats.delete_sessions("owner", [session])
+        elif change == "expire":
+            monkeypatch.setattr(character_chat_proactive, "time", lambda: 201)
+        return await generate_character_response(request, model)
+
+    delivered = asyncio.run(ChatProactiveActivities(repo.db, complete).deliver())
+    assert len(calls) == delivered == int(change == "none")
+    if change in ("reschedule", "expire"):
+        assert repo.claim_fiction(now=201) is not None
+
+
 def test_fiction_result_is_deferred_if_quiet_hours_start_during_generation(proactive):
     repo, session = proactive
     identity = session["id"]

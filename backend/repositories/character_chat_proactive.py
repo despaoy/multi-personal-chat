@@ -386,10 +386,6 @@ class CharacterChatProactiveRepository:
 
     def _ready_job(self, job, now, *, session=None):
         session_id = job["session_id"]
-        if session is None:
-            # Only fictional outreach needs the bound persona and model network policy.
-            load = self.chats.get if job["kind"] == "fiction" else self.checkpoint
-            session = load(job["owner_user_id"], session_id)
         policy = self._policy(session_id)
         if not policy["enabled"] or policy["revision"] != job["policy_revision"]:
             return None
@@ -404,6 +400,10 @@ class CharacterChatProactiveRepository:
                  {**params, "next": next_allowed}, None),
             ])
             return None
+        if session is None:
+            # Only load the bound persona once the job is eligible to run.
+            load = self.chats.get if job["kind"] == "fiction" else self.checkpoint
+            session = load(job["owner_user_id"], session_id)
         return session, policy, params
 
     def claim_fiction(self, *, now=None):
@@ -431,6 +431,19 @@ class CharacterChatProactiveRepository:
             except (RevisionConflictError, CharacterNotFoundError):
                 continue
         return None
+
+    def fiction_claim_active(self, job):
+        """Recheck consent and the exact schedule after waiting for model capacity."""
+        return bool(self.db.execute_sql(
+            "SELECT 1 FROM character_chat_proactive_jobs j "
+            "JOIN character_chat_proactive_policies p ON p.session_id=j.session_id "
+            "JOIN character_chat_sessions s ON s.id=j.session_id "
+            "WHERE s.id=:session_id AND s.owner_user_id=:owner_user_id AND s.mode<>'branch' "
+            "AND p.enabled=1 AND p.revision=:policy_revision AND j.policy_revision=p.revision "
+            "AND j.id=:id AND j.status='pending' AND j.kind='fiction' "
+            "AND j.due_at=:due_at AND j.next_attempt_at=:next_attempt_at AND j.next_attempt_at>:now",
+            {**job, "now": time()},
+        ))
 
     def finish_fiction(self, claim, text, *, now=None):
         now = time() if now is None else now
