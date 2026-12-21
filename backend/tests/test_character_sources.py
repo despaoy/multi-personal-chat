@@ -126,6 +126,20 @@ def test_index_receipt_requires_current_model_and_live_source(sources):
         repo.mark_indexed('owner', corpus['id'], receipt)
 
 
+def test_rechecking_a_known_edition_still_verifies_the_live_body(sources):
+    repo, char = sources
+    corpus = publish(repo, char)
+    identity, digest = corpus['id'], corpus['content_digest']
+    repo.mark_indexed('owner', identity, {'corpus_digest': digest, 'index_name': 'character-sources',
+                                         'embedding_identity': 'model-v1', 'chunk_count': 1})
+    assert 'sources' not in repo.completed_edition('owner', identity, expected_digest=digest)
+    with pytest.raises(RevisionConflictError):
+        repo.completed_edition('owner', identity, expected_digest='0' * 64)
+    repo.database.execute_sql("UPDATE character_source_corpora SET sources_json='[]' WHERE id=:id", {'id': identity})
+    with pytest.raises(ValueError, match='integrity'):
+        repo.completed_edition('owner', identity, expected_digest=digest)
+
+
 def test_index_retry_fences_old_workers_and_survives_repository_recreation(sources):
     repo, char = sources
     corpus = publish(repo, char)

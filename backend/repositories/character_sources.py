@@ -98,7 +98,7 @@ class CharacterSourceRepository:
              'FROM character_source_corpora WHERE owner_user_id=:owner AND character_id=:character '
              'AND character_revision=:revision', params, 1)
 
-    def get(self, owner, corpus_id):
+    def get(self, owner, corpus_id, *, include_sources=True):
         rows = self.database.execute_sql('SELECT * FROM character_source_corpora WHERE id=:id AND owner_user_id=:owner AND revoked=0',
                                          {'id': corpus_id, 'owner': owner})
         if not rows:
@@ -108,7 +108,8 @@ class CharacterSourceRepository:
         payload = result.pop('sources_json')
         if digest(payload) != result['content_digest']:
             raise ValueError('Original corpus integrity check failed')
-        result['sources'] = json.loads(payload)
+        if include_sources:
+            result['sources'] = json.loads(payload)
         return result
 
     def revoke(self, owner, corpus_id):
@@ -166,8 +167,11 @@ class CharacterSourceRepository:
               'receipt': json.dumps(receipt, sort_keys=True)}, 1),
         ])
 
-    def completed_edition(self, owner, corpus_id):
-        corpus = self.get(owner, corpus_id)
+    def completed_edition(self, owner, corpus_id, *, expected_digest=None):
+        # Always hash the live payload. Only the first read needs to decode it.
+        corpus = self.get(owner, corpus_id, include_sources=expected_digest is None)
+        if expected_digest is not None and corpus['content_digest'] != expected_digest:
+            raise RevisionConflictError()
         if corpus['index_status'] != 'completed':
             raise SourceIndexNotReadyError(corpus['index_status'])
         return corpus

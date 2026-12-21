@@ -61,16 +61,16 @@ async def retrieve_source_context(request, session, *, database, index, provider
     repo = CharacterSourceRepository(database)
     chats = CharacterChatRepository(database)
 
-    def validate(*, initial=False):
+    def validate(expected_digest=None):
         current = chats.get(owner, session['id'])
         if current['revision'] != session['revision'] or current['source_corpus_id'] != corpus_id:
             raise RevisionConflictError()
         try:
-            corpus = repo.completed_edition(owner, corpus_id)
+            corpus = repo.completed_edition(owner, corpus_id, expected_digest=expected_digest)
         except CharacterNotFoundError:
             # Only a fresh request can proceed without sources. Never downgrade
             # a response that already used evidence withdrawn during generation.
-            if initial and _bound_edition_revoked(repo, session):
+            if expected_digest is None and _bound_edition_revoked(repo, session):
                 return None
             raise
         if corpus['character_id'] != session['character_id'] or corpus['character_revision'] != session['character_revision']:
@@ -82,7 +82,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
         return corpus, identity
 
     try:
-        validated = await asyncio.to_thread(validate, initial=True)
+        validated = await asyncio.to_thread(validate)
         if validated is None:
             return _revoked(request)
         edition, identity = validated
@@ -107,8 +107,9 @@ async def retrieve_source_context(request, session, *, database, index, provider
     lexical_ranks = {hit['chunk_id']: hit['lexical_rank'] for hit in candidates if 'lexical_rank' in hit}
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout,
                                           lexical_ranks=lexical_ranks)
-    corpus, _ = await asyncio.to_thread(validate)
-    documents = await asyncio.to_thread(_source_passages, ranked, documents, corpus, prior_passage_id)
+    edition_digest = edition['content_digest']
+    await asyncio.to_thread(validate, edition_digest)
+    documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id)
     packets = document_evidence_packets(documents)
     retrieval = RetrievalResult(status='ok' if documents else 'character_abstention',
                                 evidence='\n\n'.join(p['text'] for p in packets), evidence_packets=packets,
@@ -117,7 +118,7 @@ async def retrieve_source_context(request, session, *, database, index, provider
                                     for d in documents), reason='' if documents else 'no_matching_original_sources')
 
     async def revalidate(current_request):
-        await asyncio.to_thread(validate)
+        await asyncio.to_thread(validate, edition_digest)
         return current_request
 
     return replace(request, retrieval=retrieval, public_context_revalidator=revalidate)
