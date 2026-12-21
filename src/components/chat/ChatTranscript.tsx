@@ -5,6 +5,10 @@ import type { CharacterChatEvidence, CharacterChatSession, CharacterChatTurn } f
 
 type AnswerSource = NonNullable<CharacterChatEvidence['sources']>[number];
 
+function lineRange(start: number, end?: number | null) {
+  return end == null || start === end ? `第 ${start} 行` : `第 ${start}—${end} 行`;
+}
+
 function quoteLocation(source: AnswerSource, quote?: string) {
   const { excerpt, truncated, line_start: start, line_end: end } = source;
   if (!quote || !excerpt || truncated || !start || !end) return '';
@@ -14,10 +18,10 @@ function quoteLocation(source: AnswerSource, quote?: string) {
   if (excerpt.split('\n').length !== end - start + 1) return '';
   const first = start + excerpt.slice(0, offset).split('\n').length - 1;
   const last = first + quote.split('\n').length - 1;
-  return first === last ? `（第 ${first} 行）` : `（第 ${first}—${last} 行）`;
+  return `（${lineRange(first, last)}）`;
 }
 
-function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
+function AnswerSources({ evidence, corpusId }: { evidence?: CharacterChatEvidence; corpusId?: string | null }) {
   if (!evidence) return null;
   return <div className="space-y-2 text-sm">
     {evidence.citation_review_unavailable && <p className="text-muted-foreground">本条回答的原作出处未能核实。</p>}
@@ -26,7 +30,9 @@ function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
     </p>}
     {!!evidence.sources?.length && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer">本条回答的资料出处（{evidence.sources.length}）</summary>
-      <p className="my-2 text-xs text-muted-foreground">以下保存的是回答生成时的资料片段。出处可核对，不代表模型对原文的理解一定正确。</p>
+      <p className="my-2 text-xs text-muted-foreground">
+        {corpusId && `资料版本 ${corpusId.slice(0, 8)} · `}以下保存的是回答生成时的资料片段。出处可核对，不代表模型对原文的理解一定正确。
+      </p>
       {evidence.sources.map((source, index) => <section key={`${source.id}-${index}`} className="mt-3 space-y-1">
         <p className="font-medium">{source.title}</p>
         {source.answer_excerpt && source.evidence_quote && [source, ...(source.additional_claims ?? [])].map((claim, i) =>
@@ -36,7 +42,7 @@ function AnswerSources({ evidence }: { evidence?: CharacterChatEvidence }) {
             <dt className="text-xs text-muted-foreground">对应原文{quoteLocation(source, claim.evidence_quote)}</dt>
             <dd className="whitespace-pre-wrap break-words">{claim.evidence_quote}</dd>
           </dl>)}
-        {source.line_start != null && <p className="text-xs text-muted-foreground">所收录资料内第 {source.line_start}{source.line_end != null ? `—${source.line_end}` : ''} 行</p>}
+        {source.line_start != null && <p className="text-xs text-muted-foreground">所收录资料内{lineRange(source.line_start, source.line_end)}</p>}
         <blockquote className="whitespace-pre-wrap break-words border-l-2 pl-3">{source.excerpt || '本条记录未保存原文片段。'}</blockquote>
         {source.truncated && <p className="text-xs text-muted-foreground">片段较长，此处保存了部分内容。</p>}
       </section>)}
@@ -65,14 +71,14 @@ export const ChatTranscript = memo(function ChatTranscript({
       {session.baseline.history.map((turn, index) => <div key={`${turn.id}-${index}`} id={`turn-${turn.id}`} tabIndex={-1} className="mt-3 space-y-2 whitespace-pre-wrap text-sm focus:outline focus:outline-2 focus:outline-ring">
         <p>你：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
           ? `角色（旧设定版本 ${turn.character_revision}）` : session.character.settings.name}：{turn.reply}</p>
-        <AnswerSources evidence={turn.evidence} />
+        <AnswerSources evidence={turn.evidence} corpusId={turn.source_corpus_id} />
         {turn.character_revision !== undefined && <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>从这里创建分支</Button>}
       </div>)}
     </details>}
     {turns.map(turn => <article key={turn.id} id={`turn-${turn.id}`} tabIndex={-1} className="space-y-3 rounded-xl border p-4 focus:outline focus:outline-2 focus:outline-ring">
       <p className="whitespace-pre-wrap"><span className="font-medium">你</span><br />{turn.message}</p>
       <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
-      <AnswerSources evidence={turn.evidence} />
+      <AnswerSources evidence={turn.evidence} corpusId={session.source_corpus_id} />
       <div className="flex flex-wrap gap-2">
         {turnMemories.has(turn.id) && <Button variant="link" size="sm" disabled={busy}
           onClick={() => onMemories(turn.id)}>{turnMemoryLabel(turnMemories.get(turn.id)!)}</Button>}

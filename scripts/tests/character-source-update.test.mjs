@@ -291,6 +291,28 @@ async function choices(renderer) {
 }
 async function unmount(renderer) { await act(async () => renderer.unmount()); }
 
+test('inherited citations keep their own source edition even when titles and lines match', async () => {
+  const { ChatTranscript } = loader()('src/components/chat/ChatTranscript.tsx');
+  const turn = (id, excerpt) => ({ id, evidence: { sources: [
+    { id, title: '夜航.txt', excerpt, line_start: 3, line_end: 3 },
+  ] } });
+  const history = [turn('legacy', '红绳'), { ...turn('older', '青铜钥匙'), source_corpus_id: '11111111aaaa' }];
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(ChatTranscript, {
+        session: { character: { settings }, baseline: { history }, source_corpus_id: '22222222bbbb' },
+        turns: [turn('current', '白鸽')], turnMemories: new Map(),
+      }));
+    });
+    const citations = renderer.root.findAllByType('details').filter(node => text(node).startsWith('本条回答的资料出处')).map(text);
+    assert.equal(citations.length, 3);
+    assert.doesNotMatch(citations[0], /资料版本/);
+    assert.match(citations[1], /资料版本 11111111.*第 3 行.*青铜钥匙/);
+    assert.match(citations[2], /资料版本 22222222.*第 3 行.*白鸽/);
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('chat citations locate unique quotes only within complete saved passages', async () => {
   const { ChatTranscript } = loader()('src/components/chat/ChatTranscript.tsx');
   const source = {

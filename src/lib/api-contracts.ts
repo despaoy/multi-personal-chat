@@ -220,7 +220,10 @@ export interface CharacterChatSession extends CharacterChatSummary {
   // Derived summaries remain inspectable alongside their quoted source turns.
   character: CharacterLibraryRecord;
   hypothesis: string;
-  baseline: { history: Array<{ id: string; session_id: string; message: string; reply: string; character_revision?: number; evidence?: CharacterChatEvidence }> };
+  baseline: { history: Array<{
+    id: string; session_id: string; message: string; reply: string;
+    character_revision?: number; source_corpus_id?: string | null; evidence?: CharacterChatEvidence;
+  }> };
   state: {
     relationship: CharacterChatRelationship;
     relationship_proposal?: CharacterChatRelationship & { id: string; summary: string; evidence: CharacterChatRelationshipEvidence };
