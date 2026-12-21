@@ -216,6 +216,12 @@ function ChatWorkspace() {
     setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
   }, []);
 
+  const resetRelationshipDraft = useCallback(() => {
+    setStageDraft(undefined);
+    setSummaryDraft(undefined);
+    setDimensionDraft({});
+  }, []);
+
   const open = useCallback(async (id: string, { expectedCharacter, signal, previous }: {
     expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
@@ -231,9 +237,7 @@ function ChatWorkspace() {
     rememberChatLocation(response.session.character_id, response.session.id);
     reconcileDraft(response);
     applySnapshot(response);
-    setStageDraft(undefined);
-    setSummaryDraft(undefined);
-    setDimensionDraft({});
+    resetRelationshipDraft();
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
@@ -242,7 +246,7 @@ function ChatWorkspace() {
     setUnopenedSession(undefined);
     setBranchTurn(undefined);
     return response;
-  }, [applySnapshot, dismissMissing, reconcileDraft]);
+  }, [applySnapshot, dismissMissing, reconcileDraft, resetRelationshipDraft]);
 
   useEffect(() => {
     if (branchOrigin) focusTurn(branchOrigin);
@@ -393,6 +397,25 @@ function ChatWorkspace() {
     requestAnimationFrame(() => {
       if (form.isConnected && viewport && viewport.scrollTop >= start) form.scrollIntoView({ block: 'nearest' });
     });
+  }
+
+  async function refreshRelationship(saved: CharacterChatSession) {
+    if (!snapshot) return;
+    const { session } = snapshot;
+    // Only this change committed. Keep the read-only memory conflict metadata from GET.
+    if (saved.id === session.id && saved.revision === session.revision + 1) {
+      applySnapshot({
+        ...snapshot, enrichment_pending: false, enrichment_retryable: false,
+        session: { ...session, revision: saved.revision, state: { ...saved.state, memories: session.state.memories } },
+      });
+      resetRelationshipDraft();
+    }
+    try {
+      await open(session.id);
+      await refreshSessions(characterId);
+    } catch (error) {
+      setError(`关系已保存，刷新失败。请刷新会话，无需重复保存。${error instanceof Error ? error.message : error}`);
+    }
   }
 
   const refreshMemories = useCallback(async (sessionId: string, added = false) => {
@@ -774,14 +797,14 @@ function ChatWorkspace() {
               <p className="whitespace-pre-wrap text-sm">{session.state.relationship_proposal.summary}</p>
               {session.state.relationship_proposal.evidence.map((item, index) => <blockquote key={index} className="border-l-2 pl-3 text-sm">{item.role === 'user' ? '你' : '角色'}：{item.quote}</blockquote>)}
               <div className="flex gap-2">{[true, false].map(accept => <Button key={String(accept)} disabled={busy} variant={accept ? 'default' : 'outline'} onClick={() => void run(async () => {
-                await api.resolveChatRelationshipProposal(session.id, session.revision, session.state.relationship_proposal!.id, accept);
-                await open(session.id); await refreshSessions(characterId);
+                const saved = await api.resolveChatRelationshipProposal(session.id, session.revision, session.state.relationship_proposal!.id, accept);
+                await refreshRelationship(saved);
               })}>{accept ? '接受建议' : '保留原关系'}</Button>)}</div>
             </div>}
             <p className="my-3 text-sm text-muted-foreground">记录目前的相处状态与共同经历。调整绑定当前对话位置，撤回到此前会恢复当时的关系；已有分支保持独立。人物仍保有自己的立场。</p>
             <form className="space-y-2" onSubmit={event => { event.preventDefault(); void run(async () => {
-              await api.updateChatRelationship(session.id, session.revision, relationshipStage, relationshipSummary, relationshipDimensions);
-              await open(session.id); await refreshSessions(characterId);
+              const saved = await api.updateChatRelationship(session.id, session.revision, relationshipStage, relationshipSummary, relationshipDimensions);
+              await refreshRelationship(saved);
             }); }}>
               <Label htmlFor="relationship-stage">熟悉程度</Label>
               <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => setStageDraft(event.target.value as typeof relationshipStage)}>

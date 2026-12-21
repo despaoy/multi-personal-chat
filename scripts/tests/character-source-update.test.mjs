@@ -984,6 +984,51 @@ test('a delayed chat link cannot replace the session selected while it loads', a
   }
 });
 
+test('a saved relationship survives a failed refresh without reviving proposals or failed jobs', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { memories: [],
+      relationship: { stage: 'familiar', summary: '同学' },
+      relationship_proposal: { id: 'p', stage: 'close', summary: '挚友', evidence: [] } } };
+  const writes = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async () => {
+      if (writes.length) throw new Error('断线');
+      return { session, turns: [], enrichment_retryable: true };
+    },
+    resolveChatRelationshipProposal: async (...args) => {
+      writes.push(args);
+      return { ...session, revision: 5, state: { memories: [], relationship: { stage: 'close', summary: '挚友' } } };
+    },
+    updateChatRelationship: async (...args) => { writes.push(args); throw new Error('保存失败'); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = id => renderer.root.findByProps({ id });
+    await change(input('chat-message'), '下一句');
+    await click(renderer, '接受建议');
+    assert.match(text(renderer.root), /关系已保存.*断线/);
+    assert.doesNotMatch(text(renderer.root), /接受建议|保留原关系|重试后台整理/);
+    assert.equal(input('relationship-summary').props.value, '挚友');
+    assert.equal(input('chat-message').props.value, '下一句');
+    await change(input('relationship-summary'), '邻居');
+    const form = renderer.root.findAllByType('form').find(item => text(item).includes('保存关系记录'));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.match(text(renderer.root), /保存失败/);
+    assert.equal(input('relationship-summary').props.value, '邻居');
+    assert.deepEqual(writes.map(args => args.slice(0, 4)), [['room', 4, 'p', true], ['room', 5, 'close', '邻居']]);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('background retry keeps the draft and polls through a disconnect without requeueing', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
