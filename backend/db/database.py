@@ -2387,14 +2387,17 @@ class SQLiteDB:
             raise NarrativeConflict() from exc
 
     def revision_transaction(self, statements):
-        """Commit statements atomically with optional affected-row assertions."""
+        """Assert affected-row counts or a predicate on SELECT rows before committing."""
         from db.errors import RevisionConflictError
 
         conn = self._get_connection()
         try:
             for sql, params, expected in statements:
                 cursor = conn.execute(sql, params)
-                if expected is not None and cursor.rowcount != expected:
+                if callable(expected):
+                    if not expected([dict(row) for row in cursor]):
+                        raise RevisionConflictError()
+                elif expected is not None and cursor.rowcount != expected:
                     raise RevisionConflictError()
             conn.commit()
         except BaseException:

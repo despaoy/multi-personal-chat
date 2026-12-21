@@ -90,6 +90,11 @@ class DeleteSessions(BaseModel):
     sessions: list[DeleteSelection] = Field(min_length=1, max_length=100)
 
 
+class ConfirmDeletion(DeleteSessions):
+    preview_session_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    preview_related_session_ids: list[str] | None = None
+
+
 class RelationshipContent(Revision):
     stage: RelationshipStage
     summary: str = Field(default="", max_length=2000)
@@ -278,9 +283,13 @@ def preview_deletion(body: DeleteSessions, owner=Depends(account), repo=Depends(
 
 
 @router.post("/delete-selected")
-def delete_selected(body: DeleteSessions, owner=Depends(account), repo=Depends(repository)):
+def delete_selected(body: ConfirmDeletion, owner=Depends(account), repo=Depends(repository)):
     try:
-        return call(repo.delete_sessions, owner, [item.model_dump() for item in body.sessions])
+        return call(
+            repo.delete_sessions, owner, [item.model_dump() for item in body.sessions],
+            body.preview_session_ids, body.preview_related_session_ids,
+            conflict_detail="会话或关联范围已变化，请重新预览后再删除" if body.preview_session_ids else None,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

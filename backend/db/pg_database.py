@@ -2632,13 +2632,17 @@ class PgDatabase:
             raise NarrativeConflict() from exc
 
     async def revision_transaction(self, statements):
+        """Assert affected-row counts or a predicate on SELECT rows before committing."""
         from db.errors import RevisionConflictError
 
         async with self.async_session() as session:
             async with session.begin():
                 for sql, params, expected in statements:
                     result = await session.execute(text(sql), params)
-                    if expected is not None and result.rowcount != expected:
+                    if callable(expected):
+                        if not expected([_row_to_dict(row) for row in result]):
+                            raise RevisionConflictError()
+                    elif expected is not None and result.rowcount != expected:
                         raise RevisionConflictError()
 
     async def execute_sql(self, query: str, params: Optional[dict] = None) -> Any:

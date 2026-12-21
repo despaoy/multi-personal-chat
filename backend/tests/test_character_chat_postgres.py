@@ -454,7 +454,10 @@ def test_postgres_memory_rewind_branch_and_atomic_delete(database):
     assert repo.get("branch-owner", session["id"])["revision"] == session["revision"]
     receipts = "SELECT session_id FROM character_chat_erasure_receipts WHERE session_id=:id"
     assert database.execute_sql(receipts, {"id": session["id"]}) == []
-    repo.delete_sessions("branch-owner", [{"id": session["id"], "revision": session["revision"]}])
+    with pytest.raises(RevisionConflictError):
+        repo.delete_sessions("branch-owner", [session], [session["id"]], [])
+    assert repo.get("branch-owner", session["id"])["revision"] == session["revision"]
+    repo.delete_sessions("branch-owner", [session], [session["id"]], [branch["id"]])
     assert database.execute_sql(receipts, {"id": session["id"]}) == [{"session_id": session["id"]}]
     assert repo.get("branch-owner", branch["id"])["baseline"]["history"][0]["message"] == "去海边"
 
@@ -560,6 +563,32 @@ def test_postgres_legacy_history_migration_preserves_body_and_path_local_state()
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_concurrent_session_creation_replays_one_receipt(database, monkeypatch):
+    repo = CharacterChatRepository(database)
+    owner = uuid.uuid4().hex
+    character = repo.characters.create(owner, CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+    ready = Barrier(2)
+    write = database.revision_transaction
+
+    def simultaneous(statements):
+        ready.wait(timeout=10)
+        return write(statements)
+
+    def submit():
+        return repo.create(owner, character["id"], "初识", request_id="same-request")
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(database, "revision_transaction", simultaneous)
+        requests = [pool.submit(submit) for _ in range(2)]
+        first, replay = [request.result(timeout=30) for request in requests]
+    assert first == replay
+    assert [session["id"] for session in repo.list(owner)] == [first["id"]]
+    repo.delete_sessions(owner, [first])
+    with pytest.raises(RevisionConflictError):
+        submit()
+    assert not repo.list(owner)
 
 
 def test_postgres_legacy_generation_upgrade_preserves_receipt():

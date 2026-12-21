@@ -27,6 +27,19 @@ from repositories.character_library import CharacterLibraryRepository, Character
 
 EvidenceScope = Literal["all", "latest", "after_cursor", "none"]
 
+# Read paths and snapshots together without repeating large baselines for every origin.
+_DELETION_SCOPE = (
+    "SELECT id,character_id,title,revision,mode,source_session_id,baseline_json,state_json,updated_at,NULL AS origin "
+    "FROM character_chat_sessions WHERE owner_user_id=:owner "
+    "UNION ALL "
+    "SELECT session_id,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,origin_session_id FROM ("
+    "SELECT DISTINCT p.session_id,n.origin_session_id "
+    f"FROM {HISTORY_PATH} p JOIN {HISTORY_NODES} n "
+    "ON n.owner_user_id=p.owner_user_id AND n.node_key=p.node_key "
+    "WHERE p.owner_user_id=:owner AND n.origin_session_id IS NOT NULL) AS origins "
+    "ORDER BY updated_at DESC,id"
+)
+
 
 def _discard_memory_vectors(session_id):
     # The revision check blocks reuse, but an empty memory set never triggers an index rebuild.
@@ -171,12 +184,8 @@ class CharacterChatRepository:
     def preview_deletion(self, owner, selections):
         """Return account-owned session metadata and links, without transcript contents."""
         ids = self._deletion_ids(selections)
-        rows = self.database.execute_sql(
-            "SELECT id,character_id,title,revision,mode,source_session_id,baseline_json,state_json "
-            "FROM character_chat_sessions WHERE owner_user_id=:owner ORDER BY updated_at DESC,id",
-            {"owner": owner},
-        )
-        by_id = {row["id"]: row for row in rows}
+        rows = self.database.execute_sql(_DELETION_SCOPE, {"owner": owner})
+        by_id = {row["id"]: row for row in rows if row["origin"] is None}
         for selection in selections:
             row = by_id.get(selection["id"])
             if row is None:
@@ -184,18 +193,25 @@ class CharacterChatRepository:
             if row["revision"] != selection["revision"]:
                 raise RevisionConflictError()
 
-        origins = defaultdict(set)
-        for row in self.database.execute_sql(
-            f"SELECT DISTINCT p.session_id,n.origin_session_id FROM {HISTORY_PATH} p JOIN {HISTORY_NODES} n "
-            "ON n.owner_user_id=p.owner_user_id AND n.node_key=p.node_key "
-            "WHERE p.owner_user_id=:owner AND n.origin_session_id IS NOT NULL",
-            {"owner": owner},
-        ):
-            origins[row["session_id"]].add(row["origin_session_id"])
+        related = self._related_ids(rows, ids)
+
+        def summary(row):
+            return {key: row[key] for key in ("id", "character_id", "title", "revision", "mode")}
+
+        return {
+            "selected": [summary(by_id[session_id]) for session_id in ids],
+            "related": [summary(row) for key, row in by_id.items() if key in related],
+        }
+
+    @staticmethod
+    def _related_ids(rows, ids):
         children = defaultdict(set)
         for row in rows:
+            if row["origin"] is not None:
+                children[row["origin"]].add(row["id"])
+                continue
             baseline = json.loads(row["baseline_json"])
-            parents = {row["source_session_id"], *origins[row["id"]]}
+            parents = {row["source_session_id"]}
             parents.update(baseline.get("relationship_lineage", ()))
             for ancestry in baseline.get("shared_memory_lineage", {}).values():
                 parents.update(ancestry)
@@ -215,22 +231,19 @@ class CharacterChatRepository:
                 related.add(child)
                 queue.append(child)
 
-        def summary(row):
-            return {key: row[key] for key in ("id", "character_id", "title", "revision", "mode")}
+        return related.difference(ids)
 
-        return {
-            "selected": [summary(by_id[session_id]) for session_id in ids],
-            "related": [summary(row) for row in rows if row["id"] in related and row["id"] not in ids],
-        }
-
-    def delete_sessions(self, owner, selections):
+    def delete_sessions(self, owner, selections, preview_session_ids=None, preview_related_session_ids=None):
         """Erase exactly the selected snapshots, including inactive replacement history."""
         ids = self._deletion_ids(selections)
+        if (preview_session_ids is None) != (preview_related_session_ids is None):
+            raise ValueError("请同时提供预览会话和关联会话")
         statements = []
         # Lock all selected rows in stable order before deleting their dependent data.
         # Creation/branching locks the same source row; stale in-flight writers cannot revive it.
         for item in sorted(selections, key=lambda item: item["id"]):
-            self.get(owner, item["id"])
+            if preview_session_ids is None:
+                self.get(owner, item["id"])
             statements.append(
                 (
                     "UPDATE character_chat_sessions SET revision=revision+1 "
@@ -241,6 +254,18 @@ class CharacterChatRepository:
             )
         path_params = {f"session_{index}": session_id for index, session_id in enumerate(ids)}
         placeholders = ",".join(f":{name}" for name in path_params)
+        if preview_session_ids is not None:
+            roots, related = set(preview_session_ids), set(preview_related_session_ids)
+            if not roots or not roots <= set(ids) <= roots | related:
+                raise RevisionConflictError()
+            # Shared-memory imports lock the share instead of the source session.
+            # A separate SELECT after both locks sees copies that committed while waiting.
+            statements.append((
+                "UPDATE character_shared_memories SET id=id "
+                f"WHERE owner_user_id=:owner AND source_session_id IN ({placeholders})",
+                {**path_params, "owner": owner}, None,
+            ))
+            statements.append((_DELETION_SCOPE, {"owner": owner}, lambda rows: self._related_ids(rows, roots) == related))
         nodes = self.database.execute_sql(
             f"SELECT DISTINCT node_key FROM {HISTORY_PATH} "
             f"WHERE owner_user_id=:owner AND session_id IN ({placeholders}) ORDER BY node_key",

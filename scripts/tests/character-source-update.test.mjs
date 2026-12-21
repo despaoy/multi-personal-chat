@@ -1276,12 +1276,13 @@ for (const response of ['accepted', 'lost', 'stale', 'rejected']) test(`backgrou
   }
 });
 
-test('session deletion previews related copies and submits only explicit selections', async () => {
+test('session deletion checks all previewed copies and requires a new selection after a conflict', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = { location: { search: '' } };
   const root = { id: 'original', character_id: character.id, title: '原会话', revision: 3, mode: 'initial' };
   const branch = { ...root, id: 'branch', title: '关联分支', revision: 6, mode: 'branch' };
   const copy = { ...root, id: 'copy', character_id: 'other', title: '跨角色副本', revision: 2 };
+  const added = { ...copy, id: 'added', title: '新增副本' };
   const previews = [], deletions = [];
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
@@ -1293,10 +1294,11 @@ test('session deletion previews related copies and submits only explicit selecti
     })) }),
     previewCharacterChatDeletion: async selected => {
       previews.push(selected);
-      return { selected: [root], related: [branch, copy] };
+      return { selected: [root], related: previews.length === 1 ? [branch, copy] : [branch, copy, added] };
     },
-    deleteCharacterChats: async selected => {
-      deletions.push(selected);
+    deleteCharacterChats: async (selected, preview) => {
+      deletions.push({ selected, preview });
+      if (deletions.length === 1) throw Object.assign(new ErrorClass(409), { message: '会话或关联范围已变化，请重新预览后再删除' });
       return { deleted_session_ids: selected.map(item => item.id) };
     },
   });
@@ -1314,7 +1316,22 @@ test('session deletion previews related copies and submits only explicit selecti
     assert.deepEqual(deletions, []);
     await check('跨角色副本');
     await click(renderer, '永久删除 2 个会话');
-    assert.deepEqual(deletions, [[{ id: 'original', revision: 3 }, { id: 'copy', revision: 2 }]]);
+    const selected = [{ id: 'original', revision: 3 }, { id: 'copy', revision: 2 }];
+    assert.deepEqual(deletions, [{ selected, preview: {
+      preview_session_ids: ['original'], preview_related_session_ids: ['branch', 'copy'],
+    } }]);
+    assert.match(text(renderer.root.findByProps({ role: 'alert' })), /请重新预览/);
+    assert.equal(renderer.root.findAllByProps({ 'aria-label': '删除范围' }).length, 0);
+    assert.equal(previews.length, 1);
+    await click(renderer, '预览删除范围');
+    const scope = renderer.root.findByProps({ 'aria-label': '删除范围' });
+    assert.match(text(scope), /新增副本/);
+    assert.deepEqual(scope.findAllByType('input').map(item => item.props.checked), [false, false, false]);
+    await check('跨角色副本');
+    await click(renderer, '永久删除 2 个会话');
+    assert.deepEqual(deletions[1], { selected, preview: {
+      preview_session_ids: ['original'], preview_related_session_ids: ['branch', 'copy', 'added'],
+    } });
     assert.deepEqual(renderer.root.findAllByType('a').map(node => node.props.href).filter(href => href.includes('session=')),
       [`/chat?character=${character.id}&session=branch`]);
   } finally {

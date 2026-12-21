@@ -540,7 +540,10 @@ function ChatWorkspace() {
     if (!deletionPreview) return;
     const selected = [...deletionPreview.selected, ...deletionPreview.related.filter(item => relatedDeletionIds.includes(item.id))];
     try {
-      const result = await api.deleteCharacterChats(selected.map(({ id, revision }) => ({ id, revision })));
+      const result = await api.deleteCharacterChats(selected.map(({ id, revision }) => ({ id, revision })), {
+        preview_session_ids: deletionPreview.selected.map(item => item.id),
+        preview_related_session_ids: deletionPreview.related.map(item => item.id),
+      });
       if (removeSessions(result.deleted_session_ids)) resetDraft();
       setSource('');
       await refreshSessions(characterId); await refreshShared();

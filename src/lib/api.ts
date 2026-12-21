@@ -592,9 +592,12 @@ class ApiClient {
     );
   }
 
-  deleteCharacterChats(sessions: { id: string; revision: number }[]) {
+  deleteCharacterChats(sessions: { id: string; revision: number }[], preview?: {
+    preview_session_ids: string[];
+    preview_related_session_ids: string[];
+  }) {
     return this.request<{ deleted_session_ids: string[] }>('/character-chats/delete-selected', {
-      method: 'POST', body: JSON.stringify({ sessions }),
+      method: 'POST', body: JSON.stringify({ sessions, ...preview }),
     });
   }
 

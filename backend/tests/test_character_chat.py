@@ -518,8 +518,43 @@ def test_deletion_preview_finds_transitive_branches_and_unshared_cross_character
         assert len(repo.list("1")) == 5
 
         copied_pick = {key: copied[key] for key in ("id", "revision")}
-        assert client.post("/api/character-chats/delete-selected", json={"sessions": [*picks, copied_pick]}).status_code == 200
+        delete_url = "/api/character-chats/delete-selected"
+        confirm = {"sessions": [*picks, copied_pick], "preview_session_ids": [source["id"]]}
+        assert client.post(delete_url, json=confirm).status_code == 422
+        confirm["preview_related_session_ids"] = [item["id"] for item in result["related"]]
+        extra = repo.create("1", entry["id"], "另一页创建", source_session_id=nested["id"],
+                            source_revision=nested["revision"], source_turn_id=first["id"])
+        stale = client.post(delete_url, json=confirm)
+        assert stale.status_code == 409 and "重新预览" in stale.json()["detail"]
+        assert repo.get("1", source["id"])["revision"] == source["revision"]
+        assert repo.get("1", copied["id"])["revision"] == copied["revision"]
+        confirm["preview_related_session_ids"].append(extra["id"])
+        repo.delete_sessions("1", [extra])
+        assert client.post(delete_url, json=confirm).status_code == 409
+        confirm["preview_related_session_ids"].remove(extra["id"])
+        assert client.post(delete_url, json=confirm).status_code == 200
         assert {item["id"] for item in repo.list("1")} == {unrelated["id"], continuation["id"], nested["id"]}
+
+
+def test_deletion_rechecks_shared_copy_committed_just_before_transaction(repo, monkeypatch):
+    entry = character(repo)
+    source = repo.create("1", entry["id"], "来源")
+    source = repo.manage_memory("1", source["id"], 1, content="喜欢读书")
+    source = repo.share_memory("1", source["id"], source["state"]["memories"][0]["id"], source["revision"])
+    share = repo.shared_memories("1")[0]["id"]
+    assert repo.preview_deletion("1", [source])["related"] == []
+    commit = repo.database.revision_transaction
+
+    def create_before_delete(statements):
+        monkeypatch.setattr(repo.database, "revision_transaction", commit)
+        repo.create("1", entry["id"], "共享副本", shared_memory_ids=[share])
+        commit(statements)
+
+    monkeypatch.setattr(repo.database, "revision_transaction", create_before_delete)
+    with pytest.raises(RevisionConflictError):
+        repo.delete_sessions("1", [source], [source["id"]], [])
+    assert repo.get("1", source["id"])["revision"] == source["revision"]
+    assert repo.shared_memories("1")[0]["id"] == share
 
 
 def test_deletion_preview_finds_memory_only_continuation_after_intermediate_deletion(repo):
