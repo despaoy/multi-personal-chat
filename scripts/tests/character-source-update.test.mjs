@@ -1129,7 +1129,7 @@ test('a saved relationship survives a failed refresh without reviving proposals 
   }
 });
 
-for (const response of ['accepted', 'lost', 'rejected']) test(`background retry with ${response} response preserves the draft without requeueing`, async t => {
+for (const response of ['accepted', 'lost', 'stale', 'rejected']) test(`background retry with ${response} response preserves the draft without requeueing`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
@@ -1153,6 +1153,7 @@ for (const response of ['accepted', 'lost', 'rejected']) test(`background retry 
     retryChatEnrichment: async (id, revision) => {
       retries.push([id, revision]);
       if (response === 'lost') throw new TypeError('offline');
+      if (response === 'stale') throw new ErrorClass(409);
       if (response === 'rejected') throw new ErrorClass(403);
       return { queued: true };
     },
@@ -1177,7 +1178,7 @@ for (const response of ['accepted', 'lost', 'rejected']) test(`background retry 
       assert.equal(input().props.value, '下一句');
       return;
     }
-    assert.match(page(), response === 'lost' ? /无法确认后台重试是否已受理/ : /正在整理记忆/);
+    assert.match(page(), { accepted: /正在整理记忆/, lost: /无法确认后台重试是否已受理/, stale: /正在核对最新整理状态/ }[response]);
     await act(async () => t.mock.timers.tick(500));
     assert.match(page(), /暂时无法获取整理进度/);
     assert.equal(button(renderer, '发送').props.disabled, true);

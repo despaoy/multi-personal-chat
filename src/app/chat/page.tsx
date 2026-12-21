@@ -785,7 +785,7 @@ function ChatWorkspace() {
           <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">关系记录 · {relationshipStages[session.state.relationship.stage]}</summary>
             {editWarning ? <p role="status" className="my-2 text-sm">{editWarning}</p>
-              : session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能更新关系，已保留原关系和对话。</p>}
+              : turns.length > 0 && session.state.relationship_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能更新关系，已保留原关系和对话。</p>}
             {session.state.relationship_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动关系更新，当前可手动调整。</p>}
             {session.state.relationship.evidence?.map((item, index) => <blockquote key={index} className="my-2 border-l-2 pl-3 text-sm">{item.role === 'user' ? '你' : '角色'}：{item.quote}</blockquote>)}
             {session.state.relationship_proposal && <div className="my-3 space-y-2 rounded-md border p-3">
@@ -835,7 +835,7 @@ function ChatWorkspace() {
           <details ref={memoryPanel} className="scroll-mt-4 rounded-lg border p-4">
             <summary className="cursor-pointer">会话记忆（{session.state.memories.length}）</summary>
             {editWarning ? <p role="status" className="my-2 text-sm">{editWarning}</p>
-              : session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能自动保存记忆，对话已保存。可以手动补充记忆。</p>}
+              : turns.length > 0 && session.state.memory_processing === 'failed' && <p role="status" className="my-2 text-sm">本轮未能自动保存记忆，对话已保存。可以手动补充记忆。</p>}
             {session.state.memory_processing === 'disabled' && <p className="my-2 text-sm text-muted-foreground">服务端尚未启用自动记忆，当前可手动管理。</p>}
             <p className="my-3 text-sm text-muted-foreground">修改仅作用于当前会话，已有分支保持独立。删除记忆不会删除原始聊天文字。手动添加的记忆绑定当前对话位置，撤回到此前会移除它。</p>
             {session.mode !== 'branch' && session.state.memories.some(memory => memory.status === 'confirmed') &&
@@ -894,10 +894,13 @@ function ChatWorkspace() {
               try {
                 await api.retryChatEnrichment(session.id, session.revision);
               } catch (error) {
-                if (error instanceof ApiRequestError && error.status < 500 && error.status !== 408) throw error;
-                setPollError('暂时无法确认后台重试是否已受理，正在查询整理进度。');
+                const status = error instanceof ApiRequestError ? error.status : undefined;
+                if (status !== undefined && status < 500 && status !== 408 && status !== 409) throw error;
+                setPollError(status === 409
+                  ? '会话已变化，正在核对最新整理状态。'
+                  : '暂时无法确认后台重试是否已受理，正在查询整理进度。');
               }
-              // A lost response may follow a committed retry. Poll without resubmitting.
+              // Another tab may have retried already. Reconcile without resubmitting.
               setSnapshot(current => current?.session === session
                 ? { ...current, enrichment_pending: true, enrichment_retryable: false }
                 : current);
