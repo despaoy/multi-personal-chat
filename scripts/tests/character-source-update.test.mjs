@@ -739,7 +739,7 @@ test('viewing a delivered character message does not request notification permis
   }
 });
 
-test('push control requests permission only after a click and supports disabling', async () => {
+for (const lost of [false, true]) test(`push control enables and disables this device with ${lost ? 'lost' : 'normal'} responses`, async () => {
   const saved = new Map();
   const originals = Object.getOwnPropertyDescriptors(globalThis);
   const requests = [];
@@ -772,23 +772,37 @@ test('push control requests permission only after a click and supports disabling
   } });
   const load = loader({
     getCharacterBrowserPush: async () => ({ public_key: 'AQ', subscription_ids: [...registered] }),
-    registerCharacterBrowserPush: async session => { requests.push(session); registered.push(id); return { id }; },
-    removeCharacterBrowserPush: async (session, id) => { requests.push([session, id]); },
+    registerCharacterBrowserPush: async session => {
+      requests.push(session);
+      registered.push(id);
+      if (lost) throw new TypeError('offline');
+      return { id };
+    },
+    removeCharacterBrowserPush: async (session, id) => {
+      requests.push([session, id]);
+      registered.splice(registered.indexOf(id), 1);
+      if (lost) throw new TypeError('offline');
+    },
   });
   let renderer;
   try {
     const { BrowserPushControl } = load('src/components/chat/BrowserPushControl.tsx');
-    const mount = async sessionId => {
-      await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId, authorized: true })); });
+    const waitForControl = async () => {
       // Native Web Crypto can finish after act flushes the initial effects.
       const deadline = Date.now() + 2000;
       while (buttons(renderer)[0].props.disabled && Date.now() < deadline) {
         await act(async () => new Promise(resolve => setTimeout(resolve, 5)));
       }
     };
+    const mount = async sessionId => {
+      await act(async () => { renderer = create(React.createElement(BrowserPushControl, { sessionId, authorized: true })); });
+      await waitForControl();
+    };
     await mount('session');
     assert.deepEqual(requests, []);
     await click(renderer, '为此会话开启浏览器提醒');
+    await waitForControl();
+    assert.equal(button(renderer, '关闭此浏览器提醒').props.disabled, false);
     assert.deepEqual(requests, ['permission', 'session']);
     // Losing the local receipt must not hide an active registration, or select another device.
     saved.clear();
@@ -815,6 +829,8 @@ test('push control requests permission only after a click and supports disabling
     await act(async () => focus());
     assert.match(text(renderer.root.findByProps({ role: 'status' })), /权限或订阅已失效/);
     await click(renderer, '关闭此浏览器提醒');
+    assert.equal(button(renderer, '为此会话开启浏览器提醒').props.disabled, false);
+    assert.deepEqual(registered, [otherDevice]);
     assert.deepEqual(requests, ['permission', 'session', ['session', id]]);
     assert.equal(saved.size, 0);
   } finally {

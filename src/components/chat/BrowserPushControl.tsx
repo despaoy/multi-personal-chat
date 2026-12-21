@@ -2,21 +2,24 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { api } from '@/lib/api';
+import { api, ApiRequestError } from '@/lib/api';
 
 function applicationKey(value: string): Uint8Array<ArrayBuffer> {
   const base64 = value.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
   return Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 }
 
+async function deviceId(sessionId: string, endpoint: string) {
+  // Match the server's session-scoped identifier without transmitting the endpoint.
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId + '\0' + endpoint));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 async function currentDevice(sessionId: string) {
   const registration = await navigator.serviceWorker.getRegistration('/');
   const subscription = await registration?.pushManager.getSubscription();
   if (!subscription) return;
-  // Match the server's session-scoped identifier without transmitting the endpoint.
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sessionId + '\0' + subscription.endpoint));
-  const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-  return { id, key: subscription.options.applicationServerKey };
+  return { id: await deviceId(sessionId, subscription.endpoint), key: subscription.options.applicationServerKey };
 }
 
 export function BrowserPushControl({ sessionId, authorized }: { sessionId: string; authorized: boolean }) {
@@ -72,12 +75,21 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
     };
   }, [publicKey, sessionId, subscriptionId, supported]);
 
+  async function verifyChange(error: unknown, id: string, enabled: boolean) {
+    if (error instanceof ApiRequestError && error.status < 500 && error.status !== 408) throw error;
+    const state = await api.getCharacterBrowserPush(sessionId).catch(() => {
+      throw new Error('无法确认浏览器提醒是否已更改，请刷新页面核对。');
+    });
+    if (state.subscription_ids.includes(id) !== enabled) throw error;
+  }
+
   async function toggle() {
     setBusy(true);
     setError('');
     try {
       if (subscriptionId) {
-        await api.removeCharacterBrowserPush(sessionId, subscriptionId);
+        await api.removeCharacterBrowserPush(sessionId, subscriptionId)
+          .catch(error => verifyChange(error, subscriptionId, false));
         setSubscriptionId('');
         setDeviceReady(undefined);
         localStorage.removeItem(localKey);
@@ -97,7 +109,12 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
       const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       const { endpoint, keys } = subscription.toJSON();
       if (!endpoint || !keys?.p256dh || !keys.auth) throw new Error('浏览器未提供完整通知订阅。');
-      const result = await api.registerCharacterBrowserPush(sessionId, { endpoint, p256dh: keys.p256dh, auth: keys.auth });
+      const result = await api.registerCharacterBrowserPush(sessionId, { endpoint, p256dh: keys.p256dh, auth: keys.auth })
+        .catch(async error => {
+          const id = await deviceId(sessionId, endpoint);
+          await verifyChange(error, id, true);
+          return { id };
+        });
       setSubscriptionId(result.id);
       localStorage.setItem(localKey, result.id);
     } catch (error) {
