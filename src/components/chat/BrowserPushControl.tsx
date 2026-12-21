@@ -28,6 +28,7 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
   const [publicKey, setPublicKey] = useState<string | null>();
   const [subscriptionId, setSubscriptionId] = useState('');
   const [deviceReady, setDeviceReady] = useState<boolean>();
+  const [readFailed, setReadFailed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -36,10 +37,11 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
     let active = true;
     const available = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
     setSupported(available);
+    let local: string | null = null;
     void (async () => {
+      local = localStorage.getItem(localKey);
       const config = await api.getCharacterBrowserPush(sessionId);
       if (!active) return;
-      const local = localStorage.getItem(localKey);
       let id = local && config.subscription_ids.includes(local) ? local : '';
       if (!id && available && config.subscription_ids.length) {
         const device = await currentDevice(sessionId);
@@ -48,7 +50,16 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
       }
       setPublicKey(config.public_key);
       setSubscriptionId(id);
-    })().catch(() => { if (active) setError('暂时无法读取浏览器通知设置。'); });
+      setReadFailed(false);
+    })().catch(error => {
+      if (!active) return;
+      setReadFailed(true);
+      setPublicKey(undefined);
+      // A broken push configuration must not prevent revoking a saved registration.
+      if (error instanceof ApiRequestError && error.status === 503 && local && /^[a-f0-9]{64}$/.test(local)) {
+        setSubscriptionId(local);
+      }
+    });
     return () => { active = false; };
   }, [authorized, localKey, sessionId]);
 
@@ -126,7 +137,8 @@ export function BrowserPushControl({ sessionId, authorized }: { sessionId: strin
 
   return <div className="space-y-2 rounded-md border p-3 text-sm">
     <p className="font-medium">浏览器提醒</p>
-    {supported === false ? <p>此浏览器或地址不支持 Web Push。应用内消息仍可查看。</p>
+    {readFailed ? <p role="alert" className="text-destructive">暂时无法读取浏览器通知设置。{subscriptionId && '可按本机记录关闭提醒。'}</p>
+      : supported === false ? <p>此浏览器或地址不支持 Web Push。应用内消息仍可查看。</p>
       : publicKey === null ? <p>服务器尚未启用浏览器提醒。</p>
       : subscriptionId && deviceReady === false ? <p role="status">此浏览器的通知权限或订阅已失效。请关闭旧登记，再重新开启。</p>
       : <p>提醒不显示聊天内容，点击后可进入收件箱。</p>}

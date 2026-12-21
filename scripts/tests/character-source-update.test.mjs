@@ -739,7 +739,9 @@ test('viewing a delivered character message does not request notification permis
   }
 });
 
-for (const lost of [false, true]) test(`push control enables and disables this device with ${lost ? 'lost' : 'normal'} responses`, async () => {
+for (const scenario of ['normal', 'lost responses', 'configuration failure']) test(`push control enables and disables this device with ${scenario}`, async () => {
+  const lost = scenario === 'lost responses';
+  let unavailable = false;
   const saved = new Map();
   const originals = Object.getOwnPropertyDescriptors(globalThis);
   const requests = [];
@@ -771,7 +773,10 @@ for (const lost of [false, true]) test(`push control enables and disables this d
     ready: Promise.resolve(registration),
   } });
   const load = loader({
-    getCharacterBrowserPush: async () => ({ public_key: 'AQ', subscription_ids: [...registered] }),
+    getCharacterBrowserPush: async () => {
+      if (unavailable) throw new ErrorClass(503);
+      return { public_key: 'AQ', subscription_ids: [...registered] };
+    },
     registerCharacterBrowserPush: async session => {
       requests.push(session);
       registered.push(id);
@@ -828,8 +833,14 @@ for (const lost of [false, true]) test(`push control enables and disables this d
     Notification.permission = 'denied';
     await act(async () => focus());
     assert.match(text(renderer.root.findByProps({ role: 'status' })), /权限或订阅已失效/);
+    if (scenario === 'configuration failure') {
+      await unmount(renderer);
+      unavailable = true;
+      await mount('session');
+      assert.match(text(renderer.root.findByProps({ role: 'alert' })), /按本机记录关闭/);
+    }
     await click(renderer, '关闭此浏览器提醒');
-    assert.equal(button(renderer, '为此会话开启浏览器提醒').props.disabled, false);
+    assert.equal(button(renderer, '为此会话开启浏览器提醒').props.disabled, unavailable);
     assert.deepEqual(registered, [otherDevice]);
     assert.deepEqual(requests, ['permission', 'session', ['session', id]]);
     assert.equal(saved.size, 0);
