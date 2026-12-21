@@ -46,6 +46,7 @@ def test_relationship_guidance_uses_only_the_committed_stage(tmp_path):
             "stage": "close", "summary": "待确认内容", "dimensions": {"tone": "playful", "initiative": "wait"},
         }
         prepared = prepare_request(familiar, [], message)
+        assert "relationship.summary" in prepared.persona_prompt
         assert "仅在相关时引用共同记忆" in prepared.persona_prompt
         assert "越过边界" in prepared.persona_prompt
         assert "关心不等于追问" not in prepared.persona_prompt
@@ -60,6 +61,13 @@ def test_relationship_guidance_uses_only_the_committed_stage(tmp_path):
         followup = prepare_request(familiar, [], "我们现在的相处方式是什么？")
         recorded = json.loads(followup.character_context.conversation_reference_context)["relationship"]
         assert recorded["当前相处方式"] == {"话题推进": "我跟随对方，不主动提议新话题", "语气": "我可以轻松打趣"}
+        settings_only = repo.update_relationship(
+            "1", session["id"], familiar["revision"], "acquaintance", "", RelationshipDimensions(initiative="wait"),
+        )
+        prompt = prepare_request(settings_only, [], message).persona_prompt
+        assert "relationship.summary" not in prompt
+        assert "可以适当延伸话题" not in prompt
+        assert "不主动追问" in prompt
     finally:
         db.close_connection()
 

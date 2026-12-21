@@ -50,9 +50,11 @@ _STAGE_AVOID = {
 }
 
 
-def relationship_stage_guidance(stage: str) -> str:
+def relationship_stage_guidance(stage: str, *, initiative: str | None = None) -> str:
     """Describe what the established familiarity stage changes in a reply."""
     stage = stage if stage in _STAGE_TONE else "stranger"
+    if stage == "acquaintance" and initiative:
+        return "；".join((_STAGE_TONE[stage], _STAGE_AVOID[stage]))
     return "；".join((_STAGE_TONE[stage], _STAGE_ACTION[stage], _STAGE_AVOID[stage]))
 
 
