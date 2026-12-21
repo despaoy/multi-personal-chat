@@ -418,11 +418,10 @@ function ChatWorkspace() {
     }
   }
 
-  const refreshMemories = useCallback(async (sessionId: string, added = false) => {
+  const refreshMemories = useCallback(async (sessionId: string, sharesMayChange = true) => {
     await open(sessionId);
     await refreshSessions(characterId);
-    if (added) setMemoryTurn(undefined);
-    else await refreshShared();
+    if (sharesMayChange) await refreshShared();
   }, [open, refreshSessions, characterId, refreshShared]);
 
   const saveMemory = useCallback(async (session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) => {
@@ -431,8 +430,7 @@ function ChatWorkspace() {
       try {
         await save();
       } catch (error) {
-        // Corrections may conflict with different habits than the original proposal.
-        if (!memoryId || !(error instanceof ApiRequestError) || error.status !== 422) throw error;
+        if (!(error instanceof ApiRequestError) || error.status !== 422) throw error;
         const detail = error.detail as { code?: string; replace_ids?: unknown } | null;
         if (detail?.code !== 'habit_replacement_required' || !Array.isArray(detail.replace_ids)
           || !detail.replace_ids.length) throw error;
@@ -445,7 +443,8 @@ function ChatWorkspace() {
       if (!window.confirm(`确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`)) return;
       await save(replaceIds);
     }
-    await refreshMemories(session.id, !memoryId);
+    if (!memoryId) setMemoryTurn(undefined);
+    await refreshMemories(session.id, Boolean(memoryId || replaceIds?.length));
   }, [refreshMemories]);
 
   const renderMemoryActions = useCallback((memory: CharacterChatSession['state']['memories'][number]) => {

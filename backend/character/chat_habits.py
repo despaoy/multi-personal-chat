@@ -6,7 +6,8 @@ _HABIT_CHOICE = r"(?P<modifier>不|只)?(?P<action>喝|吃|用|买|选)(?P<subje
 _EXPLICIT_HABIT = re.compile(
     rf"(?:(?:请)?记住[，,：:\s]*)?(?P<claim>我(?P<frequency>平时|通常|一向){_HABIT_CHOICE})[。.!！]?"
 )
-_SAVED_HABIT = re.compile(rf"(?:我|用户)?(?:现在|平时|通常|一向)?{_HABIT_CHOICE}[。.!！]?")
+# Do not reinterpret the subject 用户 as the verb 用 followed by 户….
+_SAVED_HABIT = re.compile(rf"(?:我|用户|(?!用户))(?:现在|平时|通常|一向)?{_HABIT_CHOICE}[。.!！]?")
 
 
 class HabitReplacementRequired(ValueError):
@@ -33,12 +34,14 @@ def habit_keys(habit):
             f"fact_{habit['modifier'] or ''}{action}{subject}"}
 
 
-def _overlaps(habit, item):
+def _overlaps(habit, item, *, conflicts_only=False):
     saved = _SAVED_HABIT.fullmatch(item["content"].strip())
     if not saved or saved["action"] != habit["action"]:
         return False
     modifiers = (habit["modifier"], saved["modifier"])
-    return saved["subject"] == habit["subject"] or ("只" in modifiers and "不" not in modifiers)
+    if saved["subject"] == habit["subject"]:
+        return not conflicts_only or modifiers.count("不") == 1
+    return "只" in modifiers and "不" not in modifiers
 
 
 def needs_habit_review(habit, memories):
@@ -77,13 +80,18 @@ def shared_memory_needs_review(memory, selected):
     )
 
 
-def habit_replacements(proposal, memories):
-    """Only plain habit proposals or explicit shared copies can replace other habits."""
-    if proposal.get("status") != "pending":
-        return None
-    if proposal.get("origin") != "shared" and not (proposal.get("memory_key") or "").startswith("fact_habit_"):
-        return None
+def habit_replacements(proposal, memories, *, manual=False):
+    """Manual writes require confirmation only for incompatible habits."""
+    if not manual:
+        if proposal.get("status") != "pending":
+            return None
+        if proposal.get("origin") != "shared" and not (proposal.get("memory_key") or "").startswith("fact_habit_"):
+            return None
     habit = _SAVED_HABIT.fullmatch(proposal["content"].strip())
     if not habit:
         return None
-    return [item["id"] for item in memories if item.get("id") and item.get("status") == "confirmed" and _overlaps(habit, item)]
+    return [
+        item["id"] for item in memories
+        if item.get("id") and item["id"] != proposal.get("id") and item.get("status") == "confirmed"
+        and _overlaps(habit, item, conflicts_only=manual)
+    ]

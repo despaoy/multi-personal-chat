@@ -75,11 +75,8 @@ class Revision(BaseModel):
     revision: int = Field(ge=1)
 
 
-class MemoryContent(Revision):
+class MemoryCorrection(Revision):
     content: str = Field(min_length=1, max_length=2000)
-
-
-class MemoryCorrection(MemoryContent):
     replace_ids: list[str] = Field(default_factory=list)
 
 
@@ -452,8 +449,8 @@ def resolve_relationship_proposal(
 
 
 @router.post("/{session_id}/memories", status_code=201)
-def add_memory(session_id: str, body: MemoryContent, owner=Depends(account), repo=Depends(repository)):
-    return memory_change(repo, owner, session_id, body.revision, content=body.content)
+def add_memory(session_id: str, body: MemoryCorrection, owner=Depends(account), repo=Depends(repository)):
+    return memory_change(repo, owner, session_id, body.revision, content=body.content, replace_ids=body.replace_ids)
 
 
 @router.put("/{session_id}/memories/{memory_id}")

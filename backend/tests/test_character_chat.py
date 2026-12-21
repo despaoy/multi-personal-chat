@@ -1274,6 +1274,42 @@ def test_habit_confirmation_requires_exact_replacement_scope(repo):
         assert "replace_ids" not in records[-1]
 
 
+@pytest.mark.parametrize("operation", ["add", "edit", "correct_pending"])
+def test_manual_habit_conflict_requires_confirmation_before_rewriting_snapshots(repo, operation):
+    sid = repo.create("1", character(repo)["id"], "饮品")["id"]
+    session = repo.manage_memory("1", sid, 1, content="我平时不喝咖啡")
+    if operation == "correct_pending":
+        session["state"]["memories"].append({
+            "id": "milk", "content": "我平时喝牛奶", "status": "pending", "memory_key": "fact_milk",
+        })
+    else:
+        session = repo.manage_memory("1", sid, session["revision"], content="我平时喝牛奶")
+    old, milk = session["state"]["memories"]
+    session, pivot = turn(repo, session, state=session["state"])
+    edit = operation != "add"
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+    app.dependency_overrides[repository] = lambda: repo
+    url = f"/api/character-chats/{sid}/memories"
+    body = {"revision": session["revision"], "content": "我平时喝咖啡"}
+    with TestClient(app) as client:
+        save = client.put if edit else client.post
+        if edit:
+            url += "/" + milk["id"]
+        conflict = save(url, json=body)
+        assert conflict.status_code == 422 and conflict.json()["detail"]["replace_ids"] == [old["id"]]
+        assert save(url, json={**body, "replace_ids": [milk["id"]]}).status_code == 422
+        assert repo.get("1", sid)["state"]["memories"] == [old, milk]
+        result = save(url, json={**body, "replace_ids": [old["id"]]})
+        assert result.status_code == (200 if edit else 201)
+        records = result.json()["state"]["memories"]
+        assert [m["content"] for m in records] == ([body["content"]] if edit else [milk["content"], body["content"]])
+        rewound = repo.retract("1", sid, pivot["id"], result.json()["revision"])
+        expected = {"add": [milk], "edit": records, "correct_pending": []}
+        assert rewound["state"]["memories"] == expected[operation]
+
+
 def test_habit_identity_survives_addressing_temporary_choices_and_writer_variants(repo):
     import json
 
@@ -1476,8 +1512,10 @@ def test_selected_shares_distinguish_manual_facts_and_conflicting_habits(repo):
     source = repo.create("1", character(repo)["id"], "来源")
     tea = {"id": "tea", "origin": "conversation", "status": "confirmed",
            "memory_key": "fact_habit_喝_桂花乌龙", "content": "用户平时只喝桂花乌龙"}
-    source, _ = turn(repo, source, tea["content"], {**source["state"], "memories": [tea]})
-    for content in ("我平时喝牛奶", "我的藏书章刻着苍鹭壹柒", "我家的猫叫七福"):
+    # Legacy sessions can already contain mutually exclusive confirmed habits.
+    milk = {"id": "milk", "origin": "user", "status": "confirmed", "content": "我平时喝牛奶"}
+    source, _ = turn(repo, source, tea["content"], {**source["state"], "memories": [tea, milk]})
+    for content in ("我的藏书章刻着苍鹭壹柒", "我家的猫叫七福"):
         source = repo.manage_memory("1", source["id"], source["revision"], content=content)
     for item in source["state"]["memories"]:
         source = repo.share_memory("1", source["id"], item["id"], source["revision"])
