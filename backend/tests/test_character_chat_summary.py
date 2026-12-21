@@ -191,6 +191,31 @@ def test_compound_question_recovers_only_missing_authorized_evidence(conversatio
     assert "青鸟" not in prompt(query)
 
 
+def test_changed_plan_recovers_original_and_revision_with_other_questions(conversation):
+    _, _, session, turns = conversation
+    turns[0]["message"] = "我们最早约定在旧码头会合。"
+    turns[1]["message"] = "我保管青铜钥匙，你保管白瓷茶盏。"
+    turns[2]["message"] = "会合地点改成了北山灯塔，原先的分工不变。"
+    turns[3]["message"] = "清点库存。" * 3000
+
+    def prompt(question):
+        request = prepare_request(session, turns, question)
+        return build_generation_request(replace(request, context_window_tokens=8192)).messages[-1]["content"]
+
+    question = "我们最早约定在哪儿会合，后来改到哪儿了？青铜钥匙和白瓷茶盏分别由谁保管？"
+    text = prompt(question)
+    assert text.index("旧码头") < text.index("北山灯塔")
+    assert turns[1]["message"] in text and text.count('"quote"') == 3
+    assert "旧码头" not in prompt("会合地点后来改到哪儿了？")
+    turns[1]["message"] = "我保管青铜钥匙。"
+    turns[2]["reply"] = "我保管白瓷茶盏。"
+    separate = prompt("我们最早约定在哪儿会合，后来改到哪儿了？青铜钥匙归谁？白瓷茶盏归谁？")
+    assert "北山灯塔" in separate and "我保管青铜钥匙" in separate and "我保管白瓷茶盏" in separate
+    session["state"]["summary_excluded_turn_ids"] = [turns[0]["id"]]
+    restricted = prompt(question)
+    assert "旧码头" not in restricted and "北山灯塔" in restricted
+
+
 def test_compound_recall_covers_each_object_and_both_speakers_within_budget(conversation):
     _, _, session, turns = conversation
     turns[0].update(message="我给茶盏取的名字是青灯三盏。", reply="我给茶盏取的名字是墨竹九枝。")

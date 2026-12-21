@@ -132,10 +132,17 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
 
     questions = re.findall(r"[^。！？!?\n]+[？?]", outside)
     queries = [(q, q) for q in questions] if len(questions) > 1 else [(question, outside)]
-    primary, secondary = [], []
+    primary, secondary, originals = [], [], []
     remaining = _MAX_RECOVERED_QUOTES
     for query, unquoted in queries[:_MAX_RECOVERED_QUOTES]:
         earliest = re.search(r"([我你])(?:最早|最初|一开始)(?:在(?:聊天|对话)(?:里|中))?(?:说|提到|提过|告诉)", unquoted)
+        # A comparison can ask for two points in time in a single question.
+        comparison = re.search(r"(?:最早|最初|一开始)(.+?)(?:后来|之后|现在)", unquoted)
+        if comparison and not earliest:
+            original = _recover_statements(
+                comparison[1], dialogue_turns, available, omitted_primary, omitted_folded, dates, first=True,
+            )
+            originals.extend(original)
         for subject in (_parallel_subjects(unquoted) or [None])[:remaining]:
             matches = _recover_statements(
                 query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject
@@ -145,11 +152,14 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
             remaining -= 1
         if not remaining:
             break
+    # Fill unused slots without displacing another question's answer.
     selected = []
-    for quote in primary + secondary:
+    for quote in primary + originals + secondary:
         if quote not in selected:
             selected.append(quote)
-    return selected[:_MAX_RECOVERED_QUOTES]
+        if len(selected) == _MAX_RECOVERED_QUOTES:
+            break
+    return sorted(selected, key=lambda quote: quote not in originals)
 
 
 def _recall_terms(query, earliest):
@@ -168,7 +178,9 @@ def _recall_terms(query, earliest):
     return terms
 
 
-def _recover_statements(question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject):
+def _recover_statements(
+    question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest=None, subject=None, *, first=False,
+):
     from character.quoted_erasure_authority import masked_quotes
 
     query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
@@ -183,9 +195,9 @@ def _recover_statements(question, dialogue_turns, available, omitted_primary, om
         return sum(len(term) for term in terms if term in text)
 
     # Current memory can answer ordinary questions, but cannot attest to a past utterance.
-    if not earliest and any(score(text) for text in available):
+    if not (first or earliest) and any(score(text) for text in available):
         return []
-    turns = dialogue_turns if earliest else reversed(dialogue_turns)
+    turns = dialogue_turns if first or earliest else reversed(dialogue_turns)
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
         speakers = (("user", "message"),) if earliest[1] == "我" else (("assistant", "reply"),)
