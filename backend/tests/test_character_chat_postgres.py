@@ -370,8 +370,10 @@ def test_postgres_concurrent_source_editions_have_distinct_sequence_numbers(data
     character = sources.characters.create(owner, CharacterSettings(name="fixture", persona="fixture", greeting="hi"))
     identity = character["id"]
     monkeypatch.setattr(character_sources, "timestamp", lambda: "2026-11-20T12:00:00+00:00")
-    original = sources.publish(owner, identity, 1, [{"id": "source", "title": "source", "content": "original"}])
+    chapter = [{"id": "source", "title": "source", "content": "original"}]
     with ThreadPoolExecutor(2) as pool:
+        original, retry = pool.map(lambda key: sources.publish(owner, identity, 1, chapter, request_id=key), ("same", "same"))
+        assert original["id"] == retry["id"]
         versions = list(pool.map(
             lambda value: sources.publish(owner, identity, 1, [{"id": "source", "title": "source", "content": value}]),
             ("first", "second"),

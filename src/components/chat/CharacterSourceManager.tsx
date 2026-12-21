@@ -57,10 +57,12 @@ function appendEditions(current: CharacterSourceEditionSummary[], incoming: Char
   return [...current, ...incoming.filter(item => !known.has(item.id))];
 }
 
+type SourceDraft = { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[]; requestId?: string };
+
 export function CharacterSourceManager({ character, disabled, draft, dirty, onDraftChange, acquire, release, onSaved }: {
   character: CharacterLibraryRecord; disabled: boolean; dirty: boolean;
-  draft: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] };
-  onDraftChange: (value: { sources: CharacterOriginalSource[]; baseline: CharacterOriginalSource[] }) => void;
+  draft: SourceDraft;
+  onDraftChange: (value: SourceDraft) => void;
   acquire: () => boolean; release: () => void; onSaved: () => void;
 }) {
   const [editions, setEditions] = useState<CharacterSourceEditionSummary[]>([]);
@@ -69,7 +71,7 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
   const fileInput = useRef<HTMLInputElement>(null);
   const flight = useRef(false);
   function setSources(value: CharacterOriginalSource[] | ((previous: CharacterOriginalSource[]) => CharacterOriginalSource[])) {
-    onDraftChange({ ...draft, sources: typeof value === 'function' ? value(sources) : value });
+    onDraftChange({ baseline: draft.baseline, sources: typeof value === 'function' ? value(sources) : value });
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -166,7 +168,9 @@ export function CharacterSourceManager({ character, disabled, draft, dirty, onDr
       if (window.confirm('确定丢弃未保存的原作资料编辑？')) onDraftChange({ sources: draft.baseline, baseline: draft.baseline });
     }}>丢弃资料编辑，恢复载入版本</Button>
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void run(async () => {
-      const { sources: saved, ...edition } = await api.publishCharacterSources(character.id, character.revision, sources);
+      const requestId = draft.requestId ?? createClientId();
+      if (!draft.requestId) onDraftChange({ ...draft, requestId });
+      const { sources: saved, ...edition } = await api.publishCharacterSources(character.id, character.revision, sources, requestId);
       setEditions(previous => appendEditions([edition], previous));
       onDraftChange({ sources: saved, baseline: saved });
       onSaved();

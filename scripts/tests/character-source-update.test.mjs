@@ -1405,6 +1405,29 @@ test('character import rejects malformed UTF-8 before preview but preserves vali
   } finally { await unmount(h.renderer); }
 });
 
+test('source publication retries reuse the request ID until success or a draft edit', async () => {
+  const ids = [];
+  const h = await page({ publishCharacterSources: async (_id, _revision, sources, requestId) => {
+    ids.push(requestId);
+    if (ids.length === 1 || ids.length === 3) throw new Error('response lost');
+    return { id: requestId, index_status: 'completed', created_at: '2026-11-19', sources };
+  } });
+  try {
+    await click(h.renderer, '查看或作为新版起点');
+    const form = h.renderer.root.findAllByType('form').find(item => text(item).includes('发布完整资料集'));
+    const publish = () => act(async () => form.props.onSubmit({ preventDefault() {} }));
+    await publish();
+    await publish();
+    await publish();
+    await change(h.renderer.root.findByProps({ id: 'source-body-a' }), '修订稿');
+    await publish();
+    assert.equal(ids.length, 4);
+    assert.ok(ids.every(Boolean));
+    assert.equal(ids[0], ids[1]);
+    assert.equal(new Set(ids).size, 3);
+  } finally { await unmount(h.renderer); }
+});
+
 test('TXT import appends the whole batch locally and preserves the previous draft on failure', async () => {
   const published = [];
   const h = await page({ publishCharacterSources: async (_id, _revision, sources) => {

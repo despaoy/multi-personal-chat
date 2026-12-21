@@ -90,6 +90,7 @@ class ImportSourceUpdate(SourceUpdateIdentity):
 
 class PublishOriginalSources(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    request_id: str | None = Field(default=None, min_length=1, max_length=100)
     character_revision: int = Field(ge=1)
     sources: list[OriginalSource] = Field(min_length=1, max_length=100)
 
@@ -119,7 +120,7 @@ def scoped_corpus(repo, owner, character_id, corpus_id):
 
 @router.post('/{character_id}/sources', status_code=201)
 def publish_sources(character_id: str, body: PublishOriginalSources, owner=Depends(account), repo=Depends(original_sources)):
-    return source_call(repo.publish, owner, character_id, body.character_revision, [source.model_dump() for source in body.sources])
+    return source_call(repo.publish, owner, character_id, body.character_revision, body.sources, body.request_id)
 
 
 @router.get('/{character_id}/sources')

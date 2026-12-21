@@ -501,9 +501,9 @@ class ApiClient {
     return this.request<import('./api-contracts').CharacterSourceEdition>(`/character-library/${encodeURIComponent(id)}/sources/${encodeURIComponent(corpusId)}`);
   }
 
-  publishCharacterSources(id: string, revision: number, sources: import('./api-contracts').CharacterOriginalSource[]) {
+  publishCharacterSources(id: string, revision: number, sources: import('./api-contracts').CharacterOriginalSource[], requestId?: string) {
     return this.request<import('./api-contracts').CharacterSourceEdition>(`/character-library/${encodeURIComponent(id)}/sources`, {
-      method: 'POST', body: JSON.stringify({ character_revision: revision, sources }),
+      method: 'POST', body: JSON.stringify({ character_revision: revision, sources, request_id: requestId }),
     });
   }
 

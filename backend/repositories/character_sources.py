@@ -53,14 +53,20 @@ class CharacterSourceRepository:
              'revoked': int(revoked)},
         ))
 
-    def publish(self, owner, character_id, character_revision, sources):
+    def publish(self, owner, character_id, character_revision, sources, request_id=None):
         self.characters.get(owner, character_id, character_revision)
         params = self._edition_params(owner, character_id, character_revision, sources)
+        if request_id is not None:
+            identity = json.dumps(['character-source', owner, character_id, character_revision, request_id])
+            params['id'] = uuid.uuid5(uuid.NAMESPACE_URL, identity).hex
         self.database.revision_transaction([
             ('UPDATE character_library SET revision=revision WHERE id=:character AND owner_user_id=:owner AND revision=:revision', params, 1),
-            self._insert_edition(params),
+            self._insert_edition(params, allow_replay=request_id is not None),
         ])
-        return self.get(owner, params['id'])
+        edition = self.get(owner, params['id'])
+        if edition['content_digest'] != params['digest']:
+            raise RevisionConflictError()
+        return edition
 
     def install_preset(self, owner, key, settings, sources):
         character_id = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(["character-library-preset", key, owner])).hex
@@ -91,12 +97,12 @@ class CharacterSourceRepository:
                 'digest': digest(payload), 'payload': payload, 'now': timestamp()}
 
     @staticmethod
-    def _insert_edition(params):
+    def _insert_edition(params, *, allow_replay=False):
         return ('INSERT INTO character_source_corpora (id,owner_user_id,character_id,character_revision,content_digest,'
              'sources_json,revoked,created_at,edition_number) '
              'SELECT :id,:owner,:character,:revision,:digest,:payload,0,:now,COALESCE(MAX(edition_number),0)+1 '
              'FROM character_source_corpora WHERE owner_user_id=:owner AND character_id=:character '
-             'AND character_revision=:revision', params, 1)
+             'AND character_revision=:revision ON CONFLICT (id) DO NOTHING', params, None if allow_replay else 1)
 
     def get(self, owner, corpus_id, *, include_sources=True):
         rows = self.database.execute_sql('SELECT * FROM character_source_corpora WHERE id=:id AND owner_user_id=:owner AND revoked=0',

@@ -35,6 +35,22 @@ def publish(repo, char, content='第一行原文\n第二行原文\n第三行原�
     return repo.publish('owner', char['id'], 1, [{'id': 'chapter1', 'title': '第一章', 'content': content}])
 
 
+def test_publish_retry_reuses_only_the_same_live_edition(sources):
+    repo, char = sources
+    args = ('owner', char['id'], 1)
+    chapter = {'id': 'first', 'title': '灯塔', 'content': '第一版'}
+    first = repo.publish(*args, [chapter], request_id='retry')
+    assert repo.publish(*args, [chapter], request_id='retry') == first
+    with pytest.raises(RevisionConflictError):
+        repo.publish(*args, [dict(chapter, content='另一版')], request_id='retry')
+    assert len(repo.list(*args)) == 1
+    repo.revoke('owner', first['id'])
+    with pytest.raises(CharacterNotFoundError):
+        repo.publish(*args, [chapter], request_id='retry')
+    assert not repo.list(*args)
+    assert repo.publish(*args, [chapter], request_id='fresh')['id'] != first['id']
+
+
 def test_sqlite_source_sequence_upgrade_preserves_old_editions(tmp_path, monkeypatch):
     from repositories import character_sources
 
