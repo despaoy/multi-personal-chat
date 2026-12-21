@@ -265,6 +265,8 @@ def test_source_lookup_reaches_prompt_and_commits_only_live_authority(tmp_path, 
                         'source_key': 'S1', 'question_quote': request.message,
                         'answer_quote': review['answer'], 'source_quote': review['answer'],
                     }]})
+                assert '【原作片段】' in prompt
+                assert 'verified_original_body_admitted' not in prompt
                 if revoke_during_reply:
                     sources.revoke('owner', corpus['id'])
                     await try_publishing_draft()

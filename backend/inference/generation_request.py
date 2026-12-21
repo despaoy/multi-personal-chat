@@ -366,15 +366,13 @@ def _system_prompt(request: GenerationRequest) -> str:
         )
     elif request.retrieval.status == "character_abstention":
         prompt = "\n\n".join(part for part in (prompt, CHARACTER_ABSTENTION_POLICY) if part)
-    if request.apply_prompt_policy and (
-        request.retrieval.source_coverage
-        or request.retrieval.packet_coverage
-        or request.retrieval.requested_sources
-        or request.retrieval.source_references
-    ):
-        from inference.evidence_coverage import SOURCE_COVERAGE_POLICY
+    retrieval = request.retrieval
+    source_metadata = retrieval.source_coverage or retrieval.requested_sources or retrieval.source_references
+    if request.apply_prompt_policy and (source_metadata or retrieval.packet_coverage):
+        from inference.evidence_coverage import CHARACTER_PASSAGE_POLICY, SOURCE_COVERAGE_POLICY
 
-        prompt += "\n\n" + SOURCE_COVERAGE_POLICY
+        passages_only = request.review_citations_against_question and not source_metadata
+        prompt += "\n\n" + (CHARACTER_PASSAGE_POLICY if passages_only else SOURCE_COVERAGE_POLICY)
     if request.apply_prompt_policy and request.retrieval.task_coverage:
         from inference.task_evidence_coverage import TASK_COVERAGE_POLICY
 
