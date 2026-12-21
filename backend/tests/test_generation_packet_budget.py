@@ -20,6 +20,28 @@ def test_final_window_admits_whole_packets_and_updates_citations():
     assert plan.retrieval.evidence_packets == packets[:1]
 
 
+def test_history_is_budgeted_once_after_selecting_evidence(monkeypatch):
+    from inference import generation_request
+
+    history = [{"role": "user", "content": "刚才的问题"}, {"role": "assistant", "content": "刚才的回答"}]
+    packets = tuple({"text": key, "document_ids": [key], "kind": "evidence"} for key in ("甲", "乙", "丙"))
+    counted = []
+    estimate = generation_request._estimated_tokens
+
+    def count(text):
+        counted.append(text)
+        return estimate(text)
+
+    monkeypatch.setattr(generation_request, "_estimated_tokens", count)
+    plan = build_generation_request(GenerationRequest(
+        message="接着说", history=history, context_window_tokens=8192,
+        retrieval=RetrievalResult(status="ok", evidence="甲乙丙", evidence_packets=packets),
+    ))
+    assert plan.retrieval.evidence_packets == packets
+    assert plan.messages[-3:-1] == tuple(history)
+    assert all(counted.count(message["content"]) == 1 for message in history)
+
+
 def test_no_packet_fits_reports_capacity_instead_of_background_or_abstention():
     packets = (
         {"text": "甲" * 8000, "document_ids": ["a"], "kind": "evidence"},

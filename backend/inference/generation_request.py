@@ -584,6 +584,11 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
 def _build_generation_request_core(request: GenerationRequest) -> GenerationPlan:
     if request.retrieval.has_evidence and request.retrieval.evidence_packets:
         return _build_packet_budgeted_request(request)
+    return _finish_plan(*_prepare_fixed_input(request))
+
+
+def _prepare_fixed_input(request: GenerationRequest) -> tuple[GenerationRequest, list[Message], Message, int]:
+    """Check the system prompt and current message before spending any budget on history."""
     from inference.evidence_coverage import render_coverage
     from inference.memory_response import memory_query_result
     from inference.task_evidence_coverage import settle_task_coverage
@@ -638,6 +643,12 @@ def _build_generation_request_core(request: GenerationRequest) -> GenerationPlan
             "Branch evidence exceeds context budget; no facts were silently dropped" if branch_context else
             "Current message and evidence exceed the serving context budget; shorten the message or evidence"
         )
+    return request, messages, current_user_message, fixed_cost
+
+
+def _finish_plan(
+    request: GenerationRequest, messages: list[Message], current_user_message: Message, fixed_cost: int,
+) -> GenerationPlan:
     task_history, history_policy, excluded_assistant_messages = _task_history(request)
     history = _trim_history_to_budget(
         task_history,
@@ -711,18 +722,19 @@ def _build_packet_budgeted_request(request: GenerationRequest) -> GenerationPlan
                 citations=tuple(c for c in request.retrieval.citations if str(c.get("id")) in candidate_ids),
             )
             try:
-                plan = _build_generation_request_core(replace(request, retrieval=retrieval))
+                best = _prepare_fixed_input(replace(request, retrieval=retrieval))
             except InputBudgetError as exc:
                 budget_error = exc
                 continue
             accepted.append(packet)
             accepted_ids = candidate_ids
-            best = plan
         if len(accepted) == previous_count:
             break
         pending = deferred
     if best is not None:
-        return replace(best, retrieval=replace(best.retrieval, evidence_packets=tuple(accepted)))
+        # History uses the remaining budget and cannot change packet admission.
+        plan = _finish_plan(*best)
+        return replace(plan, retrieval=replace(plan.retrieval, evidence_packets=tuple(accepted)))
     if budget_error is not None:
         raise budget_error
     # Unknown evidence is not a license to generate from rejected summaries.
