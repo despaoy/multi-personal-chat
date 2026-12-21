@@ -49,6 +49,13 @@ function savedSchedule(policy: CharacterProactivePolicy) {
   return `当前安排按已保存的设置发送，间隔至少 ${policy.cadence_hours} 小时，${quiet}。`;
 }
 
+function matchesSave(saved: CharacterProactivePolicy, sent: CharacterProactivePolicy) {
+  return saved.revision === sent.revision + 1 && saved.enabled === sent.enabled
+    && saved.cadence_hours === sent.cadence_hours && saved.timezone === sent.timezone
+    && saved.quiet_start === sent.quiet_start && saved.quiet_end === sent.quiet_end
+    && saved.inactivity_hours === sent.inactivity_hours;
+}
+
 export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
   sessionId: string;
   historyRewrite: number;
@@ -72,6 +79,7 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
   const [scheduleDraft, setScheduleDraft] = useState<{ id: string; expectedDueAt: number; time: string }>();
   const flight = useRef(false);
   const readGeneration = useRef(0);
+  const pendingPolicy = useRef<CharacterProactivePolicy | undefined>(undefined);
   const retry = useRef<{ key: string; id: string } | null>(null);
   const [loadedHistory, setLoadedHistory] = useState(historyRewrite);
   if (loadedHistory !== historyRewrite) {
@@ -90,13 +98,21 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
     try {
       const result = await api.getCharacterProactive(sessionId);
       if (generation !== readGeneration.current) return;
+      const sent = pendingPolicy.current;
+      if (sent && result.policy.revision > sent.revision) {
+        pendingPolicy.current = undefined;
+        if (matchesSave(result.policy, sent)) {
+          setDraft(current => current === sent ? undefined : current && { ...current, revision: result.policy.revision });
+        }
+      }
       setView(result);
       setFiction(history => syncFiction(history, result.jobs));
-      setReadError('');
+      setReadError(pendingPolicy.current ? '尚未确认主动联系设置已保存，正在自动核对。' : '');
     } catch (error) {
       if (generation !== readGeneration.current) return;
       if (error instanceof ApiRequestError && error.status === 404) return onMissing(sessionId);
-      setReadError(error instanceof Error ? error.message : String(error));
+      setReadError(pendingPolicy.current ? '暂时无法核实主动联系设置，正在自动重试查询。'
+        : error instanceof Error ? error.message : String(error));
     }
   }, [sessionId, onMissing]);
 
@@ -189,9 +205,17 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
     {draft && <form className="space-y-2" onSubmit={event => {
       event.preventDefault();
       void run(async () => {
-        const saved = await api.saveCharacterProactive(sessionId, draft);
-        setView(current => current && { ...current, policy: saved });
-        setDraft(undefined);
+        try {
+          const saved = await api.saveCharacterProactive(sessionId, draft);
+          pendingPolicy.current = undefined;
+          setView(current => current && { ...current, policy: saved });
+          setDraft(undefined);
+        } catch (error) {
+          if (error instanceof ApiRequestError && error.status < 500 && ![408, 409].includes(error.status)) throw error;
+          // The write may have committed. Reconcile on the normal refresh and later polls, never replay it.
+          pendingPolicy.current = draft;
+          setDraft(draft);
+        }
       });
     }}>
       <label className="flex items-center gap-2">
@@ -221,7 +245,7 @@ export function ProactivePanel({ sessionId, historyRewrite, onMissing }: {
         <label>免打扰结束 <input disabled={busy} type="time" value={timeLabel(draft.quiet_end)} onChange={event => setDraft({ ...draft, quiet_end: minutesAt(event.target.value) })} /></label>
       </div>
       <p className="text-sm text-muted-foreground">两处时间都留空可取消免打扰。保存设置会取消此前尚未发送的安排。</p>
-      {edits && policy && <p role="status" className="text-sm">
+      {edits && policy && !readError && <p role="status" className="text-sm">
         {policy.revision !== edits.revision ? '设置已在别处更新。' : '修改尚未保存。'}
         {savedSchedule(policy)}
       </p>}

@@ -115,6 +115,50 @@ test('manual scheduling refreshes matching suggestions without resubmitting if t
   } finally { if (renderer) await unmount(renderer); }
 });
 
+for (const outcome of ['saved', 'delayed', 'conflict']) test(`outreach reconciles a lost policy response: ${outcome}`, async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const policy = { revision: 1, enabled: true, cadence_hours: 24, timezone: 'UTC',
+    quiet_start: null, quiet_end: null, inactivity_hours: null };
+  let reads = 0, writes = 0;
+  const { ProactivePanel } = loader({
+    getCharacterProactive: async () => {
+      if (++reads === 2 && outcome === 'delayed') throw new TypeError('offline');
+      return { policy: { ...policy }, jobs: policy.enabled ? [{ id: 'one', status: 'pending', topic: '茶会' }] : [] };
+    },
+    saveCharacterProactive: async (_, draft) => {
+      writes++;
+      if (outcome === 'conflict') {
+        Object.assign(policy, { revision: 2, cadence_hours: 72 });
+        throw new ErrorClass(409);
+      }
+      Object.assign(policy, draft, { revision: 2 });
+      throw new TypeError('response lost');
+    },
+  })('src/components/chat/ProactivePanel.tsx');
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(ProactivePanel, { sessionId: 'session' })); });
+    const form = renderer.root.findAllByType('form')[0];
+    await act(async () => form.findAllByType('input')[0].props.onChange({ target: { checked: false } }));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.equal(reads, 2);
+    if (outcome === 'delayed') {
+      assert.match(text(renderer.root), /暂时无法核实/);
+      await change(form.findByProps({ min: 24 }), '48');
+      await act(async () => t.mock.timers.tick(30000));
+      assert.equal(form.findByProps({ min: 24 }).props.value, 48);
+      assert.match(text(renderer.root), /修改尚未保存。当前未开启主动联系/);
+    } else if (outcome === 'conflict') {
+      assert.match(text(renderer.root), /设置已在别处更新.*72 小时/);
+    } else {
+      assert.doesNotMatch(text(renderer.root), /修改尚未保存|设置已在别处更新/);
+    }
+    assert.equal(writes, 1);
+    assert.equal(text(renderer.root).includes('待发送：茶会'), outcome === 'conflict');
+    assert.equal(button(renderer, '保存主动联系设置').props.disabled, outcome === 'conflict');
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('outreach polls update open fiction history and distinguish the saved cadence from edits', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const policy = { revision: 1, enabled: true, cadence_hours: 24, timezone: 'UTC',
