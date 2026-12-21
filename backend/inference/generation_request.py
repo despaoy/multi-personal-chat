@@ -205,6 +205,8 @@ class GenerationRequest:
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
+    # One date per admitted user turn, in full history order, when dates are displayed.
+    dialogue_dates: tuple[str | None, ...] = field(default=(), repr=False)
 
 
 

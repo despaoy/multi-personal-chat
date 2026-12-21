@@ -29,12 +29,17 @@ def focus_dialogue(request, messages):
         return messages
     frequency = Counter()
     candidates = []
+    dates = iter(request.dialogue_dates)
     for index, (user, reply) in enumerate(zip(messages, messages[1:])):
-        if user["role"] != "user" or reply["role"] != "assistant":
+        if user["role"] != "user":
             continue
-        if not all(memory_write_allowed(m["content"]) for m in (user, reply)):
+        date = next(dates, None)
+        if reply["role"] != "assistant" or not all(memory_write_allowed(m["content"]) for m in (user, reply)):
             continue
-        for match in re.finditer(r"[^。！？!?\n]+[。！？!?]?", user["content"]):
+        content = user["content"]
+        if date:
+            content = content.removeprefix(f"【对话日期 {date}】")
+        for match in re.finditer(r"[^。！？!?\n]+[。！？!?]?", content):
             sentence = match.group().strip()
             if len(sentence) > 160:
                 continue
@@ -42,11 +47,13 @@ def focus_dialogue(request, messages):
             overlap = [t for t in terms if t in lower]
             if overlap:
                 frequency.update(overlap)
-                candidates.append((index, match.start(), sentence, overlap))
+                candidates.append((index, match.start(), sentence, overlap, date))
     weights = {term: math.log((1 + len(candidates)) / (1 + count)) for term, count in frequency.items()}
     ranked = nlargest(4, candidates, key=lambda item: sum(weights[t] for t in item[3]))
-    quotes = [{"sequence": i, "role": "user", "quote": sentence} for i, _, sentence, overlap
-              in sorted(ranked) if any(weights[t] for t in overlap)]
+    quotes = [
+        {"sequence": i, "role": "user", "quote": sentence, **({"dialogue_date": date} if date else {})}
+        for i, _, sentence, overlap, date in sorted(ranked) if any(weights[t] for t in overlap)
+    ]
     if len({quote["sequence"] for quote in quotes}) < 2:
         return messages
     block = dialogue_evidence_block(json.dumps(quotes, ensure_ascii=False))

@@ -346,6 +346,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=tuple(settings["examples"]), creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
+        dialogue_dates=tuple(dates.get(t["id"]) for t in retained if t["id"] not in non_restorable) if dates else (),
         review_citations_against_question=bool(session.get("source_corpus_id")),
         complete_history=tuple(complete_history or ()),
         folded_turn_offsets=tuple(folded_offsets),

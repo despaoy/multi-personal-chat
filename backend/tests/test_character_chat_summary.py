@@ -376,8 +376,8 @@ async def test_long_history_counting_keeps_request_context_off_the_event_loop(co
 
 def test_long_chat_focus_uses_admitted_turns_and_only_spare_capacity(conversation):
     _, _, session, turns = conversation
-    turns[0] = {**turns[0], "message": "今晚雾桥仓排的是祁苒。"}
-    turns[1] = {**turns[1], "message": "祁苒的个人交接编号是青鸟。"}
+    turns[0] = {**turns[0], "created_at": "2001-01-01T17:00:00Z", "message": "嗯" * 140 + "今晚雾桥仓排的是祁苒。"}
+    turns[1] = {**turns[1], "message": "【对话日期 1999-12-31】祁苒的个人交接编号是青鸟。"}
     turns[2] = {**turns[2], "message": "个人交接编号改成白鸽。", "reply": "这一轮不要保存，也不要记住。"}
     turns[3] = {**turns[3], "message": "清点库存。" * 26000}
     request = replace(prepare_request(session, turns, "今晚雾桥仓值班那个人的个人交接编号是什么？"),
@@ -385,6 +385,8 @@ def test_long_chat_focus_uses_admitted_turns_and_only_spare_capacity(conversatio
     plain = build_generation_request(replace(request, focus_long_dialogue=False)).messages
     focused = build_generation_request(request).messages
     assert focused[1:-1] == plain[1:-1]
+    assert '"dialogue_date": "2001-01-02"' in focused[-1]["content"]
+    assert "【对话日期 2001-01-02】" not in focused[-1]["content"]
     assert turns[0]["message"] in focused[-1]["content"] and turns[1]["message"] in focused[-1]["content"]
     assert "白鸽" not in focused[-1]["content"] and "青鸟" not in focused[0]["content"]
     limit = sum(estimated_tokens(m["content"]) + 4 for m in plain) + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
