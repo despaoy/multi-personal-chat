@@ -5,8 +5,12 @@ import time
 import uuid
 
 from db.errors import RevisionConflictError
-from repositories.character_chat import CharacterChatRepository
 from repositories.character_library import CharacterNotFoundError
+
+_ATTEMPT_FIELDS = (
+    "g.request_id,g.status,g.lease_until,g.turn_id,g.error_code,g.attempt,g.payload_json,"
+    "g.draft_text,g.draft_revision,g.request_revision,s.revision AS session_revision"
+)
 
 
 class GenerationInProgressError(RuntimeError):
@@ -20,17 +24,33 @@ class EnrichmentInProgressError(RuntimeError):
 class CharacterChatGenerationRepository:
     def __init__(self, database):
         self.database = database
-        self.chats = CharacterChatRepository(database)
 
     def get(self, owner, session_id, request_id):
         rows = self.database.execute_sql(
-            "SELECT g.request_id,g.status,g.lease_until,g.turn_id,g.error_code,g.attempt,g.payload_json,"
-            "g.draft_text,g.draft_revision,g.request_revision,s.revision AS session_revision,"
+            f"SELECT {_ATTEMPT_FIELDS},"
             "EXISTS (SELECT 1 FROM character_chat_turns t WHERE t.id=g.turn_id AND t.session_id=s.id AND t.active=1) AS active_turn "
             "FROM character_chat_sessions s LEFT JOIN character_chat_generations g ON g.session_id=s.id "
             "AND g.request_id=:request WHERE s.id=:session AND s.owner_user_id=:owner",
             {"session": session_id, "owner": owner, "request": request_id},
         )
+        return self._attempt(rows)
+
+    def pending(self, owner, session_id):
+        # Select only the winning ID before reading potentially large drafts.
+        rows = self.database.execute_sql(
+            f"SELECT {_ATTEMPT_FIELDS} FROM character_chat_sessions s "
+            "JOIN character_library c ON c.id=s.character_id AND c.owner_user_id=s.owner_user_id "
+            "JOIN character_library_versions v ON v.character_id=c.id AND v.revision=s.character_revision "
+            "LEFT JOIN character_chat_generations g ON g.session_id=s.id AND g.request_id=("
+            "SELECT request_id FROM character_chat_generations WHERE session_id=s.id AND request_revision=s.revision "
+            "AND status IN ('running','failed') ORDER BY lease_until DESC,request_id LIMIT 1) "
+            "WHERE s.id=:session AND s.owner_user_id=:owner",
+            {"session": session_id, "owner": owner},
+        )
+        return self._attempt(rows)
+
+    @staticmethod
+    def _attempt(rows):
         if not rows:
             raise CharacterNotFoundError("会话不存在")
         if rows[0]["request_id"] is None:
@@ -39,7 +59,7 @@ class CharacterChatGenerationRepository:
         payload = result.pop("payload_json")
         revision = result.pop("request_revision")
         session_revision = result.pop("session_revision")
-        active_turn = result.pop("active_turn")
+        active_turn = result.pop("active_turn", False)
         if result["status"] == "running" and result["lease_until"] <= time.time():
             result["status"] = "interrupted"
         if result["status"] == "completed":
@@ -50,31 +70,12 @@ class CharacterChatGenerationRepository:
         if result["status"] in {"running", "failed", "interrupted"}:
             _, message, replace_turn_id = json.loads(payload)
             result["body"] = {
-                "revision": revision, "request_id": request_id,
+                "revision": revision, "request_id": result["request_id"],
                 "message": message, "replace_turn_id": replace_turn_id,
             }
         else:
             result.pop("draft_text", None)
         return result
-
-    def pending(self, owner, session_id):
-        revision = self.chats.current_revision(owner, session_id)
-        # Paginate rather than loading every historical failed message at once.
-        offset = 0
-        while True:
-            rows = self.database.execute_sql(
-                "SELECT request_id FROM character_chat_generations WHERE session_id=:session "
-                "AND request_revision=:revision AND status IN ('running','failed') "
-                "ORDER BY lease_until DESC,request_id LIMIT 50 OFFSET :offset",
-                {"session": session_id, "revision": revision, "offset": offset},
-            )
-            for row in rows:
-                result = self.get(owner, session_id, row["request_id"])
-                if result and result["status"] in {"running", "failed", "interrupted"}:
-                    return result
-            if len(rows) < 50:
-                return None
-            offset += 50
 
     def claim(self, session, request_id, message, replace_turn_id=None, *, lease_seconds=660):
         from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository

@@ -404,6 +404,18 @@ def test_pending_request_recovery_is_owner_and_revision_scoped(setup):
     assert stale["status"] == "superseded" and "body" not in stale
 
 
+def test_pending_recovers_the_latest_lease_with_stable_request_order(setup):
+    db, _, session, jobs = setup
+    for request in ("old", "b", "a"):
+        token = jobs.claim(session, request, f"草稿 {request}")
+        jobs.fail(session["id"], request, token, "offline")
+    db.execute_sql(
+        "UPDATE character_chat_generations SET lease_until=CASE WHEN request_id='old' THEN 1 ELSE 2 END "
+        "WHERE session_id=:session", {"session": session["id"]},
+    )
+    assert jobs.pending("1", session["id"]) == jobs.get("1", session["id"], "a")
+
+
 def test_sqlite_startup_restores_revision_for_existing_generation(tmp_path):
     path = tmp_path / "legacy-generation.sqlite"
     db = SQLiteDB(path)
