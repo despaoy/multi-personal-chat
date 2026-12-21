@@ -79,7 +79,8 @@ export function CharacterSharing({ character, onPublished, disabled = false, acq
         <h3 className="font-medium">{preview.settings.name} · 设定版本 {preview.revision} · {preview.sources.length} 篇独立资料</h3>
         <details><summary className="cursor-pointer">查看将分享的完整设定</summary><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-sm">{JSON.stringify(preview.settings, null, 2)}</pre></details>
         <SourcePreview sources={preview.sources} />
-        <p className="text-sm">发布后，持有链接并登录的人可预览并复制这些内容。关闭分享阻止新复制，已有独立副本保留。</p>
+        <p className="text-sm">登录后，持有链接的人可以预览并复制这些内容。关闭分享后，旧链接失效，已有副本保留。</p>
+        <p className="text-sm font-medium">即使关闭后重新发布，已有副本的持有人仍可查看并选择导入本次更新，包括新勾选的资料，无需新链接。</p>
         <Button type="button" onClick={() => void run(async () => {
           const result = await api.setLibraryCharacterSharing(character, preview);
           setPreview(undefined); setNotice('已发布预览中的内容。'); await onPublished(result);
