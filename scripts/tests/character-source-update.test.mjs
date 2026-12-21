@@ -589,6 +589,46 @@ test('chat polls after a transient disconnect and ignores a response after chang
   }
 });
 
+test('retry after creation only reads the saved session even if details and list fail in turn', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
+  const session = { id: 'saved', character_id: character.id, character, title: '茶馆', revision: 1,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [] } };
+  let creates = 0, lists = 0;
+  const reads = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    createCharacterChat: async () => { creates++; return session; },
+    listCharacterChats: async () => {
+      if (++lists === 2) throw new Error('列表断线');
+      return { sessions: creates ? [session] : [] };
+    },
+    getCharacterChat: async id => {
+      if (reads.push(id) === 1) throw new Error('详情断线');
+      return { session, turns: [] };
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    assert.match(text(renderer.root), /会话已创建.*详情断线/);
+    assert.doesNotMatch(text(renderer.root), /开始聊天/);
+    await click(renderer, '重新打开会话');
+    assert.match(text(renderer.root), /会话已创建.*列表断线/);
+    assert.ok(renderer.root.findByProps({ id: 'chat-message' }));
+    await click(renderer, '刷新会话');
+    assert.match(text(renderer.root.findByProps({ 'aria-label': '会话列表' })), /茶馆/);
+    assert.deepEqual(reads, ['saved', 'saved', 'saved']);
+    assert.equal(creates, 1);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('continuation binds a new source edition only after user selection', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = { location: new URL('https://chat.example.invalid/chat'), history: { replaceState() {} } };

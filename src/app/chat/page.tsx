@@ -88,6 +88,7 @@ function ChatWorkspace() {
   const [error, setError] = useState('');
   const [messageError, setMessageError] = useState('');
   const [newSession, setNewSession] = useState(true);
+  const [unopenedSession, setUnopenedSession] = useState<string>();
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
   const [memoryEditing, setMemoryEditing] = useState<string>();
@@ -238,6 +239,7 @@ function ChatWorkspace() {
     setMemoryEditing(undefined);
     setSource('');
     setNewSession(false);
+    setUnopenedSession(undefined);
     setBranchTurn(undefined);
     return response;
   }, [applySnapshot, dismissMissing, reconcileDraft]);
@@ -285,6 +287,7 @@ function ChatWorkspace() {
     setSessionOffset(0); setMoreSessions(false); setSourceExcerpt(undefined);
     activeChat.current = null;
     setSelectedShared([]);
+    setUnopenedSession(undefined);
     setSnapshot(undefined);
     setSource('');
     setAcceptChange(false);
@@ -326,6 +329,26 @@ function ChatWorkspace() {
     }
     finally { setBusy(false); }
   }, []);
+
+  async function enterCreatedSession(id: string) {
+    try {
+      await open(id);
+    } catch (error) {
+      rememberChatLocation(characterId, id);
+      setUnopenedSession(id);
+      setNewSession(true);
+      setBranchTurn(undefined);
+      setSource('');
+      setError(`会话已创建，打开失败。请重新打开，无需重复创建。${error instanceof Error ? error.message : error}`);
+      return;
+    }
+    resetDraft();
+    try {
+      await refreshSessions(characterId);
+    } catch (error) {
+      setError(`会话已创建，列表更新失败。请点击“刷新会话”。${error instanceof Error ? error.message : error}`);
+    }
+  }
 
   const startBranch = useCallback((turnId: string) => {
     setBranchTurn(turnId);
@@ -534,6 +557,7 @@ function ChatWorkspace() {
         <Button disabled={busy || !characterId} className="w-full" onClick={() => {
           cancelRestore();
           rememberChatLocation(characterId);
+          setUnopenedSession(undefined);
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         <nav aria-label="会话列表" className="space-y-2">
@@ -592,7 +616,9 @@ function ChatWorkspace() {
         </details>}
       </aside>
       <section className="min-w-0 space-y-4">
-        {restoring ? <p role="status">正在打开会话…</p> : newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
+        {restoring ? <p role="status">正在打开会话…</p> : unopenedSession ? (
+          <Button disabled={busy} onClick={() => void run(() => enterCreatedSession(unopenedSession))}>重新打开会话</Button>
+        ) : newSession ? <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); void run(async () => {
           if (!selectedCharacter || !canStart) return;
           const created = await api.createCharacterChat({ character_id: characterId, title,
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
@@ -605,7 +631,7 @@ function ChatWorkspace() {
               ...(relationshipScope === 'settings' ? { relationship_settings_only: true } : {}),
               ...(revisedSummary !== undefined ? { revised_relationship_summary: revisedSummary.trim() } : {}),
               inherit_history: inheritHistory } : {}) });
-          await refreshSessions(characterId); await open(created.id); resetDraft();
+          await enterCreatedSession(created.id);
         }); }}>
           <h2 className="text-lg font-medium">开始新的对话</h2>
           <label className="flex items-center gap-2"><input type="checkbox" checked={localOnly} disabled={busy} onChange={event => setLocalOnly(event.target.checked)} />仅使用本地模型</label>
@@ -826,7 +852,7 @@ function ChatWorkspace() {
             void run(async () => {
               const branch = await api.createCharacterChat({ character_id: characterId, title: branchTitle || defaultBranchTitle,
                 source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis });
-              await refreshSessions(characterId); await open(branch.id); resetDraft();
+              await enterCreatedSession(branch.id);
             });
           }}>
             <Label htmlFor="branch-title">分支名称（可选）</Label>
