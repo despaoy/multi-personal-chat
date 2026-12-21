@@ -133,6 +133,7 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
         cache.mkdir(parents=True, exist_ok=True)
         async with await WorkflowEnvironment.start_local(download_dest_dir=str(cache), ui=False) as env:
             activities = temporal_chat.ChatEnrichmentActivities(db)
+            retries = CharacterChatEnrichmentRepository(db)
             async with Worker(env.client, task_queue="chat-integration", workflows=[ChatEnrichmentWorkflow],
                               activities=[activities.enrich, activities.fail]):
                 for outcome in ("success", "fail"):
@@ -151,7 +152,6 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
                     assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 0
                     if outcome == "fail":
                         assert current["state"]["enrichment_failed_stage"] == "memory"
-                        retries = CharacterChatEnrichmentRepository(db)
                         retries.retry("1", session["id"], current["revision"])
                         assert "enrichment_failed_stage" not in repo.get("1", session["id"])["state"]
                         assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 1
@@ -168,12 +168,32 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
                                     enqueue_enrichment=True)
             assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 1
             assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 0
+            queued = repo.create("1", character["id"], "queued")
+            queued_turn = repo.commit_turn(queued, "queued", "PRIVATE-QUEUED", "PRIVATE-REPLY", "test",
+                                           enqueue_enrichment=True)
+            assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 1
+            # A queued execution is healthy. Termination bypasses the workflow's failure activity.
+            await temporal_chat.reconcile_enrichment(db, env.client)
+            assert retries.is_pending(repo.get("1", session["id"]))
+            handle = env.client.get_workflow_handle("character-enrichment-" + turn["id"] + "-2")
+            await handle.terminate()
+            await temporal_chat.reconcile_enrichment(db, env.client)
+            current = repo.get("1", session["id"])
+            assert retries.retryable(current)
+            assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 0
+            retries.retry("1", session["id"], current["revision"])
+            assert retries.fail(turn["id"], 2) == "inactive"
+            assert await temporal_chat.dispatch_enrichment(db, env.client, "chat-integration") == 1
             restarted = temporal_chat.ChatEnrichmentActivities(db)
             async with Worker(env.client, task_queue="chat-integration", workflows=[ChatEnrichmentWorkflow],
                               activities=[restarted.enrich, restarted.fail]):
-                handle = env.client.get_workflow_handle("character-enrichment-" + turn["id"] + "-2")
+                handle = env.client.get_workflow_handle("character-enrichment-" + turn["id"] + "-4")
                 assert await asyncio.wait_for(handle.result(), 30) == "completed"
                 assert attempts["restart"] == 1
+                original = env.client.get_workflow_handle(f"character-enrichment-{queued_turn['id']}-2")
+                assert await asyncio.wait_for(original.result(), 30) == "completed"
+                assert attempts["queued"] == 1
+                assert len(repo.turns("1", session["id"])) == 1
                 assert repo.get("1", session["id"])["state"]["memory_processing"] == "completed"
 
                 session = repo.create("1", character["id"], "摘要联调")

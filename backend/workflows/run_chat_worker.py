@@ -15,7 +15,7 @@ from infra.environment import read_bool
 from infra.resource_pool import HttpClientPool
 from services.character_chat import complete_with_provider
 from services.character_chat_vectors import chat_vector_warmup
-from services.temporal_chat import ChatEnrichmentActivities, dispatch_enrichment
+from services.temporal_chat import ChatEnrichmentActivities, dispatch_enrichment, reconcile_enrichment
 from services.temporal_proactive import ChatProactiveActivities, dispatch_proactive
 from services.temporal_sources import SourceIndexActivities, dispatch_sources
 from workflows.chat_enrichment import ChatEnrichmentWorkflow
@@ -23,6 +23,16 @@ from workflows.chat_proactive import ChatProactiveWorkflow
 from workflows.source_indexing import SourceIndexWorkflow
 
 logger = logging.getLogger(__name__)
+
+
+async def _monitor_enrichment(database, client):
+    after = ""
+    while True:
+        try:
+            after = await reconcile_enrichment(database, client, after)
+        except Exception as exc:
+            logger.warning("Enrichment reconciliation unavailable: %s", type(exc).__name__)
+        await asyncio.sleep(2 if after else 15)
 
 
 async def run(database, client, task_queue, http_client_pool=None):
@@ -38,7 +48,8 @@ async def run(database, client, task_queue, http_client_pool=None):
         client, task_queue=task_queue, workflows=[ChatEnrichmentWorkflow, SourceIndexWorkflow, ChatProactiveWorkflow],
         activities=[activities.enrich, activities.fail, sources.index, sources.fail, proactive.deliver],
         max_concurrent_activities=4,
-    ):
+    ), asyncio.TaskGroup() as tasks:
+        tasks.create_task(_monitor_enrichment(database, client))
         while True:
             delay = 0.25 if fast_poll else 2
             try:

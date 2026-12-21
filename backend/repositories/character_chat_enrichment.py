@@ -19,6 +19,13 @@ class CharacterChatEnrichmentRepository:
             "ORDER BY created_at,turn_id LIMIT :limit", {"limit": limit},
         )
 
+    def submitted_page(self, after, limit):
+        return self.database.execute_sql(
+            "SELECT turn_id,expected_revision FROM character_chat_enrichment_jobs "
+            "WHERE status='submitted' AND turn_id>:after ORDER BY turn_id LIMIT :limit",
+            {"after": after, "limit": limit},
+        )
+
     def is_pending(self, session):
         return self.pending_revision(session["owner_user_id"], session["id"], session["revision"])
 

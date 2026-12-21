@@ -506,6 +506,45 @@ def test_temporal_dispatch_retries_same_id_after_acknowledgement_loss(setup):
     assert db.execute_sql("SELECT status FROM character_chat_enrichment_jobs")[0]["status"] == "submitted"
 
 
+def test_reconciliation_pages_past_unavailable_and_healthy_workflows(setup):
+    from temporalio.client import WorkflowExecutionStatus as Status
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+    from services.temporal_chat import reconcile_enrichment
+
+    db, repo, session, _ = setup
+    jobs = CharacterChatEnrichmentRepository(db)
+    sessions = {}
+    for i in range(6):
+        chat = repo.create("1", session["character_id"], str(i))
+        turn = repo.commit_turn(chat, str(i), "hello", "reply", "test", enqueue_enrichment=True)
+        jobs.submitted(turn["id"], 2)
+        sessions[turn["id"]] = chat["id"]
+    turns = sorted(sessions)
+    results = dict(zip(turns, [
+        TimeoutError(), RPCError("missing", RPCStatusCode.NOT_FOUND, b""), Status.COMPLETED,
+        Status.FAILED, Status.CANCELED, Status.TIMED_OUT,
+    ], strict=True))
+
+    def handle(workflow_id):
+        async def describe(*, rpc_timeout):
+            result = results[workflow_id.split("-")[-2]]
+            if isinstance(result, Exception):
+                raise result
+            return SimpleNamespace(status=result)
+        return SimpleNamespace(describe=describe)
+
+    client = SimpleNamespace(get_workflow_handle=handle)
+    cursor = asyncio.run(reconcile_enrichment(db, client, limit=4))
+    assert cursor == turns[3]
+    assert asyncio.run(reconcile_enrichment(db, client, cursor, limit=4)) == ""
+    for i, turn in enumerate(turns):
+        chat = repo.get("1", sessions[turn])
+        assert jobs.is_pending(chat) == (i < 3)
+        assert jobs.retryable(chat) == (i >= 3)
+
+
 @pytest.mark.parametrize("change", ["none", "manual", "retract", "delete"])
 def test_background_enrichment_cannot_overwrite_later_user_actions(setup, change):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository

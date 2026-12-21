@@ -1,11 +1,14 @@
 """Temporal activity and transactional outbox dispatch adapters."""
 
 import asyncio
+import logging
 import os
 from contextlib import suppress
+from datetime import timedelta
 from functools import partial
 
 from temporalio import activity
+from temporalio.client import WorkflowExecutionStatus
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
@@ -54,6 +57,32 @@ class ChatEnrichmentActivities:
         raise ApplicationError("Background status unavailable", type="ChatEnrichmentStatusUnavailable")
 
 
+def _workflow_id(turn_id, revision):
+    return f"character-enrichment-{turn_id}-{revision}"
+
+
+async def reconcile_enrichment(database, client, after="", *, limit=8):
+    """Only a confirmed abnormal exit can unlock manual retry without a failure activity."""
+    repo = CharacterChatEnrichmentRepository(database)
+    jobs = await asyncio.to_thread(repo.submitted_page, after, limit)
+
+    async def check(job):
+        turn_id, revision = job["turn_id"], job["expected_revision"]
+        try:
+            handle = client.get_workflow_handle(_workflow_id(turn_id, revision))
+            info = await handle.describe(rpc_timeout=timedelta(seconds=5))
+            if info.status in (
+                WorkflowExecutionStatus.FAILED, WorkflowExecutionStatus.CANCELED,
+                WorkflowExecutionStatus.TERMINATED, WorkflowExecutionStatus.TIMED_OUT,
+            ):
+                await asyncio.to_thread(repo.fail, turn_id, revision)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Enrichment check unavailable: %s", type(exc).__name__)
+
+    await asyncio.gather(*(check(job) for job in jobs))
+    return jobs[-1]["turn_id"] if len(jobs) == limit else ""
+
+
 async def dispatch_enrichment(database, client, task_queue):
     repo = CharacterChatEnrichmentRepository(database)
     jobs = await asyncio.to_thread(repo.pending)
@@ -66,7 +95,7 @@ async def dispatch_enrichment(database, client, task_queue):
         # Covers the crash window after Temporal accepts but before DB acknowledgement.
         with suppress(WorkflowAlreadyStartedError):
             await client.start_workflow(
-                ChatEnrichmentWorkflow.run, dict(job), id=f"character-enrichment-{turn_id}-{revision}",
+                ChatEnrichmentWorkflow.run, dict(job), id=_workflow_id(turn_id, revision),
                 task_queue=task_queue, id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
             )
         await asyncio.to_thread(repo.submitted, turn_id, revision)
