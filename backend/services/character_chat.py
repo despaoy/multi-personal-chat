@@ -47,6 +47,26 @@ def _prompt_record(record):
             if key not in {"id", "source_session_id", "source_request_id", "source_turn_id"}}
 
 
+def _memories_for_prompt(memories, scope: ModelHistoryScope):
+    """Keep confirmed content and mark visible turns superseded by manual corrections."""
+    records = []
+    revised_turns = set()
+    for item in memories:
+        if item.get("status") != "confirmed":
+            continue
+        if not scope.text_only(item):
+            records.append(_prompt_record(item))
+            continue
+        # Keys and qualifiers can still describe the statement before correction.
+        record = {"content": item["content"], "origin": item.get("origin")}
+        if (record["origin"] == "user" and item.get("evidence") and item.get("source_turn_id")
+                and scope.includes_source(item)):
+            revised_turns.add(item["source_turn_id"])
+            record["revision_note"] = "用户在来源对话之后手动确认的当前版本。"
+        records.append(record)
+    return records, revised_turns
+
+
 def _branch_premise_for_prompt(session, branch_edits):
     """Place current manual choices after the premises they superseded."""
     relationship = session["state"]["relationship"]
@@ -217,21 +237,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             "不要用旧对话、继承记忆或旧摘要覆盖当前角色设定，也不要把当前设定写回过去。"
         )
     memories = session["state"]["memories"] if retrieved_memories is None else retrieved_memories
-    confirmed_memories = []
-    revised_turns = set()
-    for item in memories:
-        if item.get("status") != "confirmed":
-            continue
-        if scope.text_only(item):
-            # Keys and qualifiers can still describe the statement before correction.
-            record = {"content": item["content"], "origin": item.get("origin")}
-            if (item.get("origin") == "user" and item.get("evidence") and item.get("source_turn_id")
-                    and scope.includes_source(item)):
-                revised_turns.add(item["source_turn_id"])
-                record["revision_note"] = "用户在来源对话之后手动确认的当前版本。"
-            confirmed_memories.append(record)
-        else:
-            confirmed_memories.append(item)
+    confirmed_memories, revised_turns = _memories_for_prompt(memories, scope)
     if any(item.get("origin") == "user" for item in confirmed_memories):
         persona += (
             "\n本轮 conversation_reference 的 memories 中，origin 为 user 的 content 是用户手动确认的当前记录。"
@@ -295,7 +301,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates, revisions=revisions)
     reference = {
         "relationship": _prompt_record(relationship),
-        "memories": [_prompt_record(item) for item in confirmed_memories],
+        "memories": confirmed_memories,
         "branch_hypothesis": premise,
         **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
     }
