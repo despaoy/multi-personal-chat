@@ -179,17 +179,18 @@ class CharacterChatProactiveRepository:
         session = self.checkpoint(owner, session_id)
         if session["mode"] == "branch":
             raise ValueError("假想分支不发送会话外消息")
-        idle_turn = idle_due = None
+        idle_turn = idle_position = idle_due = None
         if settings["enabled"] and inactivity_hours is not None:
             turns = self.db.execute_sql(
-                "SELECT id FROM character_chat_turns WHERE session_id=:session AND active=1 ORDER BY position DESC LIMIT 1",
+                "SELECT id,position FROM character_chat_turns WHERE session_id=:session AND active=1 ORDER BY position DESC LIMIT 1",
                 {"session": session_id},
             )
             if turns:
                 idle_turn = turns[0]["id"]
+                idle_position = turns[0]["position"]
                 idle_due = (time() if now is None else now) + inactivity_hours * 3600
         params = {**settings, "session": session_id, "revision": revision, "enabled": int(settings["enabled"]),
-                  "idle_hours": inactivity_hours, "idle_turn": idle_turn, "idle_due": idle_due}
+                  "idle_hours": inactivity_hours, "idle_turn": idle_turn, "idle_position": idle_position, "idle_due": idle_due}
         statement = (
             "INSERT INTO character_chat_proactive_policies "
             "(session_id,revision,enabled,cadence_hours,timezone,quiet_start,quiet_end,"
@@ -200,7 +201,11 @@ class CharacterChatProactiveRepository:
             "UPDATE character_chat_proactive_policies SET revision=revision+1,enabled=:enabled,"
             "cadence_hours=:cadence_hours,timezone=:timezone,quiet_start=:quiet_start,quiet_end=:quiet_end,"
             "inactivity_hours=:idle_hours,inactivity_turn_id=:idle_turn,inactivity_due_at="
-            "CASE WHEN inactivity_last_sent_turn_id=:idle_turn THEN NULL ELSE CAST(:idle_due AS DOUBLE PRECISION) END "
+            # Positions increase even across edits. Retraction can expose an older
+            # turn, but it cannot start a new period of inactivity.
+            "CASE WHEN EXISTS (SELECT 1 FROM character_chat_turns t WHERE t.session_id=:session "
+            "AND t.id=inactivity_last_sent_turn_id AND t.position>=:idle_position) "
+            "THEN NULL ELSE CAST(:idle_due AS DOUBLE PRECISION) END "
             "WHERE session_id=:session AND revision=:revision"
         )
         statements = [

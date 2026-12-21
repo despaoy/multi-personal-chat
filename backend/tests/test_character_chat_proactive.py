@@ -438,6 +438,29 @@ def test_idle_greeting_is_opt_in_and_delivered_once_per_activity(proactive, monk
     assert [job["kind"] for job in repo.view("owner", identity)["jobs"]] == ["inactivity"]
 
 
+def test_retracting_a_greeted_turn_does_not_restart_an_older_idle_period(proactive, monkeypatch):
+    from repositories import character_chat
+
+    repo, session = proactive
+    identity = session["id"]
+    now = 2_000_000_000
+    monkeypatch.setattr(character_chat, "timestamp", lambda: datetime.fromtimestamp(now, UTC).isoformat())
+    rules = policy(quiet_start=None, quiet_end=None, inactivity_hours=72)
+    repo.set_policy("owner", identity, 0, now=now, **rules)
+    for request in ("first", "second"):
+        turn = repo.chats.commit_turn(repo.chats.get("owner", identity), request, "我回来了", "欢迎回来", "test")
+        now += 72 * 3600
+        assert repo.deliver_due(now=now) == 1
+
+    repo.chats.retract("owner", identity, turn["id"], repo.chats.current_revision("owner", identity))
+    rules["cadence_hours"] = 48
+    repo.set_policy("owner", identity, 1, now=now, **rules)
+    now += 72 * 3600
+    assert repo.deliver_due(now=now) == 0
+    repo.chats.commit_turn(repo.chats.get("owner", identity), "third", "又见面了", "你好", "test")
+    assert repo.deliver_due(now=now + 72 * 3600) == 1
+
+
 def test_running_generations_do_not_fill_the_inactivity_batch(proactive):
     from repositories.character_chat_generation import CharacterChatGenerationRepository
 
