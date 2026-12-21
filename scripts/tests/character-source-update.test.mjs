@@ -1388,6 +1388,23 @@ test('another tab cannot silently replace the exported settings or the editor dr
   } finally { await unmount(h.renderer); }
 });
 
+test('character import rejects malformed UTF-8 before preview but preserves valid Unicode', async () => {
+  const previews = [];
+  const h = await page({ previewLibraryCharacterImport: async value => { previews.push(value); return value; } });
+  const choose = bytes => act(async () => {
+    const file = new File(['\uFEFF{"settings":{"name":"旅人","persona":"温', bytes, '柔","greeting":"你好"}}'], '角色.json');
+    h.renderer.root.findByProps({ 'aria-label': '导入角色文件' }).props.onChange({ target: { files: [file] } });
+  });
+  try {
+    await choose('�');
+    assert.equal(previews[0].settings.persona, '温�柔');
+    await choose(Uint8Array.of(0xff));
+    assert.equal(previews.length, 1);
+    assert.match(text(h.renderer.root), /角色.json.*UTF-8/);
+    assert.doesNotMatch(text(h.renderer.root), /确认导入为新角色/);
+  } finally { await unmount(h.renderer); }
+});
+
 test('TXT import appends the whole batch locally and preserves the previous draft on failure', async () => {
   const published = [];
   const h = await page({ publishCharacterSources: async (_id, _revision, sources) => {

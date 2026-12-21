@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { createClientId } from '@/lib/client-id';
+import { readUtf8 } from '@/lib/read-utf8';
 import { CharacterSharing, SharedCharacterPreview } from '@/components/chat/CharacterSharing';
 import { CharacterSourceUpdatePanel } from '@/components/chat/CharacterSourceUpdatePanel';
 import { CharacterSourceManager } from '@/components/chat/CharacterSourceManager';
@@ -213,7 +214,7 @@ function CharacterLibrary() {
           if (file.size > CHARACTER_FILE_LIMIT_MIB * 1024 * 1024) {
             throw new Error(`角色文件不能超过 ${CHARACTER_FILE_LIMIT_MIB} MiB`);
           }
-          const contents = await file.text();
+          const contents = await readUtf8(file);
           let decoded: unknown;
           try { decoded = JSON.parse(contents); }
           catch { throw new Error('角色文件不是有效的 JSON。'); }
@@ -221,7 +222,7 @@ function CharacterLibrary() {
           setImportPreview({ ...preview, request_id: createClientId() });
         });
       }} />
-    <p className="text-sm text-muted-foreground">支持本应用导出的角色 JSON 文件（multipersonal-character-v1），最大 {CHARACTER_FILE_LIMIT_MIB} MiB。导入前可预览，确认后创建独立角色。</p>
+    <p className="text-sm text-muted-foreground">支持本应用导出的 UTF-8 角色 JSON 文件（multipersonal-character-v1），最大 {CHARACTER_FILE_LIMIT_MIB} MiB。导入前可预览，确认后创建独立角色。</p>
     {importPreview && <section aria-label="角色导入预览" className="space-y-3 rounded-lg border p-4">
       <h2 className="font-medium">准备导入：{importPreview.settings.name}</h2>
       <p className="whitespace-pre-wrap text-sm">{importPreview.settings.persona}</p>

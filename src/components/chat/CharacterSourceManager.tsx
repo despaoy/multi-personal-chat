@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { createClientId } from '@/lib/client-id';
+import { readUtf8 } from '@/lib/read-utf8';
 import type { CharacterLibraryRecord, CharacterOriginalSource, CharacterSourceEditionSummary } from '@/lib/api-contracts';
 
 const processingLabels = { pending: '等待处理', submitted: '处理中', completed: '处理完成', failed: '处理失败' };
@@ -17,17 +18,13 @@ const EDITION_BYTE_LIMIT = 5_000_000;
 async function appendTextFiles(sources: CharacterOriginalSource[], files: File[]) {
   if (sources.length + files.length > SOURCE_COUNT_LIMIT) throw new Error('一版资料最多 100 篇，请减少所选文件。');
   const next = [...sources];
-  const decoder = new TextDecoder('utf-8', { fatal: true });
   const encoder = new TextEncoder();
   let bytes = encoder.encode(JSON.stringify(sources)).length;
   for (const file of files) {
     const title = file.name.trim();
     if (!/\.txt$/i.test(title)) throw new Error(`「${title}」不是 TXT 文件。`);
     if (file.size > EDITION_BYTE_LIMIT) throw new Error(`「${title}」超过 5 MB。`);
-    const buffer = await file.arrayBuffer();
-    let content: string;
-    try { content = decoder.decode(buffer); }
-    catch { throw new Error(`「${title}」无法按 UTF-8 读取，请转换编码后重试。`); }
+    const content = await readUtf8(file);
     if (!content.trim() || content.includes('\0')) throw new Error(`「${title}」为空或不是纯文本。`);
     if (content.length > SOURCE_CHAR_LIMIT && Array.from(content).length > SOURCE_CHAR_LIMIT) {
       throw new Error(`「${title}」超过 20 万个字符，请拆分后导入。`);
