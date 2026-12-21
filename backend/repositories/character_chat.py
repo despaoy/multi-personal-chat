@@ -965,6 +965,12 @@ class CharacterChatRepository:
         finish_pending_processing(current_state, "skipped")
         statements = [self.cas(session, current_state), *self.revoke_changed_shares(session_id, current_state)]
         baseline = copy.deepcopy(session["baseline"])
+        # Keep the original evidence source and the session that supplied the corrected wording.
+        if (current is not None and content is not None and content != current["content"]
+                and current.get("source_session_id") != session_id):
+            ancestry = baseline.setdefault("shared_memory_lineage", {}).setdefault(memory_id, [])
+            if session_id not in ancestry:
+                ancestry.append(session_id)
         baseline["state"] = current_state if latest_id is None else changed(baseline["state"])
         for inherited in baseline["history"]:
             if "state_after" in inherited:

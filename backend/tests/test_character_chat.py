@@ -486,6 +486,35 @@ def test_deletion_preview_finds_memory_only_continuation_after_intermediate_dele
     assert [item["id"] for item in preview["related"]] == [retained["id"]]
 
 
+def test_deletion_preview_tracks_corrections_across_rewind_and_deleted_intermediary(repo):
+    cid = character(repo)["id"]
+
+    def carry(source, title, **choices):
+        return repo.create("1", cid, title, source_session_id=source["id"], source_revision=source["revision"],
+                           inherit_history=False, **choices)
+
+    original = repo.create("1", cid, "原会话")
+    original = repo.manage_memory("1", original["id"], 1, content="代号是暖风")
+    memory_id = original["state"]["memories"][0]["id"]
+    edited, pivot = turn(repo, carry(original, "纠正来源"))
+    for content in ("代号是青竹", "代号是纸鸢"):
+        edited = repo.manage_memory("1", edited["id"], edited["revision"], memory_id=memory_id, content=content)
+    edited = repo.retract("1", edited["id"], pivot["id"], edited["revision"])
+    assert edited["baseline"]["shared_memory_lineage"][memory_id] == [edited["id"]]
+    middle = carry(edited, "中间会话")
+    retained = carry(middle, "保留纠正")
+    carry(middle, "排除纠正", excluded_memory_ids=[memory_id])
+    middle = repo.share_memory("1", middle["id"], memory_id, middle["revision"])
+    shared = repo.create("1", character(repo)["id"], "共享副本", shared_memory_ids=[repo.shared_memories("1")[0]["id"]])
+    repo.delete_sessions("1", [middle])
+
+    related = repo.preview_deletion("1", [edited])["related"]
+    assert {item["id"] for item in related} == {retained["id"], shared["id"]}
+    for copy in (retained, shared):
+        memory = repo.get("1", copy["id"])["state"]["memories"][0]
+        assert memory["content"] == "代号是纸鸢" and memory["source_session_id"] == original["id"]
+
+
 def test_deletion_preview_keeps_relationship_only_copies_across_deleted_sessions(repo):
     entry = character(repo)
     original = repo.create("1", entry["id"], "原会话")
