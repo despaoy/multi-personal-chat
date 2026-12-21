@@ -89,9 +89,6 @@ def chat_task_config(
     if not settings["BASE_URL"] or not settings["MODEL"]:
         raise ValueError(f"Configure both {prefix}BASE_URL and {prefix}MODEL")
 
-    # Pass only task-specific connection settings. The legacy loader can
-    # otherwise inherit vLLM credentials and the wrong model's window.
-    settings["CONTEXT_WINDOW_TOKENS"] = settings["CONTEXT_WINDOW_TOKENS"] or "8192"
     config = MemoryLlmConfig.from_env({
         "MEMORY_LLM_ENABLED": "true",
         **{"MEMORY_LLM_" + field: value for field, value in settings.items()},

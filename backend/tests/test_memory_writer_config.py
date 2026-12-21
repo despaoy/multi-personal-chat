@@ -35,6 +35,24 @@ def test_documented_inheritance_and_explicit_precedence():
         'http://writer.invalid', 'writer', 'fixture-writer-key', 8192)
 
 
+def test_dev_chat_default_and_dedicated_memory_connection_are_atomic():
+    env = dict(MEMORY_LLM_ENABLED='true', MEMORY_LLM_USE_CHAT_DEFAULT='true',
+               MEMORY_LLM_CONTEXT_WINDOW_TOKENS='', OPENAI_COMPAT_BASE_URL='https://chat.invalid',
+               OPENAI_COMPAT_MODEL='chat', OPENAI_COMPAT_API_KEY='chat-only',
+               OPENAI_COMPAT_CONTEXT_WINDOW_TOKENS='1000000', VLLM_API_KEY='local-only',
+               VLLM_MAX_MODEL_LEN='24576', VLLM_SERVED_MODEL_NAME='local')
+    shared = MemoryLlmConfig.from_env(env)
+    assert (shared.base_url, shared.model, shared.api_key, shared.context_window_tokens) == (
+        'https://chat.invalid', 'chat', 'chat-only', 1000000)
+    for field in ('BASE_URL', 'MODEL', 'API_KEY', 'CONTEXT_WINDOW_TOKENS'):
+        with pytest.raises(ValueError, match='Enabled memory writer requires'):
+            MemoryLlmConfig.from_env({**env, 'MEMORY_LLM_' + field: '4096'})
+    env.update(MEMORY_LLM_BASE_URL='https://writer.invalid', MEMORY_LLM_MODEL='writer')
+    writer = MemoryLlmConfig.from_env(env)
+    assert (writer.base_url, writer.model, writer.api_key, writer.context_window_tokens) == (
+        'https://writer.invalid', 'writer', '', 8192)
+
+
 @pytest.mark.parametrize('value', ['', 'enabled', 'tru', '2'])
 def test_invalid_boolean_cannot_disable_the_writer(value):
     with pytest.raises(ValueError, match='MEMORY_LLM_ENABLED'):

@@ -206,16 +206,24 @@ class MemoryLlmConfig:
     def from_env(cls, env: Mapping[str, str] | None = None) -> MemoryLlmConfig:
         env = os.environ if env is None else env
         enabled = read_bool(env, "MEMORY_LLM_ENABLED")
-        # Explicit writer settings take priority; otherwise inherit the configured vLLM service.
-        base_url = (env.get("MEMORY_LLM_BASE_URL", "").strip()
-                    or env.get("VLLM_BASE_URLS", "").split(",", 1)[0].strip()
-                    or env.get("VLLM_BASE_URL", "").strip())
-        model = (env.get("MEMORY_LLM_MODEL", "").strip()
-                 or env.get("VLLM_SERVED_MODEL_NAME", "").strip()
-                 or env.get("VLLM_MODEL", "").strip())
+
+        # Select the entire connection together so credentials never cross providers.
+        def connection(prefix):
+            return tuple(env.get(prefix + field, "").strip()
+                         for field in ("BASE_URL", "MODEL", "API_KEY", "CONTEXT_WINDOW_TOKENS"))
+
+        base_url, model, api_key, window = connection("MEMORY_LLM_")
+        if not any((base_url, model, api_key, window)):
+            if read_bool(env, "MEMORY_LLM_USE_CHAT_DEFAULT"):
+                base_url, model, api_key, window = connection("OPENAI_COMPAT_")
+            else:
+                base_url = env.get("VLLM_BASE_URLS", "").split(",", 1)[0].strip() or env.get("VLLM_BASE_URL", "").strip()
+                model = env.get("VLLM_SERVED_MODEL_NAME", "").strip() or env.get("VLLM_MODEL", "").strip()
+                api_key = env.get("VLLM_API_KEY", "").strip()
+                window = env.get("VLLM_MAX_MODEL_LEN", "").strip()
         if enabled and not (base_url and model):
-            raise ValueError("Enabled memory writer requires MEMORY_LLM_BASE_URL and MEMORY_LLM_MODEL "
-                             "or their documented VLLM settings; configure them or set MEMORY_LLM_ENABLED=false")
+            raise ValueError("Enabled memory writer requires both MEMORY_LLM_BASE_URL and MEMORY_LLM_MODEL "
+                             "or a fully configured default provider")
 
         def number(key, default, parse, minimum, maximum=math.inf):
             try:
@@ -226,14 +234,13 @@ class MemoryLlmConfig:
                 raise ValueError(f"{key} must be finite and between {minimum} and {maximum}")
             return value
 
+        env = {**env, "MEMORY_LLM_CONTEXT_WINDOW_TOKENS": window or "8192"}
         return cls(
-            enabled=enabled, base_url=base_url, model=model,
-            api_key=env.get("MEMORY_LLM_API_KEY", "").strip() or env.get("VLLM_API_KEY", "").strip(),
+            enabled=enabled, base_url=base_url, model=model, api_key=api_key,
             timeout_seconds=number("MEMORY_LLM_TIMEOUT", 30, float, 1),
             queue_size=number("MEMORY_LLM_QUEUE_SIZE", 64, int, 1),
             max_input_chars=number("MEMORY_LLM_MAX_INPUT_CHARS", 2000, int, 256),
-            context_window_tokens=number("MEMORY_LLM_CONTEXT_WINDOW_TOKENS",
-                                         env.get("VLLM_MAX_MODEL_LEN", "8192"), int, 0),
+            context_window_tokens=number("MEMORY_LLM_CONTEXT_WINDOW_TOKENS", 8192, int, 0),
             confidence_threshold=number("MEMORY_LLM_CONFIDENCE_THRESHOLD", DEFAULT_CONFIDENCE_THRESHOLD,
                                         float, 0, 1),
             idle_seconds=number("MEMORY_LLM_IDLE_SECONDS", 2.0, float, 0),
