@@ -96,6 +96,43 @@ def test_branch_prompt_orders_manual_change_before_child_premise(tmp_path):
 
 
 @pytest.mark.parametrize("restore", [True, False])
+def test_child_distinguishes_first_turn_name_restoration_from_tone_edit(tmp_path, restore):
+    db = SQLiteDB(tmp_path / "child-name.db")
+    try:
+        repo = CharacterChatRepository(db)
+        role = repo.characters.create("1", CharacterSettings(name="迟禾", persona="谨慎", greeting="你好"))
+        root = repo.create("1", role["id"], "初识")
+        root = repo.update_relationship("1", root["id"], 1, "familiar", "叫我紫衣")
+
+        def fork(parent, title, premise):
+            pivot = repo.commit_turn(parent, title, "开窗", "好", "fixture")
+            return repo.create("1", role["id"], title, source_session_id=parent["id"],
+                               source_revision=parent["revision"] + 1, source_turn_id=pivot["id"], hypothesis=premise)
+
+        branch = fork(root, "分支", "叫我青竹")
+        if restore:
+            branch = repo.update_relationship("1", branch["id"], 1, "familiar", "叫我小兰")
+        pivot = repo.commit_turn(branch, "one", "关窗", "好", "fixture")
+        branch = repo.update_relationship("1", branch["id"], branch["revision"] + 1, "familiar", "叫我紫衣",
+                                          RelationshipDimensions(tone="restrained"))
+        child = repo.create("1", role["id"], "子分支", source_session_id=branch["id"],
+                            source_revision=branch["revision"], source_turn_id=pivot["id"], hypothesis="在亭子里")
+        nested = fork(child, "再分支", "改叫我南灯")
+        packet = prepare_request(nested, [], "怎么叫我？")
+        context = json.loads(packet.character_context.conversation_reference_context)
+        premise = context["branch_hypothesis"]
+        assert packet.character_context.conversation_reference_context.count("紫衣") == 1
+        assert ("分支前的关系背景" in context["relationship"]) is not restore
+        assert ("紫衣" in premise) is restore
+        if restore:
+            assert premise.index("青竹") < premise.index("紫衣") < premise.index("在亭子里") < premise.index("南灯")
+        assert "小兰" not in json.dumps(nested["baseline"], ensure_ascii=False)
+        assert "关系阶段" not in premise
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("restore", [True, False])
 def test_branch_restored_name_survives_tone_edit_but_not_rewriting_its_turn(tmp_path, restore):
     db = SQLiteDB(tmp_path / "restored-name.db")
     try:

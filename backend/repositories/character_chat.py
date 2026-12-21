@@ -391,6 +391,15 @@ class CharacterChatRepository:
                 "hypothesis": source["hypothesis"],
                 "source_corpus_id": source["source_corpus_id"],
             })
+        if through_turn and source["mode"] == "branch":
+            # The parent's pre-turn baseline is not copied into its child's history.
+            first = history[len(inherited)]
+            before = source["baseline"]["state"]["relationship"]
+            after = first["state_after"]["relationship"]
+            if after.get("origin") == "user":
+                changed = [key for key in ("stage", "summary") if before.get(key) != after.get(key)]
+                if changed:
+                    first["relationship_edits"] = changed
         return history
 
     def create(

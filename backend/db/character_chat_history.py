@@ -7,6 +7,7 @@ from .errors import RevisionConflictError
 
 HISTORY_NODES = "character_chat_history_nodes"
 HISTORY_PATH = "character_chat_history_path"
+_CHECKPOINT_FIELDS = ("state_after", "relationship_edits")
 HISTORY_OWNER_INDEX = "ix_character_chat_session_owner_scope"
 CREATE_HISTORY_OWNER_INDEX = (
     f"CREATE UNIQUE INDEX IF NOT EXISTS {HISTORY_OWNER_INDEX} ON character_chat_sessions (id,owner_user_id)"
@@ -27,7 +28,7 @@ def stored_baseline(baseline):
     """Keep only the path-local state in the session snapshot."""
     result = {key: value for key, value in baseline.items() if key != "history"}
     result["history_states"] = [
-        {"state_after": turn["state_after"]} if "state_after" in turn else {}
+        {key: turn[key] for key in _CHECKPOINT_FIELDS if key in turn}
         for turn in baseline["history"]
     ]
     return json.dumps(result, ensure_ascii=False)
@@ -60,7 +61,7 @@ def create_path(owner, session_id, history):
     nodes = {}
     path = []
     for position, turn in enumerate(history):
-        content = {key: value for key, value in turn.items() if key != "state_after"}
+        content = {key: value for key, value in turn.items() if key not in _CHECKPOINT_FIELDS}
         payload = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         node_key = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         nodes[node_key] = (owner, node_key, content.get("session_id"), payload)
