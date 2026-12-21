@@ -50,7 +50,8 @@ stranger=初识，acquaintance=认识，familiar=熟悉，close=亲近；允许�
 摘要保留仍有效的旧经历，只补充本轮已发生的相处事实，不将假设、期望或角色示范当成真实经历。
 假想分支仅描述该分支内部关系，不影响其他会话。
 可选 dimensions 仅作为待用户确认的建议：tone 取 restrained（克制）或 playful（可轻松接梗），
-initiative 取 wait（跟随用户话题）或 offer（适时提议）。只在用户明确表达持续偏好、角色当轮明确回应时建议相应字段。
+initiative 取 wait（跟随用户话题）或 offer（适时提议）。只建议用户明确表达的持续偏好，角色须当轮同意。分开判断两个维度，没有对应依据的字段直接省略。
+主动打趣、接梗、逗人都属于语气。除非明确谈到谁来选话题、追问或延续话题，否则省略 initiative，不能只凭“主动”推断。
 仅建议维度变化时可省略 stage 和 summary，未提到的维度保留。initiative 只作用于当前聊天，不表示同意离线联系。
 更新格式：{"action":"update","stage":"acquaintance","summary":"关系摘要","confidence":0.95,
 "evidence":[{"role":"user","quote":"本轮用户原话"},{"role":"assistant","quote":"本轮角色原话"}]}。
