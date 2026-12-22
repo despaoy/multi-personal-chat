@@ -188,6 +188,6 @@ Qoder、Trae 等产品可以确认具有跨会话记忆行为，但其内部抽�
 
 ## 读取链路更新（2026-10-09）
 
-上述实现记录保留当时的实验行为。当前回复召回已取消向量故障后的 bigram 回退；必要数据库/来源读取与已启用的向量计算失败直接传播。显式关闭语义排序可走词面通道。详见 `docs/reports/backend-memory-strict-20261009.md`；后台写入召回于同日也取消语义故障回退；当前行为见 `docs/reports/backend-writer-strict-20261009.md`。
+上述记录保留当时的实验行为。2026 年 10 月 9 日，[回复召回](https://github.com/despaoy/multi-personal-chat/blob/edf48c54aa71db64e2be3307cf54fd86c8d40379/docs/reports/backend-memory-strict-20261009.md)和[后台写入召回](https://github.com/despaoy/multi-personal-chat/blob/edf48c54aa71db64e2be3307cf54fd86c8d40379/docs/reports/backend-writer-strict-20261009.md)取消了语义故障后的词面回退。必要的数据库读取、来源读取或已启用的向量计算失败时直接报错。显式关闭语义排序时仍可使用词面通道。
 
 默认召回读取全部有效记忆，再按相关性和上下文预算选择；评测中的 `semantic_candidate_limit: null` 表示未在读取前截断。构造参数 `candidate_limit` 仅用于显式的消融实验。

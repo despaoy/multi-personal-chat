@@ -17,14 +17,15 @@ test('Every existing page remains reachable without duplicated links', () => {
   }
 });
 
-test('Everyday navigation is limited to four entries', () => {
-  assert.deepEqual(visibleNavigation(true).filter(item => item.group === 'workspace').map(item => item.href), ['/', '/characters', '/history', '/knowledge']);
+test('Admin workspace includes chat and the character library before management pages', () => {
+  const workspace = visibleNavigation(true).filter(item => item.group === 'workspace');
+  assert.deepEqual(workspace.map(item => item.href), ['/chat', '/character-library', '/', '/characters', '/history', '/knowledge']);
 });
 
 test('Search never reveals administrator-only entries to ordinary users', () => {
-  assert.deepEqual(visibleNavigation(false).map(item => item.href), ['/narrative']);
+  assert.deepEqual(visibleNavigation(false).map(item => item.href), ['/chat', '/character-library', '/narrative']);
   assert.deepEqual(visibleNavigation(false, 'training'), []);
-  assert.deepEqual(visibleNavigation(false, '分支').map(item => item.href), ['/narrative']);
+  assert.deepEqual(visibleNavigation(false, '分支').map(item => item.href), ['/chat', '/narrative']);
 });
 
 test('Search supports synonyms, routes, multiple words and translated labels', () => {

@@ -48,4 +48,4 @@ version=1、producer=semantic_memory 的 unspecified 与 unverified 现在使用
 
 独立规则支持的完整当前自述仍可直接读出；规则不覆盖的真实陈述保留原话，但可能不能成为结构化字段。这仍有明显不足：自由生成的content与规范模板不同、复合证据、年级表达等会产生不必要的未知状态。修复日期一致性不等于这套窄规则已经有充分覆盖；也没有解决未来更新提前替代、完整时间角色和旧schema迁移。
 
-已执行服务器隔离HTTP基线/修改各6场景12输入；另36次固定请求的来源消息边界诊断。证据与限制见 `docs/testing/TEMPORAL_APPLICABILITY_20260927.md`。生产未发布。
+服务器隔离 HTTP 验证对基线和修改版各运行了 6 个场景、12 条输入，另用 36 次固定请求诊断来源消息边界。证据与限制见[当时的验证记录](https://github.com/despaoy/multi-personal-chat/blob/edf48c54aa71db64e2be3307cf54fd86c8d40379/docs/testing/TEMPORAL_APPLICABILITY_20260927.md)。本次验证未发布到生产环境。

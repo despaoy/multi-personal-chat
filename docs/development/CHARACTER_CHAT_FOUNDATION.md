@@ -209,7 +209,7 @@
 修复共享嵌入指纹只覆盖配置、遗漏权重的问题：现在以分块读取方式对模型权重、分词器和嵌套配置计算 SHA256，安装路径不影响结果；模型替换需重启持有已加载模型的进程，进程内指纹仍惰性缓存。新身份会使旧索引失效并按现有策略重建。110 项相关回归通过，相关 Ruff 通过。向量开关仍默认关闭，后台主动重建、真实模型与 PostgreSQL/聊天端到端联测仍待完成。
 部署设备配置补充（2026-11-15）：共享嵌入提供商新增 EMBEDDING_DEVICE，可设 cpu/auto/cuda/cuda:N/mps，显式构造参数优先；非法值直接报错，加载失败不切换设备。两个开发配置样例显式使用 CPU，角色聊天样例补齐向量开关和本地模型路径，并修复该无密钥样例被 .gitignore 排除的问题。26 项设备/失败/指纹/适配回归通过，Ruff 通过。真实已有模型通过环境配置选择 CPU 验证通过，4 组 top-1 均正确，目录 embedding-check-jx6s2t77，耗时 18.246 秒。
 
-组合验证：run_lhm_postgres_tests.py --pgvector --temporal 在独立 pg-foundation-wc9kr1zo 完成截至 024 的迁移，7 项真实 PostgreSQL/pgvector/Temporal 集成测试通过（26.63 秒），测试实例已确认停止。模型语义冒烟与数据库组合回归仍为分别验证，不能宣称完整真实模型聊天端到端已通过。当前周额度核对为 23%，停止线仍为 70%。
+组合验证：run_lhm_postgres_tests.py --pgvector --temporal 在独立 pg-foundation-wc9kr1zo 完成截至 024 的迁移，7 项真实 PostgreSQL/pgvector/Temporal 集成测试通过（26.63 秒），测试实例已确认停止。模型语义冒烟与数据库组合回归仍为分别验证，不能宣称完整真实模型聊天端到端已通过。
 真实向量到聊天上下文联测补充（2026-11-15）：run_lhm_postgres_tests.py 新增 --real-embedding，先在 lhm 中使用当前代码和已有权重离线 CPU 生成四组中文记忆/查询向量，再把本次输出通过 RecordedProvider 回放到当前私人记忆适配器、真实 PostgreSQL/pgvector 与 CharacterChatService。嵌入输出保存在忽略的本地运行目录，不提交真实用户数据。新测试验证四个问题的提示上下文分别只选中对应记忆、四条原始记忆仍完整保存、其他账号无法调用、删除后不再召回。
 
 本次模型目录 embedding-check-7ivy8fip，数据库实例 pg-foundation-h7ms9xan；7 项测试通过（8.42 秒），隔离数据库已确认停止，相关 Ruff 通过。此链路使用本次真实模型结果回放和受控聊天 completion，尚未覆盖每次聊天现场调用模型、云端回答质量或网页端到端体验。当前聊天服务与会话创建尚未实现 local-only 网络策略，后续需在主生成、辅助任务、继承/分支和 UI 同时补齐，不能只限制聊天主模型。
@@ -230,12 +230,12 @@
 
 CharacterSourceRepository 按原文行生成可定位分块；回查从数据库重新读取原文和标题，核对账号/角色版本/资料版本/原文 ID/行范围/分块身份/内容摘要，忽略索引带来的正文和标题。超长单行明确报错，不静默丢失原文。候选通过时的授权仍须在生成提交前重验，后续接线必须保留此检查。
 
-验证：34 项本地资料/搜索/聊天回归通过；run_lhm_postgres_tests.py --pgvector 在 pg-foundation-35wr2js3 完成 025 迁移及 12 项真实 PostgreSQL 测试（8.43 秒），测试实例已停止。相关 Ruff 通过。资料发布 API、会话绑定/迁移、索引写入、真实 OpenSearch 和原作聊天接入仍待完成；撤销目前只撤销原文读取权，历史已保存出处快照的按范围清理尚未实现。周额度本轮核对为 24%，停止线 70%。
+验证：34 项本地资料/搜索/聊天回归通过；run_lhm_postgres_tests.py --pgvector 在 pg-foundation-35wr2js3 完成 025 迁移及 12 项真实 PostgreSQL 测试（8.43 秒），测试实例已停止。相关 Ruff 通过。资料发布 API、会话绑定/迁移、索引写入、真实 OpenSearch 和原作聊天接入仍待完成；撤销目前只撤销原文读取权，历史已保存出处快照的按范围清理尚未实现。
 资料管理及会话绑定补充（2026-11-15）：角色库新增 /{character_id}/sources 的 POST/GET 及 /{character_id}/sources/{corpus_id} 的 GET/DELETE，支持发布、分页列举指定角色版本的资料版本、读取原文和撤销。所有操作使用登录账号与角色双重范围校验，列表不返回正文，重复资料 ID/超额输入返回 422。
 
 会话 baseline 保存 source_corpus_id 并在详情返回；初识新会话自动绑定当前角色设定版本的最新有效资料，也可通过创建参数显式指定。相同设定版本的延续默认沿用源会话资料；分支严格保留起点资料版本。继承历史新增逐轮 source_corpus_id，以便分支起点保持正确版本。绑定事务锁定资料未撤销，后续发布或撤销不会静默修改已有会话绑定。旧会话缺少绑定时保持无绑定，不能自行切到最新资料。
 
-验证：50 项资料 API/资料存储/聊天/角色库/网络策略测试通过，相关 Ruff 通过；覆盖跨账号、跨角色拒绝访问、撤销，以及发布新版后新旧会话和分支绑定稳定。尚无资料管理网页和会话内版本迁移控件；OpenSearch 索引发布与原作聊天接入仍未完成，资料绑定不等于已可问答。周额度本轮核对 24%，停止线 70%。
+验证：50 项资料 API/资料存储/聊天/角色库/网络策略测试通过，相关 Ruff 通过；覆盖跨账号、跨角色拒绝访问、撤销，以及发布新版后新旧会话和分支绑定稳定。尚无资料管理网页和会话内版本迁移控件；OpenSearch 索引发布与原作聊天接入仍未完成，资料绑定不等于已可问答。
 OpenSearch 索引发布补充（2026-11-15）：CharacterSearchIndex.write_chunks 使用官方 Bulk API（https://docs.opensearch.org/latest/api-reference/document-apis/bulk/）NDJSON 格式和 refresh=wait_for，分批写入，校验范围、内容摘要、向量维度与有限性；文档 ID 由完整范围、模型身份和分块 ID 确定，重试覆盖同一文档，不产生重复。响应必须逐项匹配 ID、索引名和成功状态，HTTP 200 或 errors=false 本身不足以视为成功。
 
 新增 publish_source_index 服务：读取权威原文、分块、调用嵌入、二次确认未撤销、写索引，再事务记录发布回执。026 迁移及 SQLite 兼容升级新增 index_receipt_json，记录索引名/模型身份/资料摘要/分块数量；require_indexed 拒绝尚未完成、模型不符或已撤销资料。部分写入或并发撤销不会提交就绪标记。现阶段只保存当前发布回执，未启动后台索引 worker，也未接入聊天查询。
@@ -243,7 +243,7 @@ OpenSearch 索引发布补充（2026-11-15）：CharacterSearchIndex.write_chunk
 验证：17 项模拟 OpenSearch/真实 SQLite 资料与发布测试通过，覆盖逐项失败、稳定重试 ID、撤销期间不标记就绪；13 项真实 PostgreSQL/pgvector/资料回执测试通过（8.61 秒），026 迁移成功，隔离实例 pg-foundation-929nhjen 已停止。相关 Ruff 通过。真实 OpenSearch 服务尚未安装/验证，索引就绪标记尚未通过真实服务验收，后续需检验实际索引映射、批量写入及中文混合召回。
 真实 OpenSearch 准备（2026-11-15）：只读检查服务器可用内存约 57 GB、磁盘约 116 GB，无现成 OpenSearch，vm.max_map_count=65530。已核对官方 tar 安装文档 https://docs.opensearch.org/latest/install-and-configure/install-opensearch/tar/ 和 3.9.0 官方包，大小 1095236084 字节，发布 SHA512 固定为 a70e52a93ad66d9497dd734f5cc48eb4a8a8c4a92c47491a7ad0f1a898383d11c2948d4ba4159b2361d961bf221efa0fd02084e6389532df960b1ebe0c0a2099。
 
-新增 scripts/prepare_lhm_opensearch.py，在 /home/boot/lhm/multipersonal-deploy/tools/opensearch-prepare-fn0o1461 启动下载/校验/安全解包进程 PID 2644456，状态文件 prepare-status.json，日志 prepare.log；本地忽略目录 .codex-test-runtime-opensearch/prepare.json 保存进程定位。当前已检查该进程存活且下载文件增长，直连速度慢，尚未确认下载/解包成功。后续必须先检查同一进程和状态，不能因观察超时重启。尚未启动任何 OpenSearch 服务。
+当时使用 `scripts/prepare_lhm_opensearch.py` 在隔离目录准备安装包。
 
 新增 opt-in test_opensearch_runtime.py，计划针对独立服务验证实际映射创建、批量写入、中文 BM25+向量检索、账号隔离、重试后文档数不变、原文回查及撤销。仅创建/清理随机 lhm-validation-* 索引。Ruff 与测试收集通过，真实测试未执行。后续启动计划：1 GB JVM 堆、ActiveProcessorCount=2、loopback 随机端口、node.store.allow_mmap=false，不修改系统参数；必须检查并约束性能分析插件等额外写入路径，使数据、日志、临时文件均在 lhm 下。
 原作检索聊天接线补充（2026-11-15）：新增 character_source_retrieval，将会话绑定资料及当前模型身份与数据库就绪回执匹配后，查询 OpenSearch 候选，逐项回查权威原文，再构造共享 GenerationRequest 的证据片段和引用。查询前后检查会话修订、资料权限与就绪状态；生成使用 public_context_revalidator，服务在完成后再次验证。commit_turn 同一事务检查引用资料仍有效且属于会话绑定范围，阻止撤销与提交之间的竞争。usedRag 使用实际检索状态。
@@ -252,23 +252,22 @@ API 服务增加默认关闭的 CHARACTER_CHAT_SOURCES_ENABLED，配置 CHARACTE
 
 验证：52 项检索接线/资料 API/聊天/出处/生成测试通过，相关 Ruff 通过。新测试经过真实生成提示与引用解析链，搜索返回与完成模型受控：索引伪造正文未进入提示、原文引用持久化、生成中撤销导致不保存、提交事务拒绝撤销后的迟到结果。尚未验证真实 OpenSearch/真实回答模型/网页组合流程；检索重排、上下文展开和预设角色资料仍待补齐。
 
-OpenSearch 下载进程 PID 2644456 本轮继续检查存活，文件增长至 14680064 字节（约14 MB），状态因每16 MB刷新仍显示 downloading/0；未启动第二个下载。周额度核对25%，停止线70%。
 资料管理网页补充（2026-11-15）：角色库增加独立 CharacterSourceManager，支持多篇原文草稿、发布完整资料集、分页列举资料版本、从旧版载入原文作为新版起点和撤销版本。明确提示旧会话保留原版、撤销不删除历史聊天/出处快照。API 客户端和 TypeScript 数据类型同步补齐。类型检查及改动前端 ESLint 通过。
 
 使用 computer-use 在本地隔离 UI 后端/前端实际发布「灯塔之夜（界面验收）」资料，再从版本列表读取，标题及两行原文与输入一致。截图 .codex-test-runtime-ui/source-manager.jpg，窄屏布局正常。未在浏览器执行撤销（接口测试已有覆盖）。本地验收后端 exec session 43781（进程10632，8100），前端 session 99904（5100）仍运行，模型使用合成回复。
 
-下载优化：本机4 MB试读9.73秒，明显快于服务器直连；新增 scripts/download_opensearch_archive.py 完整下载并核对官方 SHA512，进程 exec session 63634 仍运行，最近输出754974720字节/383秒。完整结果文件将为 .codex-test-runtime-opensearch/opensearch-3.9.0-linux-x64.tar.gz，未完成时为 .gz.part；勿在该进程运行期间重启。旧远端下载进程仍保留，未停止任何现有服务。新增 transfer_lhm_opensearch.py，仅接受完整结果文件，SFTP至新的lhm目录后再校验解包；尚未执行传输。prepare_lhm_opensearch.WORKER 支持先校验已经上传的包，校验失败不得解包。待新副本就绪后，可核对旧下载PID命令行并仅停止该旧测试下载。
-真实 OpenSearch 首次验收（2026-11-15）：本机下载在接近尾部时收到 RemoteProtocolError，原 exec session 63634 已明确退出。增加显式 --resume，严格要求206和精确Content-Range，补齐缺失字节后完整1095236084字节通过官方SHA512。已通过SFTP传入 /home/boot/lhm/multipersonal-deploy/tools/opensearch-local-ti4hb_eh，远端再次校验通过。解包首次误拒绝合法根目录条目，确认进程退出后修正该判断并复用安装包解包成功。旧直连下载进程2644456检查时已停止，未停止其他服务。
+安装包下载支持断点续传。解包前在本机和服务器分别核对官方 SHA512。
+首次传输中断后，续传校验了 HTTP 206 和 Content-Range，补齐后通过完整性检查。修正对合法根目录条目的误判后解包成功。
 
-新增 start_lhm_opensearch.py / run_lhm_opensearch_tests.py。已启动独立节点：root=/home/boot/lhm/multipersonal-deploy/opensearch-validation-l1vcflho，PID2654438，HTTP127.0.0.1:57405，transport127.0.0.1:57119，版本3.9.0（Lucene10.5.1）。1GB JVM堆、2处理器、关闭mmap，未修改sysctl。配置、数据、临时文件和日志在lhm；读取/proc/PID/fd和ss确认当前可写文件均在lhm、仅两个loopback监听。GC日志在该lhm工具副本的logs目录内。性能分析插件如存在则移到同一准备目录的disabled-plugins，不触碰现有服务。
+使用 `start_lhm_opensearch.py` 和 `run_lhm_opensearch_tests.py` 在隔离节点验证 OpenSearch 3.9.0（Lucene 10.5.1）。节点使用 1 GB JVM 堆和两个处理器，仅监听回环地址，关闭 mmap，未修改 sysctl。
 
-通过SSH隧道运行真实OpenSearch测试，1项通过（3.31秒）：真实严格映射、Lucene向量和中文BM25查询、逐项批量写入确认、原文回查、账号过滤、重试后文档数仍为2、撤销后禁止准入。测试随机索引已清理。此项使用受控3维向量和真实SQLite主存储，尚未证明真实嵌入+PostgreSQL+OpenSearch+聊天端到端。独立OpenSearch节点目前保留运行，便于接续联测；定位记录在本地忽略目录 .codex-test-runtime-opensearch/instance.json，后续先核对该进程，不重复启动。相关工具和测试Ruff通过。周额度26%，停止线70%。
+通过SSH隧道运行真实OpenSearch测试，1项通过（3.31秒）：真实严格映射、Lucene向量和中文BM25查询、逐项批量写入确认、原文回查、账号过滤、重试后文档数仍为2、撤销后禁止准入。测试随机索引已清理。此项使用受控3维向量和真实SQLite主存储，尚未证明真实嵌入+PostgreSQL+OpenSearch+聊天端到端。相关工具和测试Ruff通过。
 真实来源组合联测（2026-11-15）：run_lhm_opensearch_tests.py 新增 --postgres --real-embedding，先使用 lhm 现有多语言模型在 CPU 生成本轮真实向量，再经 SSH 隧道连接已有 OpenSearch 3.9.0，创建独立 PostgreSQL 实例并执行完整迁移。新增 test_real_source_stack.py 经过资料发布、索引写入、混合候选查询、PostgreSQL 原文回查、CharacterChatService、实际提示与引用解析、聊天保存及分支继承。
 
 13 项测试通过（13.09 秒），其中真实来源栈测试的4类问题都取得预期的第一条资料并保存对应出处，分支保留资料绑定和原文引用快照。嵌入目录 embedding-check-2s59m6in，CPU384维、模型指纹 e24ddaa1284d2fd1da44a72a94bc1be8f539bda7deaacc3de3bda64cf9deacbe；数据库 pg-foundation-8qfig5op 已停止，测试 OpenSearch 索引已清理。OpenSearch 独立节点继续保留。相关 Ruff 通过。
 
-限制：模型向量为本轮真实编码后回放，回答 completion 使用受控文本，不等于云端回答质量或网页端到端验收。当前网页发布资料只落主库，尚缺自动索引 outbox/Temporal 工作流和失败重试交互，需继续实现；不能让用户发布后长期停留在待处理。原作检索重排、上下文展开、预设角色资料和会话资料迁移仍待补齐。周额度26%，停止线70%。
+限制：模型向量为本轮真实编码后回放，回答 completion 使用受控文本，不等于云端回答质量或网页端到端验收。当前网页发布资料只落主库，尚缺自动索引 outbox/Temporal 工作流和失败重试交互，需继续实现；不能让用户发布后长期停留在待处理。原作检索重排、上下文展开、预设角色资料和会话资料迁移仍待补齐。
 
 资料索引任务状态基础（2026-11-15）：迁移027增加持久化 index_status/index_attempt，旧索引回执迁移为 completed，新发布资料原子写入 pending。仓储支持扫描待提交任务、提交/失败状态、仅失败尝试可重试；重试递增编号，索引服务在开始时捕获编号，写回回执时校验编号。撤销资料不再出现在待处理队列，旧任务不能覆盖重试结果或把已完成任务改为失败。列表接口返回状态与尝试编号。
 
-验证：15项资料仓储/索引服务/API/检索回归通过，包含实际批量写入回调期间发生失败重试，迟到回执被拒绝；新增和相关模块 Ruff 通过。隔离 PostgreSQL 完整迁移至027，13项集成测试通过（7.42秒），pg-foundation-wff4fw74 已关闭。尚未接入 Temporal 自动调度、重试 API 和网页状态交互；本轮不宣称自动处理流程已完成。周额度最近核对27%，停止阈值70%覆盖目标旧文本中的80%。
+验证：15项资料仓储/索引服务/API/检索回归通过，包含实际批量写入回调期间发生失败重试，迟到回执被拒绝；新增和相关模块 Ruff 通过。隔离 PostgreSQL 完整迁移至027，13项集成测试通过（7.42秒），pg-foundation-wff4fw74 已关闭。尚未接入 Temporal 自动调度、重试 API 和网页状态交互；本轮不宣称自动处理流程已完成。

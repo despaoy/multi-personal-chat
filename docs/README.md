@@ -16,7 +16,7 @@
 4. [代码知识库](architecture/CODE_WIKI.md)：模块职责、API 和调用链。
 5. [可扩展性开发指南](architecture/EXTENSIBILITY_GUIDE.md)：新增功能时的分层边界与最短路径。
 6. [多粒度角色知识检索](architecture/CHARACTER_KNOWLEDGE_RETRIEVAL.md)：角色作品索引、检索流程、构建和配置。
-7. [生产准备审查](architecture/PRODUCTION_READINESS_REVIEW_2026-07-18.md)：当前风险、限制与后续工作。
+7. [角色聊天](development/CHARACTER_CHAT_FOUNDATION.md)与[前端导航](architecture/FRONTEND_NAVIGATION.md)介绍会话行为、页面入口与权限。
 8. [清理策略](operations/CLEANUP_POLICY.md)：哪些文件可以删除，哪些必须保留。
 9. [发布前检查清单](RELEASE_CHECKLIST.md)：可发布边界和验证命令。
 10. [后端说明](../backend/README.md)与[脚本索引](../scripts/README.md)：代码入口与维护工具。
@@ -32,7 +32,7 @@
 - `CHARACTER_KNOWLEDGE_RETRIEVAL.md`：角色知识检索与通用用户知识库的边界、索引结构和运维方式。
 - `EXTENSIBILITY_GUIDE.md`：分层边界、新增后端/前端功能的最短路径与兼容性规则。
 - `OPTIMIZATION_STRATEGY.md`：性能、可靠性、安全和部署优化基线。
-- `PRODUCTION_READINESS_REVIEW_2026-07-18.md`：部署前风险与限制审查。
+- [2026 年 7 月生产准备审查](architecture/PRODUCTION_READINESS_REVIEW_2026-07-18.md)仅记录当时的风险。发布前按[检查清单](RELEASE_CHECKLIST.md)重新核验。
 
 ### `operations/`
 
@@ -64,10 +64,3 @@
 - 报告必须区分 `planned`、`mock`、`measured`，不得把模拟值写成真实结果。
 - 路径、端口和版本以环境变量及锁文件为准，文档中的值仅为推荐默认值。
 - 架构、依赖、启动方式或数据目录发生变化时，同一提交必须更新相关文档。
-
-### `maintainer/`
-
-- `PROJECT_CONTEXT.md`：维护者与 AI 助手使用的内部项目上下文，不属于最终用户阅读路径。
-- [发布前检查清单](RELEASE_CHECKLIST.md)：仓库可发布边界、验证命令和当前 blocker。
-
-研究审核包中的 README 属于带时间点的证据记录；它们描述当时状态，不作为当前发布事实。当前事实只以项目 README、实验总览、canonical manifest 和发布清单为准。

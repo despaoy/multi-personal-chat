@@ -108,12 +108,7 @@
 
 保留集在最后源码冻结之后才审阅，没有再据其结果修改运行时代码。它验证了一些迁移能力：更正后的否定偏好、具名项目完成状态、两公司面试状态在无历史探针中仍可回答；也暴露持续缺陷：`76ecb2a61bf8` 把读者当成原作人物，`db13c0c8f7fc` 编造去年共同海边经历，`c5bea9633c2c` 泛化限制查询没有注入记忆并错答为自身行为规则，`rag-followup` 未给出所要求的可核对原文。不能据此宣称保留集通过。
 
-本机复核产物（`.tmp` 为未提交的本地评测数据，不随源码发布）：
-
-- [逐轮回复与链路表](../../.tmp/dialogue-audit-final-report/review.md)
-- [逐轮 CSV](../../.tmp/dialogue-audit-final-report/turns.csv)
-- [描述性统计](../../.tmp/dialogue-audit-final-report/summary.json)
-- 原始请求、完整提示与数据库写入证据：`.tmp/dialogue-actfix-dev-traces.jsonl`、`.tmp/dialogue-actfix-holdout-traces.jsonl` 及对应 `probes.jsonl`。
+逐轮回复、链路表、统计和原始请求仅保存在当时的本机评测目录，未随源码发布。
 
 - 最后一次完整后端测试：**2243 passed、15 skipped、4 warnings**，212.60 秒。警告来自既有依赖弃用信息。
 - 动态上下文及审计契约专项：170 passed、3 skipped。

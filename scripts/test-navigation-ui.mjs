@@ -15,6 +15,8 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
 let role = 'admin';
 let statsUnavailable = false;
 const errors = [];
+const workspace = ['/chat', '/character-library', '/', '/characters', '/history', '/knowledge'];
+const visiblePaths = nav => nav.locator('a:visible').evaluateAll(links => links.map(link => link.pathname));
 try {
   await context.addCookies([{ name: 'access_token', value: 'local-ui-fixture-only', url: baseURL }]);
   await context.route('**/api/**', async route => {
@@ -27,6 +29,9 @@ try {
       '/api/stats/services': { services: [{ name: '对话服务', status: 'running' }] },
       '/api/stats/activity': { activity: [] },
       '/api/characters': { characters: [] },
+      '/api/character-library': { characters: [] },
+      '/api/character-chats/proactive-inbox': { messages: [] },
+      '/api/character-chats/shared-memories': { memories: [] },
     };
     await route.fulfill({ status: path === '/api/stats' && statsUnavailable ? 503 : 200, contentType: 'application/json', body: JSON.stringify(fixtures[path] || {}) });
   });
@@ -35,12 +40,12 @@ try {
   await page.goto(baseURL);
   await page.getByRole('heading', { name: '工作台', exact: true }).waitFor();
   const nav = page.getByRole('navigation', { name: '主导航' });
-  assert.equal(await nav.locator('a:visible').count(), 4);
+  assert.deepEqual(await visiblePaths(nav), workspace);
   assert.equal(await nav.getByRole('button', { name: '模型与训练' }).getAttribute('aria-expanded'), 'false');
   assert.equal(await page.getByRole('button', { name: '运行详情与趋势' }).getAttribute('aria-expanded'), 'false');
   await page.screenshot({ path: join(output, 'desktop.png'), fullPage: true, animations: 'disabled' });
   await nav.getByRole('button', { name: '模型与训练' }).click();
-  assert.equal(await nav.locator('a:visible').count(), 8);
+  assert.deepEqual(await visiblePaths(nav), [...workspace, '/lora', '/training', '/intent-training', '/router']);
   await page.getByRole('textbox', { name: '查找功能…' }).fill('RAG');
   assert.equal(await nav.locator('a:visible').count(), 1);
   assert.equal(await nav.locator('a:visible').getAttribute('href'), '/knowledge');
@@ -56,7 +61,7 @@ try {
   await page.getByRole('button', { name: '打开导航' }).click();
   const drawer = page.getByRole('dialog');
   await drawer.waitFor();
-  assert.equal(await drawer.getByRole('navigation').locator('a:visible').count(), 4);
+  assert.deepEqual(await visiblePaths(drawer.getByRole('navigation')), workspace);
   await page.screenshot({ path: join(output, 'mobile-navigation.png'), fullPage: true, animations: 'disabled' });
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden' });
@@ -70,12 +75,19 @@ try {
   role = 'user';
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(baseURL);
-  await page.getByRole('heading', { name: '无权访问' }).waitFor();
+  await page.waitForURL('**/chat');
+  await nav.locator('a[aria-current="page"][href="/chat"]').waitFor();
+  assert.deepEqual(await visiblePaths(nav), ['/chat', '/character-library']);
   await nav.getByRole('button', { name: '评测与实验' }).click();
-  assert.equal(await nav.locator('a:visible').count(), 1);
-  assert.equal(await nav.locator('a:visible').getAttribute('href'), '/narrative');
-  await page.getByRole('textbox', { name: '查找功能…' }).fill('训练');
-  assert.equal(await nav.locator('a:visible').count(), 0);
+  assert.deepEqual(await visiblePaths(nav), ['/chat', '/character-library', '/narrative']);
+  const search = page.getByRole('textbox', { name: '查找功能…' });
+  await search.fill('分支');
+  assert.deepEqual(await visiblePaths(nav), ['/chat', '/narrative']);
+  await search.fill('训练');
+  await nav.getByRole('status').waitFor();
+  assert.deepEqual(await visiblePaths(nav), []);
+  await page.goto(`${baseURL}/training`);
+  await page.getByRole('heading', { name: '无权访问' }).waitFor();
 
   role = 'admin'; statsUnavailable = true;
   await page.goto(baseURL);
