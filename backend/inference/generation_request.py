@@ -22,6 +22,7 @@ from inference.prompt_policy import (
     PROMPT_POLICY_VERSION,
     build_grounded_user_message,
     compose_system_prompt,
+    conversation_reference_block,
     sanitize_speaker_label,
 )
 from inference.request_context import get_request_context, use_request_context
@@ -206,6 +207,8 @@ class GenerationRequest:
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
+    # (turns back from the end of the untrimmed transcript, premise introduced there)
+    branch_openings: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     # One date per admitted user turn, in full history order, when dates are displayed.
     dialogue_dates: tuple[str | None, ...] = field(default=(), repr=False)
 
@@ -420,6 +423,8 @@ def build_generation_request(request: GenerationRequest) -> GenerationPlan:
 
 def _build_dialogue_plan(request: GenerationRequest) -> GenerationPlan:
     plan = _plan_dialogue(request)
+    if request.branch_openings and plan.should_generate and plan.history_policy == "conversation":
+        return _place_branch_openings(request, plan)
     if request.focus_long_dialogue and plan.should_generate and plan.history_policy == "conversation":
         from inference.dialogue_focus import focus_dialogue
 
@@ -427,6 +432,40 @@ def _build_dialogue_plan(request: GenerationRequest) -> GenerationPlan:
         if messages is not plan.messages:
             return replace(plan, messages=messages)
     return plan
+
+
+def _place_branch_openings(request: GenerationRequest, plan: GenerationPlan) -> GenerationPlan:
+    """Move the premise only when every affected turn survived final budget selection."""
+    if request.reply_guard or not plan.character_context:
+        return plan
+    distance = request.branch_openings[0][0] * 2
+    history = request.complete_history or request.history
+    if len(history) < distance or tuple(history[-distance:]) != plan.messages[-distance-1:-1]:
+        return plan
+    reference = plan.character_context.conversation_reference_context
+    block = conversation_reference_block(reference)
+    current = plan.messages[-1]["content"]
+    if current.count(block) != 1:
+        return plan
+    data = json.loads(reference)
+    if data.pop("branch_hypothesis", None) != "\n后续调整：".join(text for _, text in request.branch_openings):
+        return plan
+    messages = list(plan.messages)
+    remaining = conversation_reference_block(json.dumps(data, ensure_ascii=False))
+    messages[-1] = {"role": "user", "content": current.replace(block, remaining)}
+    for back, premise in request.branch_openings:
+        # Citation review reads the preceding user turn verbatim.
+        if back == 1 and request.review_citations_against_question:
+            return plan
+        index = -2 * back - 1
+        content = build_grounded_user_message(
+            messages[index]["content"], "", max_chars=0,
+            conversation_context=json.dumps({"branch_hypothesis": premise}, ensure_ascii=False),
+        )
+        messages[index] = {"role": "user", "content": content}
+    if _message_cost(messages) + request.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS > request.context_window_tokens:
+        return plan
+    return replace(plan, messages=tuple(messages))
 
 
 def _with_creator_material(request: GenerationRequest, plan: GenerationPlan) -> GenerationPlan:

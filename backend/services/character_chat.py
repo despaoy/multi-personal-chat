@@ -98,6 +98,25 @@ def _branch_premise_for_prompt(session, branch_edits):
     return premise, "summary" in edits
 
 
+def _branch_openings(session, turns, premise):
+    """Locate each new premise from the inherited snapshots, never by splitting user text."""
+    if not turns or not premise or premise != session["hypothesis"] or session["mode"] != "branch":
+        return ()
+    inherited = session["baseline"]["history"]
+    openings = []
+    previous = ""
+    for i, turn in enumerate(inherited + [turns[0]]):
+        current = turn.get("hypothesis", "") if i < len(inherited) else premise
+        if current == previous:
+            continue
+        prefix = previous + "\n后续调整：" if previous else ""
+        if not current.startswith(prefix):
+            return ()
+        openings.append((len(inherited) + len(turns) - i, current[len(prefix):]))
+        previous = current
+    return tuple(openings)
+
+
 def _dialogue_dates(turns, today):
     dates = {}
     for turn in turns:
@@ -183,10 +202,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     )
     if session["mode"] == "branch":
         persona += (
-            "\n本轮处于假想分支。conversation_reference 中的 branch_hypothesis 是用户写的剧情前提。"
+            "\n本轮处于假想分支。conversation_reference 中的 branch_hypothesis 是用户写的剧情起点。"
             "除非另有说明，前提和后续调整中的“我”指用户，“你”指你扮演的角色。回答时换到角色视角，保持人物与行动对应。"
             "它明确设定的关系、称呼、背景和共同经历，在这个分支内成立；若与起点继承的关系或设定冲突，以剧情前提为准。"
-            "未涉及的部分沿用原设定。按先后顺序理解后续调整，同一事项以最新变化为准。"
+            "未涉及的部分沿用原设定。起点之后以实际发生的变化为准，按对话顺序区分已完成的行动与计划。"
             "当用户用命令口吻提出请求，分别判断其口吻和请求本身。依据本分支已经成立的关系、约定和人物原则决定是否答应。"
             "可以反驳对方的口吻。答复和接下来的行动都应符合仍有效的约定，保持约定中的人、时间和分工一致。"
             "当前称呼有变化时，整段回答都使用新称呼；只有问到过去才回顾旧称。"
@@ -365,6 +384,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
+        branch_openings=_branch_openings(session, turns, premise) if not non_restorable else (),
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=tuple(settings["examples"]), creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),

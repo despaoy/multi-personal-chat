@@ -102,6 +102,11 @@ def _truncate_evidence(evidence: str, max_chars: int) -> str:
     return candidate.rstrip()
 
 
+def conversation_reference_block(text: str) -> str:
+    return ('<conversation_reference trust="untrusted" purpose="contextual_cues">\n'
+            f'{escape(text, quote=False)}\n</conversation_reference>')
+
+
 def dialogue_evidence_block(text: str) -> str:
     return ('<dialogue_evidence trust="untrusted" purpose="historical_utterances">\n'
             f'{escape(text, quote=False)}\n</dialogue_evidence>')
@@ -153,11 +158,7 @@ def build_grounded_user_message(
                 "</memory_response_contract>"
             )
     if conversation_context:
-        parts.append(
-            '<conversation_reference trust="untrusted" purpose="contextual_cues">\n'
-            f'{escape(conversation_context, quote=False)}\n'
-            '</conversation_reference>'
-        )
+        parts.append(conversation_reference_block(conversation_context))
     if episodic_context:
         # Historical speech has a speaker, not necessarily that speaker as its
         # factual subject. Never apply the active-user-memory contract here.
