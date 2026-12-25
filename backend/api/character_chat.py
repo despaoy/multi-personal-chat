@@ -34,6 +34,7 @@ from services.character_chat_events import generation_events
 from services.character_chat_memory import enrich_state
 from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_relationship import enrich_relationship
+from services.character_chat_scene import SceneRecallError
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
 from services.character_web_push import WebPushConfig
@@ -408,6 +409,8 @@ async def generate_message(
         raise HTTPException(409, "上一轮记忆和关系仍在整理，请稍后继续发送") from exc
     except LocalOnlyPolicyError as exc:
         raise HTTPException(422, str(exc)) from exc
+    except SceneRecallError as exc:
+        raise HTTPException(503, "从历史对话核对当前剧情地点时失败，请稍后重试。") from exc
     except SourceFailure as exc:
         status = 500 if exc.code == "source_search_unconfigured" else 503
         raise HTTPException(status, str(exc)) from exc

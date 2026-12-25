@@ -71,6 +71,15 @@ async def generate(rig):
 
 
 @pytest.mark.asyncio
+async def test_single_attempt_selection_never_replays_after_timeout(rig):
+    rig.outcomes = [failure("timeout"), completion()]
+    with pytest.raises(httpx.ReadTimeout):
+        await rig.client.generate([{"role": "user", "content": "select"}], retry=False)
+    assert len(rig.requests) == 1
+    rig.sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["server", "timeout", "connect"])
 async def test_transient_failure_retries_same_model_and_payload_once(rig, kind):
     rig.outcomes = [failure(kind), completion()]

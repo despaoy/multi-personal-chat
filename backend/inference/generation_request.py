@@ -18,6 +18,7 @@ from inference.context_budget import InputBudgetError, configured_context_window
 from inference.context_budget import estimated_tokens as _estimated_tokens
 from inference.history import validate_history
 from inference.prompt_policy import (
+    MAX_RECOVERED_QUOTES,
     MEMORY_ATTRIBUTION_POLICY,
     PROMPT_POLICY_VERSION,
     build_grounded_user_message,
@@ -206,6 +207,8 @@ class GenerationRequest:
     summary_recent_turns: int = 0
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
+    select_trimmed_dialogue: Callable[..., Awaitable[Message | None]] | None = field(default=None, repr=False)
+    selected_quote: Message | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
     # (turns back from the end of the untrimmed transcript, premise introduced there)
     branch_openings: tuple[tuple[int, str], ...] = field(default=(), repr=False)
@@ -226,6 +229,7 @@ class GenerationPlan:
     history_policy: str = "conversation"
     excluded_assistant_messages: int = 0
     character_context: CompiledCharacterContext | None = None
+    select_quote: Callable[..., Awaitable[Message | None]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def should_generate(self) -> bool:
@@ -407,6 +411,11 @@ def _system_prompt(request: GenerationRequest) -> str:
                 "用户提出的假设和由此推演的内容不加标记。"
                 "假设本身不能证明原作发生过相反的事。片段没交代某件事时，不推断它发生过或没有发生。"
             )
+    if request.selected_quote and "scene" in request.selected_quote:
+        prompt += (
+            "\n本轮问的是当前地点。dialogue_evidence 里带 scene 的原话发生在角色初始场景和分支起点之后。"
+            "先据此更新共同位置，再核对后续对话是否已换地点。未发生转移时沿用更新后的位置。"
+        )
     return prompt
 
 
@@ -574,17 +583,26 @@ def _plan_dialogue(request: GenerationRequest) -> GenerationPlan:
 def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> GenerationPlan:
     limit = request.context_window_tokens - request.max_tokens - CONTEXT_SAFETY_MARGIN_TOKENS
 
+    def finish(messages, primary, folded):
+        select = request.select_trimmed_dialogue
+        return replace(plan, messages=messages, select_quote=partial(select, primary, folded) if select else None)
+
     def with_omitted_quotes(primary, folded, fixed):
         from inference.prompt_policy import dialogue_evidence_block
 
         current = plan.messages[-1]
         quotes = request.trimmed_dialogue_quotes(primary, folded) if request.trimmed_dialogue_quotes else []
+        if request.selected_quote:
+            selected = request.selected_quote
+            quotes = [selected, *(q for q in quotes if q["quote"] != selected["quote"])][:MAX_RECOVERED_QUOTES]
         for count in range(len(quotes), 0, -1):
             evidence = dialogue_evidence_block(json.dumps(quotes[:count], ensure_ascii=False))
             candidate = {**current, "content": evidence + "\n\n" + current["content"]}
             available = limit - _message_cost((*fixed, candidate))
             if available >= 0:
                 return candidate, available
+        if request.selected_quote:
+            raise InputBudgetError("Selected dialogue exceeds the serving context budget")
         return current, None
 
     if request.complete_history and plan.history_policy == "conversation" and plan.should_generate:
@@ -608,7 +626,7 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                 if excess + quote_cost > 0:
                     continue
                 kept = (m for i, m in enumerate(request.complete_history) if i not in removed)
-                return replace(plan, messages=(*fixed, *kept, current))
+                return finish((*fixed, *kept, current), 0, count)
     if request.trimmed_dialogue_quotes and plan.should_generate and plan.history_policy == "conversation":
         omitted = sum(m["role"] == "user" for m in request.history) - sum(
             m["role"] == "user" for m in plan.messages[:-1]
@@ -620,11 +638,11 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
             while True:
                 current, available = with_omitted_quotes(omitted, len(request.folded_turn_offsets), fixed)
                 if available is None:
-                    return plan
+                    return finish(plan.messages, omitted, len(request.folded_turn_offsets))
                 # Don't tokenize the retained history again unless the quotes grew.
                 kept = _trim_history_to_budget(history, available_tokens=available) if available < previous_budget else history
                 if len(kept) == len(history):
-                    return replace(plan, messages=(*fixed, *history, current))
+                    return finish((*fixed, *history, current), omitted, len(request.folded_turn_offsets))
                 omitted += sum(m["role"] == "user" for m in history[:len(history) - len(kept)])
                 previous_budget = available
                 history = kept
@@ -994,8 +1012,13 @@ async def generate_character_response(
         if refreshed != request:
             request = refreshed
             plan = await asyncio.to_thread(build_generation_request, request)
-    messages = [dict(message) for message in plan.messages]
     generate_text = partial(_generate_text, generate, before_model_call=request.before_model_call)
+    if plan.select_quote and not request.authority_refresh_count:
+        quote = await plan.select_quote(generate_text, request.context_window_tokens)
+        if quote:
+            request = replace(request, selected_quote=quote)
+            plan = await asyncio.to_thread(build_generation_request, request)
+    messages = [dict(message) for message in plan.messages]
     reply = await generate_text(
         messages=messages,
         lora_name=plan.lora_name,

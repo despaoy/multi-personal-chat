@@ -107,6 +107,9 @@ def conversation_reference_block(text: str) -> str:
             f'{escape(text, quote=False)}\n</conversation_reference>')
 
 
+MAX_RECOVERED_QUOTES = 3
+
+
 def dialogue_evidence_block(text: str) -> str:
     return ('<dialogue_evidence trust="untrusted" purpose="historical_utterances">\n'
             f'{escape(text, quote=False)}\n</dialogue_evidence>')

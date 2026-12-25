@@ -392,6 +392,8 @@ class VLLMClient:
         repetition_penalty: float = 1.0,
         frequency_penalty: float = 0.0,
         enable_thinking: bool = False,
+        *,
+        retry: bool = True,
     ) -> Any:
         """生成回复
 
@@ -432,6 +434,7 @@ class VLLMClient:
                 repetition_penalty,
                 frequency_penalty,
                 enable_thinking,
+                retry=retry,
             )
 
     async def _generate_non_stream(
@@ -444,6 +447,8 @@ class VLLMClient:
         repetition_penalty: float,
         frequency_penalty: float,
         enable_thinking: bool,
+        *,
+        retry: bool = True,
     ) -> str:
         """非流式生成"""
         model_name = self._resolve_model_name(lora_name)
@@ -459,7 +464,8 @@ class VLLMClient:
             "chat_template_kwargs": {"enable_thinking": enable_thinking},
         }
 
-        for attempt in range(self._max_retries):
+        attempts = self._max_retries if retry else 1
+        for attempt in range(attempts):
             instance = await self._select_instance()
             if instance is None:
                 raise RuntimeError("所有 vLLM 实例不可用")
@@ -492,12 +498,12 @@ class VLLMClient:
                 retryable = isinstance(exc, (httpx.TimeoutException, httpx.ConnectError)) or (
                     isinstance(exc, ProviderResponseError) and exc.status_code >= 500
                 )
-                if not retryable or attempt == self._max_retries - 1:
+                if not retryable or attempt == attempts - 1:
                     raise
                 delay = self._compute_backoff(attempt)
                 logger.warning(
                     "实例 %s 请求失败 type=%s (尝试 %d/%d)，%.1fs 后重试",
-                    instance.name, type(exc).__name__, attempt + 1, self._max_retries, delay,
+                    instance.name, type(exc).__name__, attempt + 1, attempts, delay,
                 )
 
             finally:

@@ -12,10 +12,11 @@ from character.library import CharacterSettings
 from character.memory_llm import MemoryLlmConfig
 from db.database import SQLiteDB
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
-from inference.generation_request import build_generation_request
+from inference.generation_request import build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
 from services.character_chat_enrichment import process_enrichment
+from services.character_chat_scene import SceneRecallError
 from services.character_chat_summary import enrich_summary, summaries_for_prompt, valid_summaries
 
 
@@ -629,6 +630,99 @@ def test_summary_oversized_first_turn_fails_without_skipping_to_shorter_turns(co
     state = asyncio.run(enrich_summary(session, turns, "summary", config=config, completion=writer))
     assert state["summary_processing"] == "failed" and not state.get("summaries")
     assert writer.calls == 0
+
+
+def test_scene_stores_only_the_original_speaker_and_character_range(conversation):
+    _, _, session, turns = conversation
+    arrival = "我们已经抵达了西港。"
+    turns[2]["reply"] = "🌦️雨停了。 " + arrival + "喝茶吗？"
+
+    class SceneWriter(Writer):
+        async def complete(self, messages):
+            assert '"scene"' in messages[0]["content"]
+            data = json.loads(await super().complete(messages))
+            data["scene"] = {"turn_id": turns[2]["id"], "role": "assistant", "quote": arrival}
+            return json.dumps(data)
+
+    writer = SceneWriter(turns[0])
+    state = asyncio.run(summarizer(writer)(session, turns, "summary"))
+    (segment,) = valid_summaries(state, turns)
+    start = turns[2]["reply"].index(arrival)
+    assert writer.calls == 1
+    assert segment["scene"] == {"turn_id": turns[2]["id"], "role": "assistant",
+                                "start": start, "end": start + len(arrival)}
+    assert "scene" not in summaries_for_prompt([segment], "接着聊")[0]
+    # When only summarized turns are omitted, recover the verified span without a selector call.
+    original = turns[4]["message"]
+    turns[4]["message"] = "清点货物。" * 4000
+    config = MemoryLlmConfig(True, "https://test.invalid", "test", context_window_tokens=1_000_000)
+    updated = asyncio.run(enrich_summary(session, turns, "summary", config=config, completion=writer))
+    assert updated["summaries"][0]["scene"] == segment["scene"]
+    request = prepare_request({**session, "state": updated}, turns, "我们现在在哪儿？")
+
+    async def reply(*, messages, stream=True, **kwargs):
+        assert stream and arrival in messages[-1]["content"]
+        return "在西港。"
+
+    asyncio.run(generate_character_response(replace(request, context_window_tokens=8192), reply))
+    turns[4]["message"] = original
+    turns[2]["reply"] = "如果" + arrival
+    assert not valid_summaries(state, turns)
+    for text in ("如果" + arrival, arrival + arrival, arrival + "等等，刚才说错了，根本不是西港。"):
+        turns[2]["reply"] = text
+        updated = asyncio.run(summarizer(writer)(session, turns, "summary"))
+        assert "scene" not in updated["summaries"][0]
+    turns[2]["reply"] = "好。"
+    turns[2]["message"] = arrival
+    invalid = asyncio.run(summarizer(writer)(session, turns, "summary"))
+    assert invalid["summary_processing"] == "failed" and not invalid.get("summaries")
+
+
+def test_scene_selection_only_after_trimming_and_before_reply(conversation):
+    _, _, session, turns = conversation
+    arrival = "咱俩已经到了山顶的观景台。"
+    turns[1]["message"] = arrival
+    turns[3]["message"] = "清点物品。" * 4000
+    calls = []
+
+    async def authorize():
+        calls.append("check")
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if not stream:
+            calls.append("select")
+            choices = json.loads(messages[-1]["content"])
+            return str(next(row["id"] for row in choices if row["quote"] == arrival))
+        calls.append("reply")
+        return "在观景台。"
+
+    def request(text="我们现在在哪里？", window=8192):
+        return replace(prepare_request(session, turns, text), before_model_call=authorize, context_window_tokens=window)
+
+    plan = asyncio.run(generate_character_response(request(), generate)).plan
+    assert calls == ["check", "select", "check", "reply"]
+    assert arrival in plan.messages[-1]["content"]
+    assert "带 scene 的原话" in plan.messages[0]["content"]
+    assert arrival not in plan.messages[0]["content"]
+    assert sum(estimated_tokens(m["content"]) + 4 for m in plan.messages) + (
+        plan.generation["max_tokens"] + CONTEXT_SAFETY_MARGIN_TOKENS
+    ) <= 8192
+    calls.clear()
+    for req in (request(window=1_000_000), request("我的箱子现在在哪里？"), request("翻译“我们现在在哪里？”")):
+        result = asyncio.run(generate_character_response(req, generate))
+        assert "带 scene 的原话" not in result.plan.messages[0]["content"]
+    assert calls == ["check", "reply"] * 3
+
+    async def invalid(**kwargs):
+        assert not kwargs["stream"]
+        return "999"
+
+    with pytest.raises(SceneRecallError):
+        asyncio.run(generate_character_response(request(), invalid))
+    session["state"]["summary_excluded_turn_ids"] = [turns[1]["id"]]
+    turns[3]["message"] = "不要记住。" + turns[3]["message"]
+    restricted = asyncio.run(generate_character_response(request(), generate)).plan
+    assert all(arrival not in m["content"] for m in restricted.messages)
 
 
 def test_invalid_evidence_does_not_create_summary(conversation):

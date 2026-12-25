@@ -32,6 +32,7 @@ from services.character_chat_policy import (
     require_local_endpoint,
     require_local_provider,
 )
+from services.character_chat_scene import SceneRecallError, asks_current_scene, select_scene
 from services.character_chat_summary import (
     RECENT_TURNS,
     requests_original_words,
@@ -327,6 +328,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     required = {i for i, segment in enumerate(summaries)
                 if any(source["turn_id"] in non_restorable for source in segment["sources"])}
 
+    scene_question = asks_current_scene(message)
+
     def with_summary_budget(request, budget=None):
         selected = prompt_summaries
         selected_indices = range(len(summaries))
@@ -380,7 +383,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         def recover(primary, folded):
             return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates)
 
-        return replace(request, character_context=context, trimmed_dialogue_quotes=recover)
+        async def scene(primary, folded, generate, window):
+            current = indexed[len(inherited):] if session["mode"] == "branch" else indexed
+            return await select_scene(current, summaries, primary, folded, generate, window, dates)
+
+        return replace(request, character_context=context, trimmed_dialogue_quotes=recover,
+                       select_trimmed_dialogue=scene if scene_question else None)
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
@@ -440,7 +448,7 @@ class CharacterChatService:
             async with asyncio.timeout(600):
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token)
         except BaseException as exc:
-            if isinstance(exc, (SourceFailure, LocalOnlyPolicyError)):
+            if isinstance(exc, (SourceFailure, LocalOnlyPolicyError, SceneRecallError)):
                 code = exc.code
             elif isinstance(exc, CompletionLengthError):
                 code = "completion_length"
@@ -570,7 +578,9 @@ async def complete_with_provider(
                 for endpoint in client.base_urls:
                     require_local_endpoint(session, endpoint)
 
-                async def generate_local(**kwargs):
+                async def generate_local(*, stream=True, **kwargs):
+                    if not stream:
+                        return await client.generate(**kwargs, retry=False)
                     if event_sink is None:
                         return await client.generate(**kwargs)
                     stream = await client.generate(**kwargs, stream=True)
@@ -585,8 +595,8 @@ async def complete_with_provider(
                         if context.provider_name != "openai_compat":
                             context.provider.set_lora_adapter(None)
 
-                        async def generate(**kwargs):
-                            if event_sink is not None and context.provider_name == "openai_compat":
+                        async def generate(*, stream=True, **kwargs):
+                            if stream and event_sink is not None and context.provider_name == "openai_compat":
                                 return await collect_stream(context.provider.async_stream(**kwargs), event_sink)
                             text, _ = await context.provider.async_complete(**kwargs)
                             return text
