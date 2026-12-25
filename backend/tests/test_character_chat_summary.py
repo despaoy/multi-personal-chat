@@ -587,6 +587,50 @@ def test_mixed_versions_restore_only_eligible_summarized_turns(conversation, old
     assert [m["content"] for m in history if m["role"] == "user"] == [t["message"] for t in turns[old_count:]]
 
 
+@pytest.mark.parametrize("budget", [{"context_window_tokens": 8192}, {"max_input_chars": 5000}])
+def test_summary_fits_whole_turns_and_resumes_without_gaps(conversation, budget):
+    _, _, session, turns = conversation
+    config = MemoryLlmConfig(True, "https://test.invalid", "test", **budget)
+    for turn in turns[:3]:
+        turn["reply"] += "清点寄存单。" * 360
+    turns.extend({**turns[-1], "id": str(i)} for i in (12, 13))
+    sent = []
+
+    class Recorder(Writer):
+        async def complete(self, messages):
+            sent.append(json.loads(messages[-1]["content"])["turns"])
+            return await super().complete(messages)
+
+    def batch(history, start):
+        session["state"] = asyncio.run(enrich_summary(
+            session, history, str(len(history)), config=config, completion=Recorder(turns[start]),
+        ))
+        return session["state"]["summary_processing"]
+
+    assert batch(turns[:12], 0) == "completed"
+    assert len(sent) == 1
+    assert batch(turns[:13], 2) == "skipped"
+    assert len(sent) == 1
+    assert batch(turns, 2) == "completed"
+    expected = [turns[:2], turns[2:8]]
+    assert sent == [[{"turn_id": t["id"], "user": t["message"], "assistant": t["reply"]} for t in group]
+                    for group in expected]
+    segments = valid_summaries(session["state"], turns)
+    assert [[s["turn_id"] for s in segment["sources"]] for segment in segments] == [
+        [t["id"] for t in group] for group in expected
+    ]
+
+
+def test_summary_oversized_first_turn_fails_without_skipping_to_shorter_turns(conversation):
+    _, _, session, turns = conversation
+    turns[0]["reply"] = "长" * 8192
+    writer = Writer(turns[1])
+    config = MemoryLlmConfig(True, "https://test.invalid", "test", context_window_tokens=8192)
+    state = asyncio.run(enrich_summary(session, turns, "summary", config=config, completion=writer))
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+    assert writer.calls == 0
+
+
 def test_invalid_evidence_does_not_create_summary(conversation):
     _, _, session, turns = conversation
     state = asyncio.run(summarizer(Writer(turns[0], invalid=True))(session, turns, "summary"))

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
+from inference.context_budget import InputBudgetError
 from infra.environment import read_bool
 from services.character_chat_policy import (
     chat_task_config,
@@ -322,11 +323,19 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             state["summary_policy_reason"] = "local_only"
             return state
-        payload = json.dumps({"mode": session["mode"], "turns": [
-            {"turn_id": turn["id"], "user": turn["message"], "assistant": turn["reply"]} for turn in segment
-        ]}, ensure_ascii=False)
         max_tokens = 2048
-        messages = chat_task_messages(config, INSTRUCTION, payload, max_tokens=max_tokens)
+        # Budget locally before calling the writer. Only the accepted prefix becomes a source.
+        while True:
+            payload = json.dumps({"mode": session["mode"], "turns": [
+                {"turn_id": turn["id"], "user": turn["message"], "assistant": turn["reply"]} for turn in segment
+            ]}, ensure_ascii=False)
+            try:
+                messages = chat_task_messages(config, INSTRUCTION, payload, max_tokens=max_tokens)
+                break
+            except InputBudgetError:
+                if len(segment) == 1:
+                    raise
+                segment.pop()
         writer = completion or OpenAICompatibleMemoryCompletion(config, max_tokens=max_tokens, local_only=is_local_only(session))
         from services.model_usage import account_usage
 

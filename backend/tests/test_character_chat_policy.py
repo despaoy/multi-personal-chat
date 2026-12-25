@@ -131,7 +131,9 @@ async def test_background_budgets_follow_the_writer_model(monkeypatch, main, wri
     # The same Chinese input fits with the Flash tokenizer but not the generic estimate.
     sentence = "我们一起在街角的小店里喝茶。"
     session = {"id": "test", "mode": "initial", "state": {"relationship": {"stage": "stranger"}, "memories": []}}
-    history = [{"id": str(i), "message": sentence * 72, "reply": "好。"} for i in range(12)]
+    history = [{"id": str(i), "message": sentence, "reply": "好。"} for i in range(12)]
+    # A shorter summary segment must still include the entire first turn.
+    history[0]["message"] = sentence * 427
     memory = MemoryLlmConfig(True, url, writer, context_window_tokens=17408)
     auxiliary = MemoryLlmConfig(True, url, writer, context_window_tokens=8192)
     completion = SimpleNamespace(complete=AsyncMock(side_effect=[
