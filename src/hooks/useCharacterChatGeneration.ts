@@ -128,6 +128,7 @@ export function useCharacterChatGeneration(
     const reloadSession = () => reload(session.id, { signal: AbortSignal.timeout(STATUS_READ_TIMEOUT_MS), previous });
     const existing = pending.current;
     const body = existing?.sessionId === session.id
+      && existing.body.revision === session.revision
       && existing.body.message === message
       && (existing.body.input_kind ?? 'story') === kind
       && (existing.body.replace_turn_id || undefined) === target

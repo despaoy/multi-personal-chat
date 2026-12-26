@@ -26,7 +26,7 @@ export function CreativeSummary({ snapshot, disabled, onUpdate }: {
     try {
       const saved = await api.summarizeCreativeChat(session.id, session.revision);
       if (saved.id === session.id && saved.state.summary_processing === 'pending' && saved.revision === session.revision + 1) {
-        return { ...snapshot, session: saved, enrichment_pending: true, enrichment_retryable: false };
+        return { ...snapshot, session: saved, generation: null, enrichment_pending: true, enrichment_retryable: false };
       }
     } catch (cause) {
       if (signal.aborted) throw cause;
