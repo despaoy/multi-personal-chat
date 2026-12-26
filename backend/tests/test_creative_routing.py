@@ -197,6 +197,19 @@ def test_actual_outcome_only_uses_an_adjacent_authorized_change(long_story, plac
     assert ("桃源坪" in current) == (placement in {"sentence", "reply", "next"})
 
 
+@pytest.mark.parametrize("same_speaker", [True, False])
+def test_story_recall_keeps_latest_changes_within_one_turn(long_story, same_speaker):
+    session, turns = long_story
+    first = "小辰把油纸伞递给阿霞。"
+    last = "阿霞把油纸伞还给小辰。"
+    turns[0].update(message="阿月把油纸伞交给小辰。" + first + (last if same_speaker else ""),
+                    reply=("好。" if same_speaker else last) + "小辰想把油纸伞交给小舟。")
+    request = prepare_request(session, turns, "油纸伞现在由谁保管？")
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    assert current.index(first) < current.index(last)
+    assert "阿月" not in current and "小舟" not in current
+
+
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
     session, turns = long_story
     request = prepare_request(session, turns, "藏宝图在哪里？")

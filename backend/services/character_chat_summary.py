@@ -240,7 +240,7 @@ def _story_event_filter(query, terms):
             prefix = line[:action.start()]
             if visible and event is _KNOWLEDGE and prefix.endswith(("也", "也已", "也已经")):
                 continue
-            if line.endswith(("?", "？")) or re.search(r"打算|准备|明天|如果|假如|倘若|计划(?:将|把|向|在|明)", prefix):
+            if line.endswith(("?", "？")) or re.search(r"打算|准备|明天|如果|假如|倘若|(?:计划|想)(?:将|把|向|在|明)", prefix):
                 continue
             if prefix.endswith("计划") and "计划" not in query:
                 continue
@@ -384,19 +384,22 @@ def _recover_statements(
             continue
         if index >= omitted:
             return recovered
-        quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
         if not event:
+            quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
             return with_outcome(quotes, turn, distance)
+        # A single player message and its continuation may both change the
+        # same fact. Take the last changes across speakers, not the highest word count.
+        quotes = _recent_changes(turn, eligible, relevant, dates, 2 - len(recovered))
         if not quotes:
             return recovered
-        if outcome and not recovered:
+        if outcome and not recovered and len(quotes) == 1:
             pair = with_outcome(quotes, turn, distance)
             if len(pair) > len(quotes):
                 return pair
         for quote in quotes + additions:
             quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
-        for quote in quotes:
-            quote["_distance"] = distance
+        for offset, quote in enumerate(quotes):
+            quote["_distance"] = 2 * distance + offset
         recovered.extend(quotes)
         # One prior change can explain a transfer or another person's knowledge.
         if additions or len(recovered) >= 2:
@@ -415,6 +418,21 @@ def _quote_lines(original):
         return
     for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
         yield original[match.start():match.end()].strip()
+
+
+def _recent_changes(turn, eligible, relevant, dates, limit):
+    changes = []
+    for role, key in reversed(eligible):
+        for line in reversed(list(_quote_lines(turn[key]))):
+            if len(line) > 140 or line.endswith(("?", "？")) or not relevant(line):
+                continue
+            item = {"role": role, "quote": line}
+            if dates and turn["id"] in dates:
+                item["dialogue_date"] = dates[turn["id"]]
+            changes.append(item)
+            if len(changes) == limit:
+                return changes
+    return changes
 
 
 def _matching_quotes(turn, eligible, score, dates, subject):
