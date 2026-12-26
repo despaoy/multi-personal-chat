@@ -12,6 +12,7 @@ import { ChatTranscript, creativeInputLabels } from '@/components/chat/ChatTrans
 import { CreativeSettings } from '@/components/chat/CreativeSettings';
 import { CreativeSummary } from '@/components/chat/CreativeSummary';
 import { CreativeBranchTree } from '@/components/chat/CreativeBranchTree';
+import { CreativeExport } from '@/components/chat/CreativeExport';
 import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
@@ -952,6 +953,7 @@ function ChatWorkspace() {
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
+          {session.state.creative && <CreativeExport key={session.id} session={session} disabled={busy || generating} />}
           {session.state.creative && <form key={`settings:${session.id}`} className="space-y-2" onSubmit={event => {
             event.preventDefault();
             if (!creativeDraft || !canSaveSettings) return;

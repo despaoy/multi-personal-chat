@@ -1009,6 +1009,42 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
   }
 });
 
+test('creative downloads only include saved prose and reject stale revisions', async t => {
+  const session = { id: 'room', title: '归途', revision: 2, state: { creative: {} },
+    baseline: { history: [{ message: '旧对话', reply: '旧回复' }] } };
+  const turns = [
+    { input_kind: 'story', message: '出发', reply: '开船', evidence: { quote: '资料' } },
+    { input_kind: 'author', message: '作者指令', reply: '靠岸' },
+    { input_kind: 'discussion', message: '讨论', reply: '未发生' },
+    { input_kind: 'source', message: '查询', reply: '原作' },
+  ];
+  let revision = 2;
+  const load = loader({ getCharacterChat: async () => ({ session: { ...session, revision }, turns }) });
+  const { CreativeExport } = load('src/components/chat/CreativeExport.tsx');
+  const files = [];
+  const previous = globalThis.document;
+  globalThis.document = { createElement: () => ({ click() {} }) };
+  t.mock.method(URL, 'createObjectURL', file => { files.push(file); return 'blob:local'; });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(CreativeExport, { session })); });
+    await click(renderer, '下载 TXT');
+    assert.equal(await files[0].text(), '归途\n\n出发\n\n开船\n\n靠岸');
+    await act(async () => renderer.root.findByType('input').props.onChange({ target: { checked: true } }));
+    await click(renderer, '下载 JSON');
+    assert.deepEqual(JSON.parse(await files[1].text()), {
+      title: '归途', paragraphs: ['旧对话', '旧回复', '出发', '开船', '靠岸'],
+    });
+    revision++;
+    await click(renderer, '下载 TXT');
+    assert.equal(files.length, 2);
+    assert.match(text(renderer.root), /会话已变化/);
+  } finally {
+    globalThis.document = previous;
+    if (renderer) await unmount(renderer);
+  }
+});
+
 test('creative summary retries are isolated from generation and preserve the composer', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
