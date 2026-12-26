@@ -313,6 +313,26 @@ test('inherited citations keep their own source edition even when titles and lin
   } finally { if (renderer) await unmount(renderer); }
 });
 
+test('chat distinguishes withdrawn editions, empty searches and older unavailable results', async () => {
+  const { ChatTranscript } = loader()('src/components/chat/ChatTranscript.tsx');
+  const turn = reason => ({ id: reason, evidence: { retrieval_status: 'character_abstention', reason } });
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(ChatTranscript, {
+        session: { character: { settings }, baseline: { history: [turn('source_version_revoked')] } },
+        turns: ['no_matching_original_sources', 'retrieval_unavailable', 'unknown'].map(turn),
+        turnMemories: new Map(),
+      }));
+    });
+    assert.match(text(renderer.root.findByType('details')), /已撤销.*未读取/);
+    const articles = renderer.root.findAllByType('article').map(text);
+    assert.match(articles[0], /没找到匹配的原文/);
+    assert.match(articles[1], /未能读取原作资料/);
+    assert.match(articles[2], /未取得足够的资料依据/);
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('chat citations locate unique quotes only within complete saved passages', async () => {
   const { ChatTranscript } = loader()('src/components/chat/ChatTranscript.tsx');
   const source = {

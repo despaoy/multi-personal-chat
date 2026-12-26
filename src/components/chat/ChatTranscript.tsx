@@ -21,12 +21,25 @@ function quoteLocation(source: AnswerSource, quote?: string) {
   return `（${lineRange(first, last)}）`;
 }
 
+function sourceNotice(reason?: string) {
+  switch (reason) {
+    case 'source_version_revoked':
+      return '当时绑定的资料版本已撤销，本轮未读取该版本。';
+    case 'no_matching_original_sources':
+      return '本轮没找到匹配的原文。可以补充人物、章节或场景再问。';
+    case 'retrieval_unavailable':
+      return '本轮未能读取原作资料，可稍后重新提问。';
+    default:
+      return '本轮未取得足够的资料依据。';
+  }
+}
+
 function AnswerSources({ evidence, corpusId }: { evidence?: CharacterChatEvidence; corpusId?: string | null }) {
   if (!evidence) return null;
   return <div className="space-y-2 text-sm">
     {evidence.citation_review_unavailable && <p className="text-muted-foreground">本条回答的原作出处未能核实。</p>}
     {evidence.retrieval_status === 'character_abstention' && <p className="text-muted-foreground">
-      {evidence.reason === 'retrieval_unavailable' ? '本轮未能读取原作资料，可稍后重新提问。' : '本轮未取得足够的资料依据。'}
+      {sourceNotice(evidence.reason)}
     </p>}
     {!!evidence.sources?.length && <details className="rounded-lg border p-3">
       <summary className="cursor-pointer">本条回答的资料出处（{evidence.sources.length}）</summary>
