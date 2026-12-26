@@ -109,7 +109,7 @@ function ChatWorkspace() {
   const [error, setError] = useState('');
   const [messageError, setMessageError] = useState('');
   const [newSession, setNewSession] = useState(true);
-  const pendingCreation = useRef<{ payload: string; id: string } | null>(null);
+  const pendingCreation = useRef<{ payload: string; request: CreateCharacterChat } | null>(null);
   const resetCreation = useCallback(() => { pendingCreation.current = null; }, []);
   const [unopenedSession, setUnopenedSession] = useState<string>();
   const [localOnly, setLocalOnly] = useState(false);
@@ -378,11 +378,16 @@ function ChatWorkspace() {
   }
 
   async function createSession(body: CreateCharacterChat) {
-    const payload = JSON.stringify(body);
+    // A summary can advance the parent while a branch receipt is in flight.
+    // Replay the original revision until the form changes or the server rejects it.
+    const payload = JSON.stringify(body.source_turn_id ? { ...body, source_revision: undefined } : body);
     if (pendingCreation.current?.payload !== payload) {
-      pendingCreation.current = { payload, id: createClientId() };
+      pendingCreation.current = { payload, request: { ...body, request_id: createClientId() } };
     }
-    const created = await api.createCharacterChat({ ...body, request_id: pendingCreation.current.id });
+    const created = await api.createCharacterChat(pendingCreation.current.request).catch(error => {
+      if (body.source_turn_id && error instanceof ApiRequestError && error.status === 409) resetCreation();
+      throw error;
+    });
     setCreation(undefined);
     resetCreation();
     await enterCreatedSession(created.id);

@@ -917,15 +917,27 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
   const session = { id: 'old', character_id: character.id, character, title: '茶馆', revision: 1,
-    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [] } };
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  let rejectSummary;
+  const held = new Promise((_, reject) => { rejectSummary = reject; });
   const requests = [];
+  let revision = 1;
+  let conflict = false;
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
     listCharacterChats: async () => ({ sessions: [session] }),
-    getCharacterChat: async () => ({ session, turns: [{ id: 'turn', message: '你好', reply: '好久不见' }] }),
-    createCharacterChat: async body => { requests.push(body); throw new Error('回执丢失'); },
+    getCharacterChat: async () => ({ session: { ...session, revision },
+      turns: [{ id: 'turn', message: '你好', reply: '好久不见' }],
+      creative_summary: { status: 'ready', pending_turns: 1 } }),
+    summarizeCreativeChat: () => held,
+    createCharacterChat: async body => {
+      requests.push(body);
+      if (conflict) throw new ErrorClass(409);
+      throw new Error('回执丢失');
+    },
   });
   let renderer;
   try {
@@ -943,20 +955,29 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     assert.notEqual(requests[2].request_id, requests[0].request_id);
 
     await click(renderer, '茶馆');
+    await act(async () => { button(renderer, '整理剧情').props.onClick(); });
     const startBranch = async () => {
       await click(renderer, '创建分支');
       await change(renderer.root.findByProps({ id: 'chat-hypothesis' }), '假如没有下雨');
     };
     await startBranch();
     await submit('保存并进入分支');
+    revision++;
+    await act(async () => { rejectSummary(new ErrorClass(409)); });
+    conflict = true;
     await submit('保存并进入分支');
+    assert.equal(requests[3].source_revision, 1);
     assert.equal(requests[3].source_turn_id, 'turn');
     assert.ok(requests[3].request_id);
     assert.deepEqual(requests[4], requests[3]);
+    conflict = false;
+    await submit('保存并进入分支');
+    assert.equal(requests[5].source_revision, 2);
+    assert.notEqual(requests[5].request_id, requests[4].request_id);
     await click(renderer, '取消');
     await startBranch();
     await submit('保存并进入分支');
-    assert.notEqual(requests[5].request_id, requests[3].request_id);
+    assert.notEqual(requests[6].request_id, requests[5].request_id);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;
