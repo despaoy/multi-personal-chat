@@ -60,12 +60,24 @@ def _supplement_passages(repo, edition, question, ranked, verified):
     return list({doc['id']: doc for doc in order}.values())[:SOURCE_EVIDENCE_LIMIT]
 
 
-def _source_passages(ranked, verified, corpus, prior_passage_id, question):
+def _cited_source_passages(corpus, passage_id):
+    # The ID only narrows the search. Rebuild legitimate expanded spans from
+    # the current, digest-checked edition, never from saved excerpts or offsets.
+    if not isinstance(passage_id, str) or not passage_id.startswith(corpus['id'] + ':'):
+        return []
+    source_id = passage_id[len(corpus['id']) + 1:].rsplit(':', 2)[0]
+    sources = [s for s in corpus['sources'] if s['id'] == source_id]
+    if not sources:
+        return []
+    chunks = CharacterSourceRepository.edition_chunks({**corpus, 'sources': sources})
+    documents = [dict(chunk, id=chunk['chunk_id']) for chunk in chunks if chunk['content'].strip()]
+    return expand_source_context(documents, corpus)
+
+
+def _source_passages(ranked, verified, corpus, prior_passage_id, question, *, allow_lookup=False):
     passages = expand_source_context(ranked, corpus)
-    if not prior_passage_id:
+    if not prior_passage_id or not passages:
         return passages
-    # Rebuild the exact edition and span from this search's verified hits.
-    # The previous citation supplies only an ID, never an answer or excerpt.
     directions = re.findall(
         r'(?:^|[，,、和与及的那这他她它]|刚才|当时|接着|随后|后来|然后|这句(?:话)?)\s*([上下])一?句', question,
     )
@@ -73,6 +85,9 @@ def _source_passages(ranked, verified, corpus, prior_passage_id, question):
     if directions or not any(item['id'] == prior_passage_id for item in passages):
         remaining = [item for item in verified if item not in ranked]
         candidates = [*passages, *expand_source_context(remaining, corpus)]
+    hit_ids = {item['id'] for item in candidates}
+    if allow_lookup and (directions or prior_passage_id not in hit_ids):
+        candidates.extend(_cited_source_passages(corpus, prior_passage_id))
     anchor = next((item for item in candidates if item['id'] == prior_passage_id), None)
     if not anchor:
         return passages
@@ -85,7 +100,8 @@ def _source_passages(ranked, verified, corpus, prior_passage_id, question):
         for item in candidates:
             if (item['corpus_revision'] == anchor['corpus_revision'] and item['source_id'] == anchor['source_id']
                     and item['line_start'] <= line <= item['line_end']):
-                selected.setdefault(item['id'], item)
+                if item['id'] in hit_ids or len(selected.keys() - hit_ids) < 2:
+                    selected.setdefault(item['id'], item)
                 break
     for item in passages:
         selected.setdefault(item['id'], item)
@@ -156,7 +172,8 @@ async def retrieve_source_context(request, session, *, database, index, provider
             raise SourceFailure("source_search_failed") from exc
     edition_digest = edition['content_digest']
     await asyncio.to_thread(validate, edition_digest)
-    documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id, request.message)
+    documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id,
+                                        request.message, allow_lookup=rerank is None)
     packets = document_evidence_packets(documents)
     retrieval = RetrievalResult(status='ok' if documents else 'character_abstention',
                                 evidence='\n\n'.join(p['text'] for p in packets), evidence_packets=packets,
