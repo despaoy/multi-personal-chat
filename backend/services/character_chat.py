@@ -24,7 +24,7 @@ from infra.environment import read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
-from repositories.narrative import narrative_prose
+from repositories.narrative import narrative_delta, narrative_prose
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot, followup_passage_id
 from services.character_chat_memory import memory_write_enabled
 from services.character_chat_policy import (
@@ -575,10 +575,22 @@ class CharacterChatService:
         # Evidence can be revoked while the provider is streaming. Release
         # grounded text only through the final authority-checked save.
         publish_draft = not creative and not request.retrieval.has_evidence
+        branch = session["mode"] == "branch"
+        pending_marker: str | None = ""
 
         async def event_sink(event):
-            if publish_draft:
-                await asyncio.to_thread(self.generations.publish, session, request_id, token, event)
+            nonlocal pending_marker
+            if not publish_draft:
+                return
+            if branch:
+                if event["type"] == "draft_reset":
+                    pending_marker = ""
+                else:
+                    text, pending_marker = narrative_delta(pending_marker, event["text"])
+                    if not text:
+                        return
+                    event = {**event, "text": text}
+            await asyncio.to_thread(self.generations.publish, session, request_id, token, event)
 
         completion = await self.complete(
             request, session, request_id, **({"event_sink": event_sink} if self.stream_events else {})
@@ -592,10 +604,11 @@ class CharacterChatService:
             reply, model = completion
             evidence = {}
         enqueue = self.background
-        if creative:
+        if branch:
             reply = narrative_prose(reply)
             if not reply.strip():
                 raise CreativeOutputError("本轮没有生成可保存的正文，请重试")
+        if creative:
             state = session["state"]
             enqueue = (
                 creative_summary_status(session, background=self.background, env=self.startup_env) == "ready"
@@ -707,7 +720,7 @@ async def complete_with_provider(
                         result = await generate_character_response(request, generate)
                 finally:
                     semaphore.release()
-    if session.get("state", {}).get("creative"):
+    if session.get("mode") == "branch":
         # Citation excerpts are validated against the same text the reader sees.
         result = replace(result, reply=narrative_prose(result.reply))
     return CharacterChatCompletion(result.reply, metadata["modelName"], evidence_snapshot(result, question=request.message))

@@ -12,13 +12,58 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # Earlier models appended a private protocol, sometimes with more prose after it.
 # Only a closing fence on its own line can terminate a multiline payload.
+_PROPOSAL_OBJECT = re.compile(r'\{\s*"branch_proposals"\s*:', re.I)
 _LEGACY_PROPOSALS = re.compile(
-    r"(?P<fence>`{3}|~~~)[ \t]*branch_proposals\b.*?(?:^[ \t]*(?P=fence)[ \t]*\r?$|\Z)", re.I | re.M | re.S,
+    r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)[ \t]*\r?$|\Z)",
+    re.I | re.M | re.S,
 )
+_JSON_START = re.compile(r'\{\s*"')
+_JSON_FENCE = re.compile(r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})[ \t]*(?:json)?\s*$", re.I)
+
+
+def narrative_delta(pending: str | None, delta: str) -> tuple[str, str | None]:
+    """Hold a partial fence across chunks. After a possible protocol, wait for validated prose."""
+    if pending is None:
+        return "", None
+    text = pending + delta
+    marker = re.search(r"\{|`{3}|~{3}|(?P<partial>`{1,2}|~{1,2})\Z", text)
+    if not marker:
+        return text, ""
+    return text[:marker.start()], marker["partial"]
 
 
 def narrative_prose(reply: str) -> str:
+    if "branch_proposals" not in reply.lower():
+        return reply
     text, removed = _LEGACY_PROPOSALS.subn("", reply)
+    # Decode one envelope at a time so braces inside quoted values and trailing prose survive.
+    parts = []
+    offset = cursor = 0
+    decoder = json.JSONDecoder()
+    while match := _JSON_START.search(text, cursor):
+        start = match.start()
+        try:
+            obj, cursor = decoder.raw_decode(text, start)
+        except (ValueError, RecursionError):
+            if not _PROPOSAL_OBJECT.match(text, start):
+                cursor = match.end()
+                continue
+            fence = _JSON_FENCE.search(text, offset, start)
+            end = re.compile(r"^[ \t]*" + fence["fence"] + r"[ \t]*\r?$", re.M).search(text, start) if fence else None
+            parts.append(text[offset:fence.start() if fence else start])
+            offset = cursor = end.end() if end else len(text)
+            continue
+        if not any(key.lower() == "branch_proposals" for key in obj):
+            continue
+        fence = _JSON_FENCE.search(text, offset, start)
+        if fence:
+            start = fence.start()
+            if end := re.compile(r"\s*" + fence["fence"]).match(text, cursor):
+                cursor = end.end()
+        parts.append(text[offset:start])
+        offset = cursor
+    if parts:
+        return "".join([*parts, text[offset:]]).strip()
     return text.strip() if removed else text
 
 

@@ -32,6 +32,34 @@ def setup(tmp_path):
     db.close_connection()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("creative", [False, True])
+async def test_branch_protocol_is_absent_from_drafts_commits_and_replay(setup, creative):
+    db, repo, source, jobs = setup
+    turn = repo.commit_turn(source, "start", "启程", "雾散了。", "fixture")
+    config = dict(mode="story", sources="explicit", temperature=0.85, settings=[]) if creative else None
+    branch = repo.create("1", source["character_id"], "夜渡", creative=config, source_session_id=source["id"],
+                         source_turn_id=turn["id"], source_revision=2)
+    calls = []
+
+    async def complete(request, session, request_id, *, event_sink):
+        calls.append(request_id)
+        for chunks in (["开场\n`", "``branch_", "proposals\n[]\n```"], ['开场{', '"branch_proposals":[]}', '尾声']):
+            await event_sink({"type": "draft_reset"})
+            for text in chunks:
+                await event_sink({"type": "draft_delta", "text": text})
+                draft = jobs.get("1", session["id"], request_id)["draft_text"]
+                assert draft.strip() == ("" if creative else "开场")
+        return '开场{"branch_proposals":[]}尾声', "fixture"
+
+    service = CharacterChatService(db, complete, stream_events=True)
+    for _ in range(2):
+        result = await service.generate("1", branch["id"], revision=1, request_id="same", message="继续")
+        assert result["reply"] == "开场尾声"
+    assert calls == ["same"]
+    assert [t["reply"] for t in repo.turns("1", branch["id"])] == ["开场尾声"]
+
+
 @pytest.mark.parametrize("failure", ["memory", "relationship", "summary", "embeddings", "commit"])
 def test_enrichment_diagnostics_keep_private_details_out_of_temporal(setup, monkeypatch, caplog, failure):
     from services import temporal_chat
