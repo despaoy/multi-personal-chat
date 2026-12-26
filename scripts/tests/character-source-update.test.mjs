@@ -2028,6 +2028,26 @@ test('settings edits are retained when discarding is cancelled, and only explici
   await click(h.renderer, '取消更新'); await unmount(h.renderer);
 });
 
+test('incremental chat reads recheck a restorable ending after source revocation', async () => {
+  const { api } = loader()('src/lib/api.ts');
+  const session = { id: 'room' };
+  const first = { id: 'first', session_id: session.id };
+  const ending = { id: 'last', session_id: session.id, replaces_turn_id: 'old', can_restore_reply: true };
+  const revoked = { ...ending, can_restore_reply: false };
+  const cursors = [];
+  api.request = async path => {
+    const cursor = new URL(path, 'http://test').searchParams.get('after_turn');
+    cursors.push(cursor);
+    return { session, after_turn: cursor, turns: cursor === ending.id ? [] : [revoked] };
+  };
+  const read = turns => api.getCharacterChat(session.id, undefined, undefined, turns);
+  const refreshed = await read([first, ending]);
+  assert.deepEqual(refreshed.turns, [first, revoked]);
+  assert.equal((await read(refreshed.turns)).turns, refreshed.turns);
+  assert.deepEqual((await read([ending])).turns, [revoked]);
+  assert.deepEqual(cursors, ['first', 'last', null]);
+});
+
 test('client sends only identity, choices and exact preview id, never server-generated body', async () => {
   const { api } = loader().call(null, 'src/lib/api.ts'); const requests = [];
   api.request = async (path, options) => { requests.push({ path, body: JSON.parse(options.body) }); return {}; };

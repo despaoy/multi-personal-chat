@@ -627,7 +627,10 @@ class ApiClient {
   async getCharacterChat(id: string, signal?: AbortSignal, waitForEnrichment?: number, previous?: CharacterChatTurn[]) {
     const query = new URLSearchParams({ include_turn_states: 'false' });
     if (waitForEnrichment !== undefined) query.set('wait_for_enrichment', String(waitForEnrichment));
-    const last = previous?.at(-1);
+    // Revocation can invalidate the previous reply without changing this turn's ID.
+    const ending = previous?.at(-1);
+    const prefix = ending?.can_restore_reply && ending.session_id === id ? previous?.slice(0, -1) : previous;
+    const last = prefix?.at(-1);
     if (last?.session_id === id) query.set('after_turn', last.id);
     const response = await this.request<{
       session: CharacterChatSession;
@@ -640,10 +643,10 @@ class ApiClient {
     }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
     const { after_turn, ...snapshot } = response;
     if (after_turn) {
-      if (!previous || last?.session_id !== id || last.id !== after_turn || snapshot.session.id !== id) {
+      if (!prefix || last?.session_id !== id || last.id !== after_turn || snapshot.session.id !== id) {
         throw new Error('会话已变化，请刷新后重试');
       }
-      snapshot.turns = snapshot.turns.length ? previous.concat(snapshot.turns) : previous;
+      snapshot.turns = snapshot.turns.length ? prefix.concat(snapshot.turns) : prefix;
     }
     return snapshot;
   }
