@@ -454,13 +454,33 @@ function ChatWorkspace() {
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
   const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
 
+  async function saveCreativeDraft<T>(base: CharacterChatSession, save: Promise<T>): Promise<T> {
+    try {
+      return await save;
+    } catch (error) {
+      if (!(error instanceof ApiRequestError) || error.status !== 409 || (!replyDraft && !creativeDraft)) throw error;
+      // Drafts pause polling. A summary can still advance the revision while the editor is open.
+      const latest = await api.getCharacterChat(base.id, undefined, undefined, turns);
+      if (activeChat.current?.sessionId !== base.id || latest.session.revision <= base.revision) throw error;
+      applySnapshot(latest);
+      if (creativeDraft) {
+        if (!snapshot?.enrichment_pending || latest.enrichment_pending || latest.session.revision !== base.revision + 1 ||
+            latest.turns.at(-1)?.id !== turns.at(-1)?.id ||
+            JSON.stringify(latest.session.state.creative) !== JSON.stringify(base.state.creative)) throw error;
+        setCreativeDraft({ ...creativeDraft, revision: latest.session.revision });
+      }
+      if (replyDraft && replyDraft.turnId !== latest.turns.at(-1)?.id) throw error;
+      throw new Error('会话已更新，草稿已保留。请核对最新内容后再保存。');
+    }
+  }
+
   async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
     if (!ending || !session || working || editing || generating) return;
     const payload = JSON.stringify([session.id, ending.id, session.revision, change]);
     if (pendingReply.current?.payload !== payload) pendingReply.current = { payload, id: createClientId() };
-    await api.reviseCharacterReply(session.id, ending.id, {
+    await saveCreativeDraft(session, api.reviseCharacterReply(session.id, ending.id, {
       revision: session.revision, request_id: pendingReply.current.id, ...change,
-    });
+    }));
     pendingReply.current = null;
     setReplyDraft(undefined);
     try {
@@ -894,7 +914,8 @@ function ChatWorkspace() {
             event.preventDefault();
             if (!creativeDraft || !canSaveSettings) return;
             void run(async () => {
-              const saved = await api.updateCreativeSettings(session.id, creativeDraft.revision, creativeDraft.config);
+              const saved = await saveCreativeDraft(session,
+                api.updateCreativeSettings(session.id, creativeDraft.revision, creativeDraft.config));
               setCreativeDraft(undefined);
               await refreshSettings(saved, '创作设置');
             });

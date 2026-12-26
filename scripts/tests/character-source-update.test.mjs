@@ -789,6 +789,43 @@ for (const kind of ['story', 'discussion', 'settings']) test(`a delayed summary 
   }
 });
 
+for (const settings of [true, false]) test(`summary completion keeps the ${settings ? 'settings' : 'reply'} draft for explicit retry`, async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', mode: 'branch', revision: 4,
+    baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const turn = { id: 'old', input_kind: 'story', message: '描写茶馆', reply: '雨声。' };
+  const writes = [];
+  const save = async revision => { writes.push(revision); throw new ErrorClass(409); };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session: { ...session, revision: writes.length ? 5 : 4 }, turns: [turn],
+      enrichment_pending: !writes.length }),
+    reviseCharacterReply: (_, __, body) => save(body.revision),
+    updateCreativeSettings: (_, revision) => save(revision),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    if (!settings) await click(renderer, '编辑回复');
+    const editor = () => renderer.root.findByProps(settings ? { type: 'range' } : { id: 'creative-reply' });
+    await change(editor(), settings ? '1.2' : '茶香。');
+    const submit = () => act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes(settings ? '保存创作设置' : '保存回复')).props.onSubmit({ preventDefault() {} }));
+    await submit();
+    assert.deepEqual(writes, [4]);
+    assert.equal(editor().props.value, settings ? 1.2 : '茶香。');
+    await submit();
+    assert.deepEqual(writes, [4, 5]);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('creative revisions preserve the next draft, retry safely and follow the current input kind', async () => {
   const previous = globalThis.window;
   const originalEvents = globalThis.EventSource;
