@@ -20,8 +20,7 @@ def focus_dialogue(request, messages):
         return messages
     if sum(len(m["content"]) for m in messages[:-1] if m["role"] == "user") < _MIN_USER_HISTORY_CHARS:
         return messages
-    history = request.complete_history or request.history
-    if sum(m["role"] == "user" for m in history) != sum(m["role"] == "user" for m in messages[:-1]):
+    if len(request.dialogue_focus) != sum(m["role"] == "user" for m in messages[:-1]):
         return messages
     terms = sorted({question[i:i + size].casefold() for size in (2, 3, 4)
                     for i in range(len(question) - size + 1) if question[i:i + size].isalnum()})
@@ -29,11 +28,13 @@ def focus_dialogue(request, messages):
         return messages
     frequency = Counter()
     candidates = []
-    dates = iter(request.dialogue_dates)
+    metadata = iter(request.dialogue_focus)
     for index, (user, reply) in enumerate(zip(messages, messages[1:])):
         if user["role"] != "user":
             continue
-        date = next(dates, None)
+        eligible, date = next(metadata)
+        if not eligible:
+            continue
         if reply["role"] != "assistant" or not all(memory_write_allowed(m["content"]) for m in (user, reply)):
             continue
         content = user["content"]

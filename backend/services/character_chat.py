@@ -17,7 +17,7 @@ from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
-from inference.creative_task import CreativeTask
+from inference.creative_task import CreativeTask, plot_line
 from inference.generation_options import read_generation_options
 from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
 from infra.environment import read_positive_float
@@ -448,7 +448,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=examples, creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
-        dialogue_dates=tuple(dates.get(t["id"]) for t in retained if t["id"] not in non_restorable) if dates else (),
+        dialogue_focus=tuple(
+            (plot_line(t, "user"), dates.get(t["id"])) for t in retained if t["id"] not in non_restorable
+        ),
         review_citations_against_question=bool(session.get("source_corpus_id")) and not prose,
         creative_task=task,
         temperature=creative["temperature"] if prose else 0.7,

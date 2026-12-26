@@ -213,8 +213,8 @@ class GenerationRequest:
     focus_long_dialogue: bool = False
     # (turns back from the end of the untrimmed transcript, premise introduced there)
     branch_openings: tuple[tuple[int, str], ...] = field(default=(), repr=False)
-    # One date per admitted user turn, in full history order, when dates are displayed.
-    dialogue_dates: tuple[str | None, ...] = field(default=(), repr=False)
+    # Eligibility and optional date for each user message in the complete history.
+    dialogue_focus: tuple[tuple[bool, str | None], ...] = field(default=(), repr=False)
     # Only the server-side story editor can choose reference-only retrieval.
     creative_task: CreativeTask | None = None
 

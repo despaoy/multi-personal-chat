@@ -119,6 +119,31 @@ def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story)
     assert "纸月岛" not in question
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_full_long_story_only_highlights_in_story_player_lines(branch, kind):
+    _, session = branch
+    session["source_corpus_id"] = None
+    # A manual relationship edit keeps the opening in the reference block, allowing long-dialogue focus.
+    session["state"]["relationship"].update(origin="user", summary="故友")
+    inputs = [
+        ("story", "黄铜钥匙交给了小兰。"),
+        ("story", "青瓷茶杯交给了小满。"),
+        ("author", "不要写以下废案。黄铜钥匙交给了小雨。"),
+        ("discussion", "讨论另一种可能。青瓷茶杯交给了阿诺。"),
+        ("source", "查证原作。黄铜钥匙交给了黄鹂。"),
+        *[("story", "远处的松林还没有起风。" * 500)] * 27,
+    ]
+    turns = [dict(id=str(i), session_id=session["id"], input_kind=task, message=message, reply="风停了。")
+             for i, (task, message) in enumerate(inputs)]
+    request = prepare_request(session, turns, "黄铜钥匙和青瓷茶杯交给了谁？", input_kind=kind, branch_edits={"summary"})
+    plan = build_generation_request(replace(request, context_window_tokens=1_000_000, max_tokens=1024))
+    current = plan.messages[-1]["content"]
+    assert any("不要写以下废案" in item["content"] for item in plan.messages[:-1])
+    if kind != "source":
+        assert "黄铜钥匙交给了小兰。" in current and "青瓷茶杯交给了小满。" in current
+    assert not any(name in current for name in ("小雨", "阿诺", "黄鹂"))
+
+
 @pytest.mark.parametrize(("fact", "later", "question"), [
     ("阿明把青铜钥匙交给了青竹。", "青铜钥匙真好看。", "青铜钥匙在谁手里？"),
     ("小舟不知道身世。", "明天准备告诉小舟他的身世。", "小舟知道身世吗？"),
