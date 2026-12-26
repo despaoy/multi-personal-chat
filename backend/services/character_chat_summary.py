@@ -313,6 +313,27 @@ def _naming_terms(question):
     return terms
 
 
+def _name_history_matcher(question):
+    """Require an explicit subject and time or change cue before pairing names."""
+    match = re.match(
+        r"(?:请问[，, ]*)?([\u4e00-\u9fff]{2,10}?)(?:入会|注册|加入|刚进|当天|那天|昨天|今天|最初|最早|"
+        r"原先|以前|改名|改回|这次|上次|上赛季|新赛季)", question.strip(),
+    )
+    if not match or not re.search(r"叫什么|什么名|名字|曾用名|改叫|改名", question):
+        return None
+    # Do not infer the owner from a shared noun or a name in another clause.
+    name = re.compile(
+        rf"(?:^|[，,；;])(?:昨天|今天|后来)?{match[1]}"
+        r"(?:刚进[^，,。]{1,6}时|昨天|今天|现在|以前|原先|这次|上赛季|注册时)?(?:一直|又|曾|还)?"
+        r"(?:叫(?!醒|住|喊|来|走|了)|给自己取名|取名|改名|改叫|(?:把名字)?改[回成]|(?:的名字|曾用名)是)",
+    )
+
+    def matches(line):
+        return bool(name.search(line)) and memory_evidence_allowed(line)
+
+    return matches
+
+
 def _recover_statements(
     question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest=None, subject=None, *, first=False,
     creative=False,
@@ -368,6 +389,8 @@ def _recover_statements(
         return max(map(phrase_score, re.split(r"[，,。；;！？\n]", line)))
 
     best_rank = 0
+    name_match = _name_history_matcher(question_text) if rank_history else None
+    name_origin = None
     outcome = creative and not (oldest_first or subject) and re.search(
         r"实际|最终|最后|后来|正式|完工|[时后](?:谁|由|在|用|的)", query,
     ) and not re.search(r"原定|最初|原来|最早|起初|本来", query)
@@ -408,6 +431,12 @@ def _recover_statements(
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
         if rank_history:
+            if name_origin and turn["session_id"] == name_origin and index < omitted:
+                previous = _matching_quotes(turn, eligible, name_match, dates, None)
+                if previous and previous != recovered:
+                    previous[0]["_distance"] = 2 * distance
+                    recovered.extend(previous)
+                    name_origin = None
             # A single sentence cannot outrank its complete message. Avoid
             # splitting older turns that cannot improve on the current choice.
             if all(historical_score(text) <= best_rank for text in matches):
@@ -416,6 +445,8 @@ def _recover_statements(
             if quotes and (rank := historical_score(quotes[0]["quote"])) > best_rank:
                 best_rank = rank
                 recovered = with_outcome(quotes, turn, distance) if index < omitted else []
+                pair_name = name_match and len(recovered) == 1 and name_match(quotes[0]["quote"])
+                name_origin = turn["session_id"] if pair_name else None
             continue
         if event and not any(relevant(text, visible=index >= omitted) for text in matches):
             # Keep “also knows” beside the earlier fact. Otherwise the older quote

@@ -169,6 +169,37 @@ def test_trimmed_story_distinguishes_historical_details_from_latest_state(long_s
     assert (older in current) != (newer in current)
 
 
+@pytest.mark.parametrize("case", [
+    "same", "other", "ordinary", "excluded", "opt_out", "parent", "discussion", "source", "author",
+])
+def test_name_history_requires_same_subject_and_visible_story(long_story, case):
+    session, turns = long_story
+    before = "玩家原先叫海盐，后来改叫薄荷。"
+    after = "昨天玩家又把名字改回了原名。"
+    if case == "other":
+        before = "玩家的猫原先叫海盐。"
+    turns[0].update(message=before, reply="好。")
+    turns[1].update(message=after, reply="好。", input_kind="story")
+    if case in {"discussion", "source", "author"}:
+        turns[0]["input_kind"] = case
+    elif case == "parent":
+        turns[0]["session_id"] = "different"
+    elif case == "opt_out":
+        turns[0]["reply"] = "不要记住这件事。"
+    elif case == "excluded":
+        session["state"]["summary_excluded_turn_ids"] = [turns[0]["id"]]
+    question = "玩家叫什么名字？" if case == "ordinary" else "玩家昨天改回了什么名字？"
+    request = prepare_request(session, turns, question)
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    if case == "ordinary":
+        assert (before in current) != (after in current)
+        return
+    assert after in current
+    assert (before in current) == (case == "same")
+    if case == "same":
+        assert current.index(before) < current.index(after)
+
+
 @pytest.mark.parametrize("placement", ["sentence", "reply", "later_reply", "next", "discussion", "source", "author",
                                        "excluded", "gap", "different_session", "opt_out", "rejected", "unrelated"])
 def test_actual_outcome_only_uses_an_adjacent_authorized_change(long_story, placement):
