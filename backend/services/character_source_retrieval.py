@@ -75,10 +75,30 @@ def _cited_source_passages(corpus, passage_id):
     return expand_source_context(documents, corpus)
 
 
+def _prefer_chapter_opening(passages, corpus, question):
+    """A repeated scene in another chapter must not crowd out the requested opening."""
+    match = re.match(
+        r'\s*(?:请问[，,]?\s*)?(?:在\s*)?《([^《》]+)》\s*的?\s*(?:开篇|开头)(?!之后|以后|以外|除外|曲)',
+        question,
+    )
+    if not match or question.count('《') != 1:
+        return passages
+    titles = {match[1], match[1] + '.txt'}
+    sources = [s['id'] for s in corpus['sources'] if s['title'] in titles]
+    if len(sources) != 1:
+        return passages
+    for i, item in enumerate(passages):
+        if item['source_id'] == sources[0] and item['line_start'] == 1:
+            return [item, *passages[:i], *passages[i + 1:]]
+    return passages
+
+
 def _source_passages(ranked, verified, corpus, prior_passage_id, question, *, allow_lookup=False):
     passages = expand_source_context(ranked, corpus)
-    if not prior_passage_id or not passages:
+    if not passages:
         return passages
+    if not prior_passage_id:
+        return _prefer_chapter_opening(passages, corpus, question) if allow_lookup else passages
     directions = followup_directions(question)
     candidates = passages
     if directions or not any(item['id'] == prior_passage_id for item in passages):

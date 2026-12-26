@@ -238,6 +238,33 @@ def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage
         db.close_connection()
 
 
+def test_opening_priority_only_reorders_selected_passages_of_one_named_chapter():
+    sources = [{"id": str(i), "title": title, "content": "相同的回忆。"}
+               for i, title in enumerate(["序章", "夜航.txt", "归途"])]
+    corpus = {"sources": sources}
+    ranked = [dict(s, source_id=s["id"], line_start=1, line_end=1) for s in sources]
+
+    def select(question, *, prior=None, lookup=True, rows=ranked):
+        return _source_passages(rows, ranked, corpus, prior, question, allow_lookup=lookup)
+
+    query = "《夜航》开篇，谁提起了回忆？"
+    expected = [ranked[1], ranked[0], ranked[2]]
+    assert select(query) == select("请问，在《夜航》的开头写了什么？") == expected
+    assert select(query, lookup=False) == ranked
+    assert select(query, prior="2") == [ranked[2], *ranked[:2]]
+    assert select(query, rows=ranked[::2]) == ranked[::2]
+    assert select("《夜航》中谁提起了回忆？") == ranked
+    assert select("《夜航》开篇和《归途》一样吗？") == ranked
+    assert select("不要看《夜航》开篇。") == ranked
+    assert select("《夜航》开篇之后发生了什么？") == ranked
+    sources[1]["content"] = "前文。\n\n相同的回忆。"
+    later = [ranked[0], dict(ranked[1], line_start=3, line_end=3), ranked[2]]
+    assert select(query, rows=later) == later
+    sources[1]["content"] = ranked[1]["content"]
+    sources.append({"id": "other", "title": "夜航", "content": "另一版。"})
+    assert select(query) == ranked
+
+
 def test_adjacent_followup_protects_only_verified_neighbors_of_the_expanded_citation():
     lines = ['雾' * 1480, '别来找我。', '灯' * 350 + '随即离去。']
     corpus = {'id': 'v1', 'sources': [{'id': name, 'content': '\n'.join(lines)} for name in ('scene', 'other')]}
