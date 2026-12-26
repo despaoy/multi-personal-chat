@@ -1140,7 +1140,8 @@ function ChatWorkspace() {
                 : current);
             }, setMessageError)}>重试后台整理</Button>
           </div>}
-          {generation && previousAttempt === undefined && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
+          {snapshot.generation_queued && !watchedRequest && <p role="status" className="rounded-lg border p-3">正在排队，开始生成后会自动更新。</p>}
+          {!snapshot.generation_queued && generation && previousAttempt === undefined && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
             <p>{generation.status === 'running'
               ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
               : `${failure || '上次生成未完成。'}可恢复原消息后重试。`}</p>

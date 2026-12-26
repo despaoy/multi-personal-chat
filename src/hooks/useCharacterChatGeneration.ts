@@ -27,8 +27,13 @@ export function generationFailure(code?: string | null) {
   return code && generationErrors[code];
 }
 
-function stoppedAttempt({ generation }: CharacterChatSnapshot, body: SendCharacterChatMessage, previousAttempt?: number) {
-  return generation?.request_id === body.request_id && generation.status !== 'running' && generation.attempt !== previousAttempt
+function generationPending(snapshot?: CharacterChatSnapshot) {
+  return snapshot?.generation_queued || snapshot?.generation?.status === 'running';
+}
+
+function stoppedAttempt(snapshot: CharacterChatSnapshot, body: SendCharacterChatMessage, previousAttempt?: number) {
+  const { generation } = snapshot;
+  return !generationPending(snapshot) && generation?.request_id === body.request_id && generation.attempt !== previousAttempt
     ? generation : undefined;
 }
 
@@ -67,7 +72,7 @@ export function useCharacterChatGeneration(
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const sessionId = snapshot?.session.id;
   const generation = snapshot?.generation;
-  const generationStatus = generation?.status;
+  const pendingGeneration = generationPending(snapshot);
   const enrichmentPending = snapshot?.enrichment_pending;
   const previous = snapshot?.turns?.length ? snapshot.turns : undefined;
 
@@ -78,7 +83,7 @@ export function useCharacterChatGeneration(
   const editMissing = !!editing && (creative ? latest?.id !== editing : !snapshot?.turns.some(turn => turn.id === editing));
   const unchangedQuestion = !!editing && !!latest && !ending && draft.trim() === latest.message.trim();
   const canSend = !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
-    && generationStatus !== 'running' && (!enrichmentPending || !!creative || !!editing);
+    && !pendingGeneration && (!enrichmentPending || !!creative || !!editing);
 
   const resetDraft = useCallback((message = '', turnId?: string, inputKind: CreativeInputKind = 'story') => {
     setRecovery(null);
@@ -189,9 +194,9 @@ export function useCharacterChatGeneration(
     : generation?.status === 'running' ? generation.request_id : undefined;
 
   const recovering = recovery?.sessionId === sessionId ? recovery : null;
-  const generating = generationStatus === 'running' || !!recovering;
+  const generating = pendingGeneration || !!recovering;
   const polling = !!sessionId && (generating || !!enrichmentPending) && !paused;
-  const waitingRevision = enrichmentPending && !recovering && generationStatus !== 'running'
+  const waitingRevision = enrichmentPending && !generating
     ? snapshot.session.revision : undefined;
   useEffect(() => {
     if (!polling) return;
@@ -210,7 +215,7 @@ export function useCharacterChatGeneration(
           setRecovery(null);
           return;
         }
-        if (!recovering && response.generation?.status !== 'running' && !response.enrichment_pending) return;
+        if (!recovering && !generationPending(response) && !response.enrichment_pending) return;
         if (waitingRevision !== undefined && response.enrichment_pending) {
           timer = setTimeout(poll, 500);
           return;

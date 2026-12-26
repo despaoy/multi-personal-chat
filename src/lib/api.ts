@@ -639,6 +639,7 @@ class ApiClient {
       enrichment_retryable: boolean;
       creative_summary?: { status: 'disabled' | 'local_only' | 'ready' | 'unavailable'; pending_turns: number };
       generation: import('./api-contracts').CharacterChatGeneration | null;
+      generation_queued?: boolean;
       after_turn?: string;
     }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
     const { after_turn, ...snapshot } = response;

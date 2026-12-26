@@ -13,6 +13,13 @@ class CharacterChatTasks:
         self.pending = {}
         self.closed = False
 
+    def has_pending(self, owner, session_id, revision):
+        """Check application-owned work on its event loop, including pre-lease waits."""
+        return any(
+            key[:2] == (owner, session_id) and payload["revision"] == revision and not task.done()
+            for key, (payload, task) in self.pending.items()
+        )
+
     async def run(self, key, identity, factory):
         if self.closed:
             raise InferenceQueueFull("chat task owner is closed")

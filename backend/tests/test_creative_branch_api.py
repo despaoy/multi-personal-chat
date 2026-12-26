@@ -232,17 +232,33 @@ async def test_inflight_generation_distinguishes_discussion_from_story(creative_
     client.app.dependency_overrides[service] = lambda: CharacterChatService(repo.database, complete)
     body = dict(revision=1, request_id="same", message="她把灯熄了？")
     discussion = {**body, "input_kind": "discussion"}
-    url = f"/api/character-chats/{session['id']}/messages"
+    base = f"/api/character-chats/{session['id']}"
+    url = base + "/messages"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="https://isolated") as http:
+        async def while_running(*args):
+            snapshot = (await http.get(base)).json()
+            assert snapshot["generation"]["status"] == "running"
+            assert "generation_queued" not in snapshot
+            return complete.return_value
+
+        complete.side_effect = while_running
         active = asyncio.create_task(http.post(url, json=body))
         try:
             await asyncio.wait_for(started.wait(), 3)
+            queued = (await http.get(base, params={"include_turn_states": False})).json()
+            assert queued["generation_queued"] and queued["generation"] is None
+            assert body["message"] not in str(queued)
+            tasks = client.app.state.runtime_container.character_chat_tasks
+            assert not tasks.has_pending("2", session["id"], 1)
+            assert not tasks.has_pending("1", session["id"], 2)
+            assert not tasks.has_pending("1", "other", 1)
             conflict = await asyncio.wait_for(http.post(url, json=discussion), 3)
             assert conflict.status_code == 409
         finally:
             release.set()
             response = await active
         assert response.status_code == 200 and response.json()["input_kind"] == "story"
+        assert "generation_queued" not in (await http.get(base)).json()
         assert (await http.post(url, json=discussion)).status_code == 409
         followup = {**discussion, "revision": 2, "request_id": "next"}
         rejected = await http.post(url, json={**followup, "input_kind": "source"})

@@ -644,6 +644,44 @@ test('manual refresh reconciles restored edits without resending or losing the n
   }
 });
 
+test('reloading a queued retry hides stale failure and polls through admission without resending', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  const queued = { session, turns: [], generation_queued: true,
+    generation: { status: 'failed', request_id: 'retry', body: { message: '红茶' } } };
+  const responses = [queued, queued, { session, turns: [], generation: { status: 'running', lease_until: 100 } },
+    { session: { ...session, revision: 5 }, turns: [{ id: 'new', message: '红茶', reply: '茶已泡好' }] }];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    getCharacterChat: async () => responses.shift(),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    const send = () => buttons(renderer).find(button => text(button) === '发送');
+    await change(input(), '下一句');
+    assert.match(text(renderer.root), /正在排队/);
+    assert.doesNotMatch(text(renderer.root), /恢复到输入框|上次生成未完成/);
+    assert.equal(send().props.disabled, true);
+    for (const delay of [1500, 3000]) await act(async () => t.mock.timers.tick(delay));
+    assert.match(text(renderer.root), /正在等待正式回复/);
+    await act(async () => t.mock.timers.tick(3000));
+    assert.match(text(renderer.root), /茶已泡好/);
+    assert.equal(input().props.value, '下一句');
+    assert.equal(send().props.disabled, false);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('chat retains the draft but only reuses a request while polling confirms the same revision', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const initial = { session: { id: 'room', revision: 4 }, turns: [] };

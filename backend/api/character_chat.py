@@ -302,7 +302,16 @@ async def get_session(
             if await request.is_disconnected():
                 return
             await asyncio.sleep(0.35)
-    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states, after_turn, request.app)
+    result = await asyncio.to_thread(
+        _session_snapshot, repo, owner, session_id, include_turn_states, after_turn, request.app,
+    )
+    # The queue wait precedes the database lease, so the last failed attempt can still be visible.
+    container = getattr(request.app.state, "runtime_container", None)
+    tasks = container.character_chat_tasks if container else None
+    running = result["generation"] and result["generation"]["status"] == "running"
+    if tasks and not running and tasks.has_pending(owner, session_id, result["session"]["revision"]):
+        result["generation_queued"] = True
+    return result
 
 
 def _summary_options(app, repo, session, turns=None):
