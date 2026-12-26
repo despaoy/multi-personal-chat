@@ -15,7 +15,7 @@ export function GenerationDraft({ sessionId, requestId }: { sessionId: string; r
         if (value.request_id !== requestId || typeof value.status !== 'string') return;
         if (value.status === 'running') {
           setText(typeof value.draft_text === 'string' ? value.draft_text : '');
-          setStatus(value.draft_text ? '以下为尚未保存的草稿' : '正在等待回复草稿…');
+          setStatus(value.draft_text ? '以下为生成中的草稿，以最终回复为准' : '正在生成，完成后将显示回复…');
         } else {
           source.close();
           setText('');
