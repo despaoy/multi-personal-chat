@@ -115,6 +115,34 @@ def test_nested_branch_openings_precede_their_own_turns_and_survive_trimming(tmp
         db.close_connection()
 
 
+@pytest.mark.parametrize("anchor", ["before", "discussion", "source"])
+def test_creative_relationship_order_does_not_depend_on_visible_dialogue(tmp_path, anchor):
+    db = SQLiteDB(tmp_path / "creative-relationship.db")
+    try:
+        repo = CharacterChatRepository(db)
+        role = repo.characters.create("1", CharacterSettings(name="迟禾", persona="谨慎", greeting="你好"))
+        parent = repo.create("1", role["id"], "旧城", hypothesis="双方是陌生人。",
+                             creative=dict(mode="story", sources="explicit", temperature=0.85, settings=[]))
+        if anchor == "before":
+            parent = repo.update_relationship("1", parent["id"], parent["revision"], "close", "已经结婚。")
+            turn = repo.commit_turn(parent, "first", "开窗", "好", "fixture")
+        else:
+            turn = repo.commit_turn(parent, "first", "蓝色手套", "银色徽章", "fixture", input_kind=anchor)
+            repo.update_relationship("1", parent["id"], parent["revision"] + 1, "close", "已经结婚。")
+        child = repo.create("1", role["id"], "子分支", source_session_id=parent["id"],
+                            source_revision=repo.current_revision("1", parent["id"]),
+                            source_turn_id=turn["id"], hypothesis="天气转晴。")
+        packet = prepare_request(child, [], "我们什么关系？", input_kind="story")
+        context = json.loads(packet.character_context.conversation_reference_context)
+        premise = context["branch_hypothesis"]
+        assert premise.index("陌生人") < premise.index("已经结婚") < premise.index("天气转晴")
+        assert "分支前的关系背景" not in context["relationship"]
+        messages = str(build_generation_request(packet).messages)
+        assert "蓝色手套" not in messages and "银色徽章" not in messages
+    finally:
+        db.close_connection()
+
+
 def test_branch_prompt_orders_manual_change_before_child_premise(tmp_path):
     db = SQLiteDB(tmp_path / "branch-relationship.db")
     try:
