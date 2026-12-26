@@ -241,11 +241,13 @@ async def test_trimmed_scene_selection_only_sees_scenes_from_the_story(long_stor
     async def generate(*, messages, **kwargs):
         if kwargs.get("stream") is False:
             candidates.extend(json.loads(messages[-1]["content"]))
-            return "0"
+            return str(next(item["id"] for item in candidates if "神社" in item["quote"]))
         return "回复"
 
-    await generate_character_response(request, generate)
+    result = await generate_character_response(request, generate)
     if kind == "story":
+        current = result.plan.messages[-1]["content"]
+        assert current.index("</conversation_reference>") < current.index("你我仍在神社") < current.index("<user_query>")
         quotes = [item["quote"] for item in candidates]
         assert "第一章开始，你我仍在神社。" in quotes
         assert not any(word in quote for quote in quotes for word in ("纸月岛", "雾港", "白塔"))

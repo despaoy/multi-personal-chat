@@ -607,12 +607,20 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
             selected = quotes[-count:] if chronological else quotes[:count]
             evidence = dialogue_evidence_block(json.dumps(selected, ensure_ascii=False))
             content = current["content"]
-            if any("剧情事件" in quote for quote in selected):
+            events = any("剧情事件" in quote for quote in selected)
+            scene = request.creative_prose and any("scene" in quote for quote in selected)
+            if events:
                 evidence += (
                     "\n剧情事件按发生顺序排列，摘要只概括部分经过。结合后续剧情，以最后发生的变化为准，直接回答所问的事实，不复述第一人称原话或补写经过。"
                     "物品交接以最后实际接收者为准。问谁知情时列全有依据的人，包括实际告知者和听到的人。"
                 )
-                # Keep the chronological event sequence after the partial summaries.
+            if scene:
+                evidence += (
+                    "\n请根据标注 scene 的原话核对两人的位置。开场地点和物品所在地点不能代替两人后来实际抵达的地点。"
+                    "只有之后已发生的移动或更正能再次改变位置。"
+                )
+            if events or scene:
+                # Show plot changes after the opening premise and partial summaries.
                 prefix, marker, query = content.partition("<user_query>")
                 content = prefix + evidence + "\n\n" + marker + query
             else:
