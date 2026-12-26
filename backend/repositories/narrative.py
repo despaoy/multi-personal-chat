@@ -13,11 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field
 # Earlier models appended a private protocol, sometimes with more prose after it.
 # A closing Markdown fence can be longer, but must use the same character.
 _FENCE = r"(?P<fence>(?P<mark>(?<!`)`|(?<!~)~)(?P=mark){2,})"
-_LEGACY_PROPOSALS = re.compile(
-    _FENCE + r"\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)(?P=mark)*[ \t]*\r?$|\Z)",
+_QUOTE_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)+", re.M)
+_OBJECT_OR_PROPOSALS = re.compile(
+    r'\{\s*"|' + _FENCE + r"\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)(?P=mark)*[ \t]*\r?$|\Z)",
     re.I | re.M | re.S,
 )
-_JSON_START = re.compile(r'\{\s*"')
 _JSON_FIELD = re.compile(r'\s*("(?:[^"\\]|\\.)*")\s*:\s*')
 _JSON_COMMA = re.compile(r"\s*,")
 _JSON_FENCE = re.compile(_FENCE + r"[ \t]*(?:json)?\s*$", re.I)
@@ -53,36 +53,43 @@ def _truncated_proposals(text, start, decoder):
 def narrative_prose(reply: str) -> str:
     if "branch_proposals" not in reply.lower() and r"\u" not in reply:
         return reply
-    text, removed = _LEGACY_PROPOSALS.subn("", reply)
-    # Decode one envelope at a time so braces inside quoted values and trailing prose survive.
+    # Mask Markdown quote prefixes without changing offsets. Always emit original prose.
+    text = _QUOTE_PREFIX.sub(lambda m: " " * len(m[0]), reply)
     parts = []
     offset = cursor = 0
     decoder = json.JSONDecoder()
-    while match := _JSON_START.search(text, cursor):
+    # Decode whole objects before scanning for fences inside their string values.
+    while match := _OBJECT_OR_PROPOSALS.search(text, cursor):
         start = match.start()
-        try:
-            obj, cursor = decoder.raw_decode(text, start)
-        except (ValueError, RecursionError):
-            if not _truncated_proposals(text, start, decoder):
-                cursor = match.end()
-                continue
+        if match["fence"]:
+            cursor = match.end()
+        else:
+            try:
+                obj, cursor = decoder.raw_decode(text, start)
+            except (ValueError, RecursionError):
+                if not _truncated_proposals(text, start, decoder):
+                    cursor = match.end()
+                    continue
+                cursor = None
+            else:
+                if not any(key.lower() == "branch_proposals" for key in obj):
+                    continue
             fence = _JSON_FENCE.search(text, offset, start)
-            end = re.compile(r"^[ \t]*" + fence["fence"] + r"+[ \t]*\r?$", re.M).search(text, start) if fence else None
-            parts.append(text[offset:fence.start() if fence else start])
-            offset = cursor = end.end() if end else len(text)
-            continue
-        if not any(key.lower() == "branch_proposals" for key in obj):
-            continue
-        fence = _JSON_FENCE.search(text, offset, start)
-        if fence:
-            start = fence.start()
-            if end := re.compile(r"\s*" + fence["fence"] + "+").match(text, cursor):
+            if fence:
+                start = fence.start()
+            if cursor is None:
+                end = re.compile(r"^[ \t]*" + fence["fence"] + r"+[ \t]*\r?$", re.M).search(text, match.end()) if fence else None
+                cursor = end.end() if end else len(text)
+            elif fence and (end := re.compile(r"\s*" + fence["fence"] + "+").match(text, cursor)):
                 cursor = end.end()
-        parts.append(text[offset:start])
+        line = text.rfind("\n", offset, start) + 1
+        if line >= offset and _QUOTE_PREFIX.fullmatch(reply, line, start):
+            start = line
+        parts.append(reply[offset:start])
         offset = cursor
     if parts:
-        return "".join([*parts, text[offset:]]).strip()
-    return text.strip() if removed else text
+        return "".join([*parts, reply[offset:]]).strip()
+    return reply
 
 
 class NarrativeError(Exception):

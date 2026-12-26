@@ -35,6 +35,10 @@ def setup(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("creative", [False, True])
 @pytest.mark.parametrize(("output", "expected"), [
+    ('开场\n> ```json\n> {\n>   "branch_proposals": [{"object":"内部记录"}]\n> }\n> ```\n尾声', "开场\n\n尾声"),
+    ('开场\n> > ~~~branch_proposals\n> > []\n> > ~~~~\n尾声', "开场\n\n尾声"),
+    ('开场\n> ```json\n> {\n> "branch_proposals":[\n> ```\n尾声', "开场\n\n尾声"),
+    ('开场\n{"线索":"```branch_proposals","页码":1}\n尾声', '开场\n{"线索":"```branch_proposals","页码":1}\n尾声'),
     ('开场{"branch_proposals":[]}尾声', "开场尾声"),
     (r'开场{"branch\u005fproposals":[{"subject":"内部数据"}]}尾声', "开场尾声"),
     (r'开场{"version":1,"branch\u005fproposals":[', "开场"),
