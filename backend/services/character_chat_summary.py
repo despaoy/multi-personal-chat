@@ -349,6 +349,39 @@ def _naming_terms(question):
     return terms
 
 
+def _rename_query(question):
+    """Identify the object and the event in a question like 书店装修前叫什么."""
+    match = re.search(r"(?:^|[，,])(?:请问)?([\u4e00-\u9fff]{2,20}?)(?:之)?([前后])的?(?:叫什么|名字是)", question)
+    if not match:
+        return None
+    from jieba.posseg import cut
+
+    verb = next((w.word for w in reversed(list(cut(match[1]))) if w.flag.startswith("v")), None)
+    if not verb:
+        return None
+    subject, _, rest = match[1].rpartition(verb)
+    event = verb + rest
+    # Allow a classifier or possessive to disappear, but retain the owner's qualifiers.
+    classifier = re.compile(r"[这那]一?[家间艘支款]")
+    parts = re.split(rf"{classifier.pattern}|的", subject)
+    if len("".join(parts)) < 2 or not all(parts):
+        return None
+    if classifier.search(subject) and len(parts[-1]) == 1:
+        parts[-1] = "小?" + parts[-1]
+    owner = r"(?:把自己|把|给)?的?".join(parts)
+    name = re.compile(rf"(?:^|[，,；;]){owner}(?:还|一直|曾|又)?(改名|更名|改叫|起名|取名|叫(?!醒|住|喊|来|走|了))")
+
+    def matches(line, *, change=False):
+        found = name.search(classifier.sub("", line))
+        if not found or not memory_evidence_allowed(line) or re.search(r"如果|假如|打算|计划|准备|提议|否决|没有|并未", line):
+            return False
+        return not change or (found[1] in {"改名", "改叫", "更名"} and (
+            event in {"改名", "更名"} or event in line.replace("了", "")
+        ))
+
+    return match[2] == "前", matches, lambda line: matches(line, change=True)
+
+
 def _name_history_matcher(question):
     """Require an explicit subject and time or change cue before pairing names."""
     match = re.match(
@@ -425,7 +458,11 @@ def _recover_statements(
         return max(map(phrase_score, re.split(r"[，,。；;！？\n]", line)))
 
     best_rank = 0
-    name_match = _name_history_matcher(question_text) if rank_history else None
+    rename = _rename_query(question_text) if rank_history and naming else None
+    if rename:
+        before, name_match, change_match = rename
+    else:
+        name_match = _name_history_matcher(question_text) if rank_history else None
     name_origin = None
     outcome = creative and not (oldest_first or subject) and re.search(
         r"实际|最终|最后|后来|正式|完工|[时后](?:谁|由|在|用|的)", query,
@@ -467,12 +504,29 @@ def _recover_statements(
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
         if rank_history:
-            if name_origin and turn["session_id"] == name_origin and index < omitted:
+            if name_origin and turn["session_id"] == name_origin and (rename or index < omitted):
                 previous = _matching_quotes(turn, eligible, name_match, dates, None)
+                if previous and index >= omitted:
+                    return recovered
                 if previous and previous != recovered:
                     previous[0]["_distance"] = 2 * distance
+                    if rename:
+                        # Allocate the requested side first. _distance restores chronology for display.
+                        return previous + recovered if before else recovered + previous
                     recovered.extend(previous)
                     name_origin = None
+            if rename:
+                if name_origin:
+                    if turn["session_id"] != name_origin:
+                        return recovered
+                    continue
+                change = _matching_quotes(turn, eligible, change_match, dates, None)
+                if change:
+                    if index >= omitted and not before:
+                        return []
+                    recovered = change if index < omitted else []
+                    name_origin = turn["session_id"]
+                    continue
             # A single sentence cannot outrank its complete message. Avoid
             # splitting older turns that cannot improve on the current choice.
             if all(historical_score(text) <= best_rank for text in matches):
@@ -481,7 +535,7 @@ def _recover_statements(
             if quotes and (rank := historical_score(quotes[0]["quote"])) > best_rank:
                 best_rank = rank
                 recovered = with_outcome(quotes, turn, distance) if index < omitted else []
-                pair_name = name_match and len(recovered) == 1 and name_match(quotes[0]["quote"])
+                pair_name = not rename and name_match and len(recovered) == 1 and name_match(quotes[0]["quote"])
                 name_origin = turn["session_id"] if pair_name else None
             continue
         if event and not any(relevant(text, visible=index >= omitted) for text in matches):

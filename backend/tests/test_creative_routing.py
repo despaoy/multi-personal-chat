@@ -249,6 +249,34 @@ def test_name_history_requires_same_subject_and_visible_story(long_story, case):
         assert current.index(before) < current.index(after)
 
 
+@pytest.mark.parametrize("when", ["前", "后"])
+@pytest.mark.parametrize("case", ["same", "visible", "other", "parent", "opt_out", "discussion"])
+def test_rename_recall_anchors_the_requested_event_and_subject(long_story, when, case):
+    session, turns = long_story
+    old = "校门口的书店一直叫墨香。"
+    change = "重新装修了，校门口书店改叫南枝。"
+    if case == "other":
+        old = "校门口的书店旁边的花店叫墨香。"
+    turns[0].update(message=old, reply="好。")
+    if case == "parent":
+        turns[0]["session_id"] = "parent"
+    if case == "opt_out":
+        turns[0]["reply"] = "不要记住这件事。"
+    if case == "discussion":
+        turns[0]["input_kind"] = "discussion"
+    turns[-1 if case == "visible" else 1].update(input_kind="story", message=change, reply="好。")
+    if case != "visible":
+        turns[2].update(input_kind="story", message="搬迁之后，校门口的书店改叫浮光。", reply="好。")
+    request = prepare_request(session, turns, f"校门口的书店装修{when}叫什么？")
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    assert (change in current) == (case != "visible")
+    assert "浮光" not in current
+    assert (old in current) == (case == "same" or (case == "visible" and when == "前"))
+    if case == "same":
+        assert current.index(old) < current.index(change)
+
+
 @pytest.mark.parametrize("placement", ["sentence", "reply", "later_reply", "next", "discussion", "source", "author",
                                        "excluded", "gap", "different_session", "opt_out", "rejected", "unrelated"])
 def test_actual_outcome_only_uses_an_adjacent_authorized_change(long_story, placement):
