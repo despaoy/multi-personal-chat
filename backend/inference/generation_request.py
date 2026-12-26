@@ -466,10 +466,15 @@ def _place_branch_openings(request: GenerationRequest, plan: GenerationPlan) -> 
     data = json.loads(reference)
     if data.pop("branch_hypothesis", None) != "\n后续调整：".join(text for _, text in request.branch_openings):
         return plan
+    # Distance zero is the child's new premise. Keep it in the current reference.
+    openings = request.branch_openings
+    if openings[-1][0] == 0:
+        data["branch_hypothesis"] = openings[-1][1]
+        openings = openings[:-1]
     messages = list(plan.messages)
     remaining = conversation_reference_block(json.dumps(data, ensure_ascii=False))
     messages[-1] = {"role": "user", "content": current.replace(block, remaining)}
-    for back, premise in request.branch_openings:
+    for back, premise in openings:
         # Citation review reads the preceding user turn verbatim.
         if back == 1 and request.review_citations_against_question:
             return plan

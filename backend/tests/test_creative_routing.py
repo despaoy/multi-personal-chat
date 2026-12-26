@@ -124,6 +124,23 @@ async def test_ordinary_chat_still_handles_saved_memory_status_locally(branch):
     assert result.response_mode == "memory_storage_status"
 
 
+@pytest.mark.parametrize("adjustment", ["", "今天下雨。"])
+def test_first_child_question_keeps_inherited_opening_before_the_handoff(branch, adjustment):
+    repo, parent = branch
+    turn = repo.commit_turn(parent, "handoff", "我把钥匙交给你。", "我接过钥匙。", "fixture")
+    child = repo.create("1", parent["character_id"], "分岔", source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=turn["id"], hypothesis=adjustment)
+    request = prepare_request(child, [], "谁拿着钥匙？")
+    messages = build_generation_request(request).messages
+    opening, current = [m["content"] for m in messages if m["role"] == "user"]
+    assert opening.index("你是司书。") < opening.index("我把钥匙交给你。")
+    assert '<conversation_reference trust="untrusted"' in opening
+    assert "你是司书。" not in current
+    if adjustment:
+        assert adjustment not in opening and current.count(adjustment) == 1
+        assert current.index(adjustment) < current.index("谁拿着钥匙？")
+
+
 @pytest.fixture
 def long_story(branch):
     repo, session = branch

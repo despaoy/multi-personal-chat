@@ -115,13 +115,13 @@ def _branch_premise_for_prompt(session, branch_edits):
 
 def _branch_openings(session, turns, premise):
     """Locate each new premise from the inherited snapshots, never by splitting user text."""
-    if not turns or not premise or premise != session["hypothesis"] or session["mode"] != "branch":
+    if not premise or premise != session["hypothesis"] or session["mode"] != "branch":
         return ()
     inherited = session["baseline"]["history"]
     openings = []
     previous = ""
-    for i, turn in enumerate(inherited + [turns[0]]):
-        current = turn.get("hypothesis", "") if i < len(inherited) else premise
+    for i, snapshot in enumerate([*inherited, session]):
+        current = snapshot.get("hypothesis", "")
         if current == previous:
             continue
         prefix = previous + "\n后续调整：" if previous else ""
@@ -129,7 +129,8 @@ def _branch_openings(session, turns, premise):
             return ()
         openings.append((len(inherited) + len(turns) - i, current[len(prefix):]))
         previous = current
-    return tuple(openings)
+    # A new child can have inherited openings before its first local turn.
+    return tuple(openings) if openings and openings[0][0] else ()
 
 
 def _dialogue_dates(turns, today):
