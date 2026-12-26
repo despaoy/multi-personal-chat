@@ -108,10 +108,8 @@ function ChatWorkspace() {
   const [sharedMemories, setSharedMemories] = useState<CharacterSharedMemory[]>([]);
   const [selectedShared, setSelectedShared] = useState<string[]>([]);
   const [moreShared, setMoreShared] = useState(false);
-  const [branchTurn, setBranchTurn] = useState<string>();
-  const [branchTitle, setBranchTitle] = useState('');
+  const [branch, setBranch] = useState<{ turnId: string; title: string; hypothesis: string }>();
   const hypothesisInput = useRef<HTMLTextAreaElement>(null);
-  const [hypothesis, setHypothesis] = useState('');
   const [working, setBusy] = useState(false);
   const [creation, setCreation] = useState<{ premise: string; config: CreativeConfig }>();
   const [creativeDraft, setCreativeDraft] = useState<{ revision: number; config: CreativeConfig }>();
@@ -146,6 +144,7 @@ function ChatWorkspace() {
   const relationshipDimensions = { ...relationship?.dimensions, ...dimensionDraft };
   const editingMemory = memoryEditing ? session?.state.memories.find(item => item.id === memoryEditing) : undefined;
   const editingExcerpt = editingMemory && eventExcerpt(editingMemory);
+  const staleBranch = !!branch && !!snapshot && !hasTurn(snapshot, branch.turnId);
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
   const latestInput = session?.state.creative ? turns.at(-1)?.input_kind : undefined;
@@ -188,9 +187,10 @@ function ChatWorkspace() {
     const previous = activeChat.current;
     if (previous?.sessionId !== id) {
       setMemoryTurn(undefined);
-      setBranchTurn(undefined);
+      setBranch(undefined);
     } else {
-      setBranchTurn(point => point && hasTurn(response, point) ? point : undefined);
+      setBranch(current => current && (current.title || current.hypothesis || hasTurn(response, current.turnId))
+        ? current : undefined);
       if (response.turns[previous.index]?.id !== previous.id) setHistoryRewrite(value => value + 1);
     }
     const index = response.turns.length - 1;
@@ -214,7 +214,7 @@ function ChatWorkspace() {
     setReplyDraft(undefined);
     setNewSession(true);
     setSource('');
-    setBranchTurn(undefined);
+    setBranch(undefined);
     return true;
   }, [characterId]);
 
@@ -356,7 +356,7 @@ function ChatWorkspace() {
     resetCreation();
     setNewSession(true);
     resetDraft();
-    setBranchTurn(undefined);
+    setBranch(undefined);
     if (!characterId) return;
     let active = true;
     const initial = requestedSession.current;
@@ -394,7 +394,7 @@ function ChatWorkspace() {
   }, []);
 
   const messageDraft = draft || editing ? '消息草稿' : undefined;
-  const branchDraft = branchTurn && (branchTitle || hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
+  const branchDraft = branch && (branch.title || branch.hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
   const creationDraft = creation && (creation.premise || creation.config !== DEFAULT_CREATIVE)
     ? '尚未创建的剧情前提与设定' : undefined;
 
@@ -422,7 +422,7 @@ function ChatWorkspace() {
       rememberChatLocation(characterId, id);
       setUnopenedSession(id);
       setNewSession(true);
-      setBranchTurn(undefined);
+      setBranch(undefined);
       setSource('');
       setError(`会话已创建，打开失败。请重新打开，无需重复创建。${error instanceof Error ? error.message : error}`);
       return;
@@ -436,16 +436,14 @@ function ChatWorkspace() {
   }
 
   const startBranch = useCallback((turnId: string) => {
-    if (turnId === branchTurn) {
+    if (turnId === branch?.turnId) {
       hypothesisInput.current?.focus();
       return;
     }
     if (!confirmDiscard(branchDraft)) return;
     resetCreation();
-    setBranchTurn(turnId);
-    setBranchTitle('');
-    setHypothesis('');
-  }, [branchDraft, branchTurn, resetCreation]);
+    setBranch({ turnId, title: '', hypothesis: '' });
+  }, [branchDraft, branch?.turnId, resetCreation]);
 
   const showMemories = useCallback((turnId: string) => {
     setMemoryTurn(turnId);
@@ -743,7 +741,7 @@ function ChatWorkspace() {
           rememberChatLocation(characterId);
           setUnopenedSession(undefined);
           resetCreation();
-          setBranchTurn(undefined);
+          setBranch(undefined);
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         {characterId && <CreativeBranchTree key={characterId} characterId={characterId}
@@ -948,7 +946,7 @@ function ChatWorkspace() {
               onClick={() => void run(() => returnToBranchSource(session))}>返回来源会话</Button>}
             {session.mode !== 'branch' && <Button disabled={busy} variant="outline" onClick={() => {
               if (!confirmDiscard(branchDraft)) return;
-              setBranchTurn(undefined);
+              setBranch(undefined);
               resetCreation();
               setSource(session.id); setNewSession(true);
             }}>延续此会话</Button>}
@@ -1078,7 +1076,7 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
-          {ending && !replyDraft && <fieldset disabled={busy || generating || !!editing || !!branchTurn}
+          {ending && !replyDraft && <fieldset disabled={busy || generating || !!editing || !!branch}
             className="flex flex-wrap gap-2">
             <legend className="sr-only">末轮回复</legend>
             <Button variant="outline" onClick={() => setReplyDraft({ turnId: ending.id, text: ending.reply })}>编辑回复</Button>
@@ -1104,17 +1102,19 @@ function ChatWorkspace() {
             <Button disabled={!canSaveReply}>保存回复</Button>
             <Button type="button" variant="ghost" disabled={working} onClick={() => setReplyDraft(undefined)}>取消编辑回复</Button>
           </form>}
-          {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
+          {branch && <form key={branch.turnId} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
             event.preventDefault();
-            void run(() => createSession({ character_id: characterId, title: branchTitle.trim() || defaultBranchTitle,
-              source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis }));
+            if (staleBranch) return;
+            void run(() => createSession({ character_id: characterId, title: branch.title.trim() || defaultBranchTitle,
+              source_session_id: session.id, source_revision: session.revision, source_turn_id: branch.turnId, hypothesis: branch.hypothesis }));
           }}>
+            {staleBranch && <p role="alert">分支起点已撤回或被替换，无法保存。请先复制草稿，再选择新的起点。</p>}
             <Label htmlFor="branch-title">分支名称（可选）</Label>
             <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle}
-              value={branchTitle} onChange={event => setBranchTitle(event.target.value)} />
+              readOnly={staleBranch} value={branch.title} onChange={event => setBranch({ ...branch, title: event.target.value })} />
             <Label htmlFor="chat-hypothesis">这个分支有什么不同？</Label>
-            <textarea ref={hypothesisInput} autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
-            <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
+            <textarea ref={hypothesisInput} autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" readOnly={staleBranch} value={branch.hypothesis} onChange={event => setBranch({ ...branch, hypothesis: event.target.value })} />
+            <div className="flex gap-2"><Button disabled={busy || staleBranch}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranch(undefined)}>取消</Button></div>
           </form>}
           {messageError && !(polling && pollError && messageError === recoveryError) &&
             <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{messageError}</p>}

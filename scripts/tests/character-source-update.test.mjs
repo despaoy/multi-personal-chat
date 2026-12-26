@@ -1198,7 +1198,23 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
     await submit('保存并进入分支');
     assert.deepEqual(requests[7], requests[6]);
+    await change(renderer.root.findByProps({ id: 'branch-title' }), '雨夜');
     turnId = 'replacement';
+    await click(renderer, '刷新会话');
+    assert.match(text(renderer.root), /分支起点已撤回或被替换/);
+    assert.equal(renderer.root.findByProps({ id: 'branch-title' }).props.value, '雨夜');
+    assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
+    assert.equal(button(renderer, '保存并进入分支').props.disabled, true);
+    await submit('保存并进入分支');
+    assert.equal(requests.length, 8);
+    globalThis.window.confirm = () => false;
+    await click(renderer, '创建分支');
+    assert.equal(renderer.root.findByProps({ id: 'branch-title' }).props.value, '雨夜');
+    globalThis.window.confirm = () => true;
+    await click(renderer, '创建分支');
+    assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '');
+    assert.doesNotMatch(text(renderer.root), /分支起点已撤回或被替换/);
+    turnId = 'another';
     await click(renderer, '刷新会话');
     assert.equal(renderer.root.findAllByProps({ id: 'chat-hypothesis' }).length, 0);
   } finally {
