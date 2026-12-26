@@ -103,7 +103,7 @@ function ChatWorkspace() {
   const [working, setBusy] = useState(false);
   const [creation, setCreation] = useState<{ premise: string; config: CreativeConfig }>();
   const [creativeDraft, setCreativeDraft] = useState<{ revision: number; config: CreativeConfig }>();
-  const [replyDraft, setReplyDraft] = useState<string>();
+  const [replyDraft, setReplyDraft] = useState<{ turnId: string; text: string }>();
   const pendingReply = useRef<{ payload: string; id: string } | null>(null);
   const busy = working || !!creativeDraft || replyDraft !== undefined;
   const [error, setError] = useState('');
@@ -443,6 +443,9 @@ function ChatWorkspace() {
       await refreshShared();
     });
   }, [session, snapshot, editing, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
+
+  const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
+  const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
 
   async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
     if (!ending || !session || working || editing || generating) return;
@@ -1001,10 +1004,10 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
-          {ending && (replyDraft === undefined ? <fieldset disabled={busy || generating || !!editing || !!branchTurn}
+          {ending && !replyDraft && <fieldset disabled={busy || generating || !!editing || !!branchTurn}
             className="flex flex-wrap gap-2">
             <legend className="sr-only">末轮回复</legend>
-            <Button variant="outline" onClick={() => setReplyDraft(ending.reply)}>编辑回复</Button>
+            <Button variant="outline" onClick={() => setReplyDraft({ turnId: ending.id, text: ending.reply })}>编辑回复</Button>
             <Button variant="outline" onClick={() => void generate(true)}>重新生成</Button>
             {ending.can_restore_reply && ending.replaces_turn_id && <Button variant="outline" onClick={() => {
               const previous = ending.replaces_turn_id;
@@ -1012,20 +1015,21 @@ function ChatWorkspace() {
                 void run(() => reviseReply({ restore_turn_id: previous }), setMessageError);
               }
             }}>恢复上一版回复</Button>}
-          </fieldset> : <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
+          </fieldset>}
+          {replyDraft && <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
             event.preventDefault();
-            if (replyDraft.trim() && replyDraft !== ending.reply) {
-              void run(() => reviseReply({ reply: replyDraft }), setMessageError);
-            }
+            if (canSaveReply) void run(() => reviseReply({ reply: replyDraft.text }), setMessageError);
           }}>
             <Label htmlFor="creative-reply">编辑末轮回复</Label>
             <textarea id="creative-reply" autoFocus required maxLength={32000} rows={8} disabled={working}
-              className="w-full rounded-md border bg-background p-3" value={replyDraft}
-              onChange={event => setReplyDraft(event.target.value)} />
-            <p className="text-sm text-muted-foreground">手动修改后将移除该回复的原作引文标记，可切换回上一版。</p>
-            <Button disabled={working || !replyDraft.trim() || replyDraft === ending.reply}>保存回复</Button>
+              className="w-full rounded-md border bg-background p-3" value={replyDraft.text}
+              onChange={event => setReplyDraft({ ...replyDraft, text: event.target.value })} />
+            {staleReply
+              ? <p role="alert">末轮已变化，无法保存到新回复。请复制需要保留的草稿，再取消编辑。</p>
+              : <p className="text-sm text-muted-foreground">手动修改后将移除该回复的原作引文标记，可切换回上一版。</p>}
+            <Button disabled={!canSaveReply}>保存回复</Button>
             <Button type="button" variant="ghost" disabled={working} onClick={() => setReplyDraft(undefined)}>取消编辑回复</Button>
-          </form>)}
+          </form>}
           {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
             event.preventDefault();
             const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();

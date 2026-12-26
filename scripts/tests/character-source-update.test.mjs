@@ -741,6 +741,50 @@ test('independent creation excludes personal data and a failed settings save blo
   }
 });
 
+for (const kind of ['story', 'discussion']) test(`a delayed summary conflict cannot retarget a reply edit to another ${kind} turn`, async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', mode: 'branch', revision: 4,
+    baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  let rejectSummary;
+  const held = new Promise((_, reject) => { rejectSummary = reject; });
+  const old = { id: 'old', input_kind: 'story', message: '描写茶馆', reply: '雨声。' };
+  const next = { id: 'new', input_kind: kind, message: '描述教室', reply: '书声。' };
+  let current = old;
+  const writes = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session: { ...session, revision: current === old ? 4 : 5 }, turns: [current],
+      creative_summary: { status: 'ready', pending_turns: 1 } }),
+    summarizeCreativeChat: () => held,
+    reviseCharacterReply: async (...args) => writes.push(args),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    await act(async () => { button(renderer, '整理剧情').props.onClick(); });
+    await click(renderer, '编辑回复');
+    const editor = () => renderer.root.findByProps({ id: 'creative-reply' });
+    await change(editor(), '茶香。');
+    current = next;
+    await act(async () => { rejectSummary(new ErrorClass(409)); });
+    assert.match(text(renderer.root), /书声。/);
+    assert.equal(editor().props.value, '茶香。');
+    assert.equal(button(renderer, '保存回复').props.disabled, true);
+    await act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes('保存回复')).props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(writes, []);
+    await click(renderer, '取消编辑回复');
+    assert.equal(button(renderer, '刷新会话').props.disabled, false);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('creative revisions preserve the next draft, retry safely and follow the current input kind', async () => {
   const previous = globalThis.window;
   const originalEvents = globalThis.EventSource;
