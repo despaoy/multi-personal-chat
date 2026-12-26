@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from infra.resource_pool import HttpClientPool
-
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
+
+from infra.resource_pool import HttpClientPool
 
 
 def test_response_cache_identity_isolated_by_lora_and_config():
@@ -129,6 +129,7 @@ async def test_get_current_admin_allows_admin_role(monkeypatch):
 async def test_get_current_admin_rejects_non_admin_role(monkeypatch):
     """普通 user 应被 get_current_admin 拒绝（403），即使 token 中 role=admin"""
     from fastapi import HTTPException
+
     from app import dependencies
 
     # token 中持 admin，但 DB 已降级为 user（模拟管理员被降级后旧 token 仍持 admin）
@@ -151,6 +152,7 @@ async def test_get_current_admin_rejects_non_admin_role(monkeypatch):
 async def test_get_current_admin_rejects_when_db_unreachable(monkeypatch):
     """DB 不可达时按最小权限原则拒绝（503），避免误授权"""
     from fastapi import HTTPException
+
     from app import dependencies
 
     payload = {"sub": "admin_user", "user_id": 1, "role": "admin", "jti": "jti-db-down"}
@@ -189,8 +191,9 @@ async def test_get_current_user_returns_role_from_payload():
 
 def test_create_access_token_includes_role_in_payload():
     """JWT 应包含 role 字段，便于 get_current_user 无需 DB 查询即可返回角色"""
-    from app.config import create_access_token, JWT_SECRET, JWT_ALGORITHM
     import jwt as pyjwt
+
+    from app.config import JWT_ALGORITHM, JWT_SECRET, create_access_token
 
     token = create_access_token("alice", 42, role="admin")
     payload = pyjwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
@@ -237,9 +240,9 @@ def test_mutating_routes_default_to_admin_authorization():
     """Global writes must fail closed to admin unless explicitly user-scoped."""
     from fastapi.routing import APIRoute
 
-    from app.main import _ROUTERS
     from api.character_library import account
     from app.dependencies import get_current_user
+    from app.main import _ROUTERS
 
     # Account-owned writes are intentionally available to ordinary users.
     # Enumerate routes so a new write cannot silently inherit this exception.
@@ -272,6 +275,8 @@ def test_mutating_routes_default_to_admin_authorization():
         ("DELETE", "/api/character-chats/{session_id}/browser-push/{subscription_id}"),
         ("POST", "/api/character-chats/{session_id}/messages"),
         ("POST", "/api/character-chats/{session_id}/messages/{turn_id}/retract"),
+        ("POST", "/api/character-chats/{session_id}/turns/{turn_id}/revision"),
+        ("PUT", "/api/character-chats/{session_id}/creative"),
         ("PUT", "/api/character-chats/{session_id}/relationship"),
         ("POST", "/api/character-chats/{session_id}/relationship-proposal"),
         ("POST", "/api/character-chats/{session_id}/memories"),
