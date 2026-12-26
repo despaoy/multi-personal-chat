@@ -4,17 +4,22 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from inference.openai_protocol import is_gemini_openai_base
+
 
 @dataclass
 class CompletionUsage:
     tokens: tuple[int, int, int] | None = None
+    allow_extra_tokens: bool = False
 
     def read(self, payload):
         usage = payload["usage"]
         values = tuple(usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
         if any(type(value) is not int or value < 0 for value in values):
             raise ValueError("Provider token usage must contain nonnegative integers")
-        if values[0] + values[1] != values[2]:
+        # Gemini can report a larger total without itemizing the difference.
+        extra = values[2] - values[0] - values[1]
+        if extra < 0 or (extra and not self.allow_extra_tokens):
             raise ValueError("Provider token usage total is inconsistent")
         self.tokens = values
 
@@ -38,11 +43,11 @@ def collect_usage():
         _current.reset(token)
 
 
-def begin_completion() -> CompletionUsage | None:
+def begin_completion(*, base_url: str = "") -> CompletionUsage | None:
     ledger = _current.get()
     if ledger is None:
         return None
-    usage = CompletionUsage()
+    usage = CompletionUsage(allow_extra_tokens=is_gemini_openai_base(base_url))
     ledger.attempts.append(usage)
     return usage
 

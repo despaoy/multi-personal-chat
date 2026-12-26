@@ -273,7 +273,7 @@ class OpenAICompatProvider(_AsyncProvider):
         )
         if not api_key:
             raise RuntimeError("未配置 API Key")
-        attempt = begin_completion()
+        attempt = begin_completion(base_url=base_url)
         async with self._acquire_http_client(timeout=120.0) as client:
             async with client.stream(
                 "POST", chat_completions_endpoint(base_url),
@@ -303,7 +303,7 @@ class OpenAICompatProvider(_AsyncProvider):
         )
         if not api_key:
             raise RuntimeError("未配置 API Key，请在设置页面配置 OpenAI 兼容 API Key")
-        usage_attempt = begin_completion()
+        usage_attempt = begin_completion(base_url=base_url)
         start = time.time()
         async with self._acquire_http_client(timeout=120.0) as client:
             # P1-M4 fix: 请求级 timeout 覆盖 pool 默认值，确保生效

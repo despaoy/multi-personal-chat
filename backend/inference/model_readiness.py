@@ -1,6 +1,6 @@
 """Read-only readiness of the selected chat provider; never generate or load weights."""
 
-from inference.openai_protocol import chat_completions_endpoint
+from inference.openai_protocol import chat_completions_endpoint, is_gemini_openai_base
 
 
 def check_model_readiness(database=None, *, http_client_pool=None):
@@ -19,13 +19,17 @@ def check_model_readiness(database=None, *, http_client_pool=None):
     return _check_remote_model(provider, http_client_pool=http_client_pool)
 
 
-def _has_model(payload, model: str) -> bool:
+def _has_model(payload, model: str, base_url: str) -> bool:
     models = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(models, list) or any(
         not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] for item in models
     ):
         raise ValueError("Invalid model-list response")
-    return any(item["id"] == model for item in models)
+    # Google lists resource names (models/...) but accepts short names in chat.
+    names = {model}
+    if is_gemini_openai_base(base_url) and not model.startswith("models/"):
+        names.add("models/" + model)
+    return any(item["id"] in names for item in models)
 
 
 async def _check_remote_model(provider, *, http_client_pool=None) -> bool:
@@ -49,7 +53,7 @@ async def _check_remote_model(provider, *, http_client_pool=None) -> bool:
                 timeout=3.0,
             )
             response.raise_for_status()
-            return _has_model(response.json(), model)
+            return _has_model(response.json(), model, provider.base_url)
         if provider.name == "ollama":
             response = await client.post(
                 provider.base_url.rstrip("/") + "/api/show",

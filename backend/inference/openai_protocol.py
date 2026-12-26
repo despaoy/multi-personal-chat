@@ -55,10 +55,18 @@ def validate_completion_options(
         raise ValueError("Unsupported completion options: " + ", ".join(unsupported))
 
 
+def is_gemini_openai_base(base_url: str) -> bool:
+    url = urlsplit(base_url)
+    return (url.scheme == "https" and url.hostname == "generativelanguage.googleapis.com"
+            and url.path.rstrip("/") == "/v1beta/openai")
+
+
 def nonthinking_parameters(base_url: str, *, local_template: bool = True) -> dict:
-    """Use the official DeepSeek switch only for its exact service host."""
+    """Keep provider-specific switches off unrelated services."""
     if is_deepseek_api(base_url):
         return {"thinking": {"type": "disabled"}}
+    if is_gemini_openai_base(base_url):
+        return {}
     return {"chat_template_kwargs": {"enable_thinking": False}} if local_template else {}
 
 
@@ -82,7 +90,9 @@ def completed_chat_content(payload: object) -> str:
 def chat_completions_endpoint(base_url: str) -> str:
     """Accept either a service root or an already-versioned API base."""
     base = base_url.rstrip("/")
-    return base + ("/chat/completions" if base.endswith("/v1") else "/v1/chat/completions")
+    if not base.endswith("/v1") and not is_gemini_openai_base(base):
+        base += "/v1"
+    return base + "/chat/completions"
 
 
 def with_provider_error(detail, error):

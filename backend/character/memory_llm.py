@@ -254,7 +254,7 @@ class OpenAICompatibleMemoryCompletion:
     def __init__(self, config: MemoryLlmConfig, *, max_tokens: int = 768, local_only: bool = False) -> None:
         self._bypass_proxy = local_only or config.bypass_proxy
         self._max_tokens = max_tokens
-        self._endpoint = chat_completions_endpoint(config.base_url)
+        self._base_url = config.base_url
         self._model = config.model
         self._nonthinking_parameters = nonthinking_parameters(config.base_url)
         self._api_key = config.api_key
@@ -268,9 +268,9 @@ class OpenAICompatibleMemoryCompletion:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        usage_attempt = begin_completion()
+        usage_attempt = begin_completion(base_url=self._base_url)
         response = await self._client.post(
-            self._endpoint,
+            chat_completions_endpoint(self._base_url),
             headers=headers,
             json={
                 "model": self._model,

@@ -54,6 +54,24 @@ async def test_openai_readiness_uses_refreshed_generation_configuration(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("google", [True, False])
+async def test_only_ai_studio_lists_chat_models_with_a_resource_prefix(monkeypatch, providers, google):
+    provider = providers["openai_compat"]
+    base = "https://generativelanguage.googleapis.com/v1beta/openai/" if google else "https://fiction.example/v1/"
+    monkeypatch.setattr(model_manager, "_get_db_config", lambda *_: {
+        "openaiCompatBaseUrl": base, "openaiCompatApiKey": "fixture", "openaiCompatModel": "gemini-flash-latest",
+    })
+
+    def handler(request):
+        assert str(request.url) == base + "models"
+        return httpx.Response(200, json={"data": [{"id": "models/gemini-flash-latest"}]})
+
+    select(monkeypatch, provider)
+    install_http(monkeypatch, provider, handler)
+    assert await check_model_readiness() is google
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("status,payload,expected", [
     (401, {"error": "fiction-private-diagnostic"}, "HTTPStatusError"),
     (503, {"error": "fiction-private-diagnostic"}, "HTTPStatusError"),
