@@ -447,8 +447,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
 
         async def scene(primary, folded, generate, window):
-            current = indexed[len(inherited):] if session["mode"] == "branch" else indexed
-            return await select_scene(current, summaries, primary, folded, generate, window, dates)
+            start = len(inherited) if session["mode"] == "branch" else 0
+            parent = session.get("source_session_id") if creative and start else None
+            # Only the contiguous direct parent can establish the location before this fork.
+            while start and parent:
+                prior = inherited[start - 1]
+                if prior.get("session_id") != parent or not prior.get("state_after", {}).get("creative"):
+                    break
+                start -= 1
+            return await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
+                                      parent_id=parent)
 
         return replace(
             request, character_context=context,

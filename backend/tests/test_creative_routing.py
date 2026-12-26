@@ -517,3 +517,47 @@ async def test_trimmed_scene_selection_only_sees_scenes_from_the_story(long_stor
         assert not any(word in quote for quote in quotes for word in ("纸月岛", "雾港", "白塔"))
     else:
         assert not candidates
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["parent", "ancestor", "ordinary", "old_version", "excluded", "opt_out", "fits"])
+async def test_child_scene_recall_only_uses_trimmed_visible_parent_prose(branch, long_story, case):
+    repo, _ = branch
+    parent, turns = long_story
+    child = repo.create("1", parent["character_id"], "岔路", source_session_id=parent["id"],
+                        source_revision=parent["revision"], source_turn_id=turns[-1]["id"], hypothesis="天晴了。")
+    scene = child["baseline"]["history"][1]
+    if case == "ancestor":
+        for row in child["baseline"]["history"][:2]:
+            row["session_id"] = "grandparent"
+    elif case == "ordinary":
+        scene["state_after"].pop("creative")
+    elif case == "old_version":
+        scene["character_revision"] += 1
+    elif case == "excluded":
+        child["state"]["summary_excluded_turn_ids"] = [scene["id"]]
+    elif case == "opt_out":
+        scene["message"] = "不要记住这件事。"
+
+    request = prepare_request(child, [], "我们现在在哪里？", complete_path=True)
+    request = replace(request, context_window_tokens=32768 if case == "fits" else 8192, max_tokens=512)
+    candidates = []
+
+    async def generate(*, messages, **kwargs):
+        if kwargs.get("stream") is False:
+            candidates.extend(json.loads(messages[-1]["content"]))
+            return str(next((item["id"] for item in candidates if "神社" in item["quote"]), 0))
+        return "回复"
+
+    result = await generate_character_response(request, generate)
+    assert any("你我仍在神社" in msg["content"] for msg in result.plan.messages[:-1]) == (case == "fits")
+    quotes = [item["quote"] for item in candidates]
+    assert not any(word in quote for quote in quotes for word in ("纸月岛", "雾港", "白塔"))
+    assert ("第一章开始，你我仍在神社。" in quotes) == (case == "parent")
+    current = result.plan.messages[-1]["content"]
+    assert ("第一章开始，你我仍在神社。" in current) == (case == "parent")
+    if case == "parent":
+        assert "没有变化时才沿用分叉前的位置" in current
+        assert "只有之后已发生的移动" not in current
+    elif case == "fits":
+        assert not candidates

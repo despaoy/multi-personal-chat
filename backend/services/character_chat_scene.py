@@ -55,7 +55,7 @@ def _candidates(rows):
     return [items[i][1:] for i in sorted(best, reverse=True)]
 
 
-async def select_scene(indexed, summaries, primary, folded, generate, window, dates):
+async def select_scene(indexed, summaries, primary, folded, generate, window, dates, *, parent_id=None):
     rows = []
     for turn, allowed, compacted, position in reversed(indexed):
         if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
@@ -82,7 +82,7 @@ async def select_scene(indexed, summaries, primary, folded, generate, window, da
                 raise SceneRecallError()
             quote = text[mark["start"]:mark["end"]]
             if quote and len(quote) <= 140 and memory_evidence_allowed(quote):
-                return _record(turn["id"], {"role": mark["role"], "quote": quote}, dates)
+                return _record(turn, {"role": mark["role"], "quote": quote}, dates, parent_id)
         break
 
     candidates = await asyncio.to_thread(_candidates, rows)
@@ -106,9 +106,11 @@ async def select_scene(indexed, summaries, primary, folded, generate, window, da
     if not index:
         return None
     turn_id, missing, item = candidates[index - 1]
-    return _record(turn_id, item, dates) if missing else None
+    return _record(omitted[turn_id], item, dates, parent_id) if missing else None
 
 
-def _record(turn_id, item, dates):
-    return {**item, "scene": "发生在剧情起点之后、保留的近期对话之前。以之后的新变化为准",
+def _record(turn, item, dates, parent_id):
+    turn_id = turn["id"]
+    before_fork = parent_id and turn.get("session_id") == parent_id
+    return {**item, "scene": "分叉前" if before_fork else "发生在剧情起点之后、保留的近期对话之前。以之后的新变化为准",
             **({"dialogue_date": dates[turn_id]} if turn_id in dates else {})}
