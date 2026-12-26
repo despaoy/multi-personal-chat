@@ -319,8 +319,11 @@ def _recover_statements(
 ):
     query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
     question_text = re.split(r"[？?]", query, maxsplit=1)[0]
-    naming = creative and not (earliest or first or subject) and re.search(
-        r"叫什么|怎么称呼|什么名|哪个名|名字是|[\u4e00-\u9fff]名是", question_text,
+    # A previous name can occur in a retrospective sentence, without a naming verb.
+    naming = (
+        creative and not (earliest or first or subject)
+        and re.search(r"叫什么|怎么称呼|什么名|哪个名|名字是|[\u4e00-\u9fff]名是", question_text)
+        and not re.search(r"上一个名字|曾用名|(?:先前|以前|之前|原先)的名字", question_text)
     )
     if naming:
         terms = _naming_terms(question_text)
