@@ -5,6 +5,13 @@ import type { CharacterChatEvidence, CharacterChatSession, CharacterChatTurn } f
 
 type AnswerSource = NonNullable<CharacterChatEvidence['sources']>[number];
 
+export const creativeInputLabels = {
+  story: '剧情输入',
+  author: '作者指令',
+  discussion: '剧情讨论',
+  source: '原作查询',
+};
+
 function lineRange(start: number, end?: number | null) {
   return end == null || start === end ? `第 ${start} 行` : `第 ${start}—${end} 行`;
 }
@@ -78,24 +85,27 @@ type ChatTranscriptProps = {
 export const ChatTranscript = memo(function ChatTranscript({
   session, turns, busy, turnMemories, onMemories, onBranch, onEdit, onRetract,
 }: ChatTranscriptProps) {
+  const creative = session.state?.creative;
+  const speaker = (kind: CharacterChatTurn['input_kind']) => creative ? `你 · ${creativeInputLabels[kind ?? 'story']}` : '你';
   return <div className="space-y-4" aria-label="聊天记录">
     <p className="whitespace-pre-wrap rounded-lg bg-muted p-4">{session.character.settings.greeting}</p>
     {session.baseline.history.length > 0 && <details key={session.id} className="rounded-lg border p-3"><summary className="cursor-pointer">继承的对话经历</summary>
       {session.baseline.history.map((turn, index) => <div key={`${turn.id}-${index}`} id={`turn-${turn.id}`} tabIndex={-1} className="mt-3 space-y-2 whitespace-pre-wrap text-sm focus:outline focus:outline-2 focus:outline-ring">
-        <p>你：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
+        <p>{speaker(turn.input_kind)}：{turn.message}</p><p>{turn.character_revision !== undefined && turn.character_revision !== session.character_revision
           ? `角色（旧设定版本 ${turn.character_revision}）` : session.character.settings.name}：{turn.reply}</p>
         <AnswerSources evidence={turn.evidence} corpusId={turn.source_corpus_id} />
         {turn.character_revision !== undefined && <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>从这里创建分支</Button>}
       </div>)}
     </details>}
     {turns.map(turn => <article key={turn.id} id={`turn-${turn.id}`} tabIndex={-1} className="space-y-3 rounded-xl border p-4 focus:outline focus:outline-2 focus:outline-ring">
-      <p className="whitespace-pre-wrap"><span className="font-medium">你</span><br />{turn.message}</p>
+      <p className="whitespace-pre-wrap"><span className="font-medium">{speaker(turn.input_kind)}</span><br />{turn.message}</p>
       <p className="whitespace-pre-wrap"><span className="font-medium">{session.character.settings.name}</span><br />{turn.reply}</p>
       <AnswerSources evidence={turn.evidence} corpusId={session.source_corpus_id} />
       <div className="flex flex-wrap gap-2">
         {turnMemories.has(turn.id) && <Button variant="link" size="sm" disabled={busy}
           onClick={() => onMemories(turn.id)}>{turnMemoryLabel(turnMemories.get(turn.id)!)}</Button>}
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(turn.message, turn.id)}>编辑</Button>
+        {(!creative || turn === turns.at(-1)) &&
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(turn.message, turn.id)}>{creative ? '编辑输入' : '编辑'}</Button>}
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onRetract(turn.id)}>从此处撤回</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onBranch(turn.id)}>创建分支</Button>
       </div>

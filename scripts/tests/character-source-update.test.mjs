@@ -684,6 +684,144 @@ test('chat polls after a transient disconnect and ignores a response after chang
   }
 });
 
+test('independent creation excludes personal data and a failed settings save blocks sending and switching', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
+  let session, request;
+  const updates = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    listCharacterChats: async () => ({ sessions: session ? [session] : [] }),
+    getCharacterChat: async () => ({ session, turns: [] }),
+    createCharacterChat: async body => {
+      request = body;
+      session = { id: 'creative-room', character_id: character.id, character, title: body.title, revision: 1,
+        mode: 'branch', hypothesis: body.hypothesis, baseline: { history: [] },
+        state: { relationship: { stage: 'stranger' }, memories: [], creative: body.creative } };
+      return session;
+    },
+    updateCreativeSettings: async (id, revision, creative) => {
+      updates.push({ id, revision, creative });
+      if (updates.length === 1) throw new Error('保存失败');
+      session = { ...session, revision: revision + 1, state: { ...session.state, creative } };
+      return session;
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const field = id => renderer.root.findByProps({ id });
+    const submit = label => act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes(label)).props.onSubmit({ preventDefault() {} }));
+    await change(field('chat-source'), 'creative');
+    assert.equal(button(renderer, '开始创作').props.disabled, true);
+    await change(field('creative-premise'), ' 夜航 ');
+    await submit('开始创作');
+    assert.equal(request.hypothesis, '夜航');
+    assert.deepEqual(request.creative, { mode: 'roleplay', sources: 'explicit', temperature: 0.85, settings: [] });
+    for (const key of ['source_session_id', 'source_turn_id', 'shared_memory_ids']) assert.ok(!(key in request));
+    await change(field('chat-message'), '继续航行');
+    const temperature = () => renderer.root.findByProps({ type: 'range' });
+    await change(temperature(), '1.2');
+    await submit('保存创作设置');
+    assert.equal(temperature().props.value, 1.2);
+    assert.equal(button(renderer, '新会话').props.disabled, true);
+    assert.equal(field('chat-message').props.disabled, true);
+    await submit('保存创作设置');
+    assert.deepEqual(updates[0], { id: session.id, revision: 1, creative: { ...request.creative, temperature: 1.2 } });
+    assert.deepEqual(updates[1], updates[0]);
+    assert.equal(field('chat-message').props.value, '继续航行');
+    assert.equal(field('chat-message').props.disabled, false);
+    await click(renderer, '新会话');
+    assert.equal(field('chat-source').props.value, '');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
+test('creative revisions preserve the next draft, retry safely and follow the current input kind', async () => {
+  const previous = globalThis.window;
+  const originalEvents = globalThis.EventSource;
+  globalThis.EventSource = class extends EventTarget { close() {} };
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
+  let session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  let turn = { id: 'old', message: '描写茶馆', input_kind: 'author', reply: '雨声。',
+    replaces_turn_id: 'different-input', can_restore_reply: false };
+  const updates = [], sent = [];
+  let generation;
+  const replace = (id, reply, request_id) => {
+    session = { ...session, revision: session.revision + 1 };
+    turn = { ...turn, id, reply, request_id, replaces_turn_id: turn.id, can_restore_reply: true };
+    return turn;
+  };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session, turns: [turn], generation }),
+    reviseCharacterReply: async (id, turnId, body) => {
+      updates.push({ id, turnId, body });
+      if (updates.length === 1) {
+        replace('manual', body.reply, body.request_id);
+        throw new Error('回执丢失');
+      }
+      return body.restore_turn_id ? replace('restored', '雨声。', body.request_id) : turn;
+    },
+    sendCharacterChat: async (_, body) => {
+      sent.push(body);
+      return replace('generated', '风铃轻响。', body.request_id);
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const field = id => renderer.root.findByProps({ id });
+    const save = () => act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes('保存回复')).props.onSubmit({ preventDefault() {} }));
+    assert.equal(field('creative-input-kind').findByProps({ value: 'source' }).props.disabled, true);
+    assert.doesNotMatch(text(renderer.root), /恢复上一版回复/);
+    await change(field('creative-input-kind'), 'discussion');
+    await change(field('chat-message'), turn.message);
+    await click(renderer, '编辑回复');
+    await change(field('creative-reply'), '茶香。');
+    await save();
+    assert.equal(field('creative-reply').props.value, '茶香。');
+    await save();
+    assert.deepEqual(updates[1], updates[0]);
+    assert.ok(updates[0].body.request_id);
+    assert.equal(updates[0].turnId, 'old');
+    await click(renderer, '恢复上一版回复');
+    assert.equal(updates[2].body.restore_turn_id, 'old');
+    assert.equal(updates[2].turnId, 'manual');
+    await click(renderer, '重新生成');
+    assert.equal(sent[0].replace_turn_id, 'restored');
+    assert.equal(sent[0].input_kind, 'author');
+    assert.equal(field('chat-message').props.value, '描写茶馆');
+    assert.equal(field('creative-input-kind').props.value, 'discussion');
+    turn = { id: 'note', input_kind: 'discussion', message: '节奏如何？', reply: '可以慢一点。' };
+    generation = { status: 'failed', request_id: 'retry', body: {
+      request_id: 'retry', revision: session.revision, input_kind: 'source', message: '原作中有茶馆吗？' } };
+    await click(renderer, '刷新会话');
+    assert.doesNotMatch(text(renderer.root), /编辑回复|重新生成|恢复上一版回复/);
+    await click(renderer, '编辑输入');
+    assert.equal(field('creative-input-kind').props.value, 'discussion');
+    assert.equal(button(renderer, '保存并继续').props.disabled, true);
+    await change(field('chat-message'), '换视角如何？');
+    assert.equal(button(renderer, '保存并继续').props.disabled, false);
+    await click(renderer, '恢复到输入框');
+    assert.equal(field('creative-input-kind').props.value, 'source');
+    assert.equal(buttons(renderer).find(node => text(node) === '发送').props.disabled, true);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.EventSource = originalEvents;
+    globalThis.window = previous;
+  }
+});
+
 test('lost creation receipts reuse the request until a new chat or branch is started', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };

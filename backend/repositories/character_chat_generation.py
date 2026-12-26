@@ -68,22 +68,27 @@ class CharacterChatGenerationRepository:
         elif session_revision != revision:
             result["status"] = "superseded"
         if result["status"] in {"running", "failed", "interrupted"}:
-            _, message, replace_turn_id = json.loads(payload)
+            _, message, replace_turn_id, *kind = json.loads(payload)
             result["body"] = {
                 "revision": revision, "request_id": result["request_id"],
                 "message": message, "replace_turn_id": replace_turn_id,
+                **({"input_kind": kind[0]} if kind else {}),
             }
         else:
             result.pop("draft_text", None)
         return result
 
-    def claim(self, session, request_id, message, replace_turn_id=None, *, lease_seconds=660):
+    def claim(self, session, request_id, message, replace_turn_id=None, input_kind="story", *, lease_seconds=660):
         from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
         if not replace_turn_id and CharacterChatEnrichmentRepository(self.database).is_pending(session):
             raise EnrichmentInProgressError()
         now = time.time()
-        payload = json.dumps([session["revision"], message, replace_turn_id], ensure_ascii=False)
+        # Keep the original payload byte-identical for in-flight requests across upgrades.
+        body = [session["revision"], message, replace_turn_id]
+        if input_kind != "story":
+            body.append(input_kind)
+        payload = json.dumps(body, ensure_ascii=False)
         params = {
             "session": session["id"], "owner": session["owner_user_id"], "revision": session["revision"],
             "request": request_id, "payload": payload, "now": now,

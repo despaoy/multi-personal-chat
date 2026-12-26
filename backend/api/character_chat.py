@@ -29,7 +29,12 @@ from repositories.character_chat_generation import (
 from repositories.character_chat_proactive import CharacterChatProactiveRepository
 from repositories.character_chat_push import CharacterChatPushRepository
 from repositories.character_library import CharacterNotFoundError
-from services.character_chat import CharacterChatService, complete_with_provider
+from services.character_chat import (
+    CharacterChatService,
+    CreativeInputError,
+    CreativeOutputError,
+    complete_with_provider,
+)
 from services.character_chat_events import generation_events
 from services.character_chat_memory import enrich_state
 from services.character_chat_policy import LocalOnlyPolicyError
@@ -38,8 +43,33 @@ from services.character_chat_scene import SceneRecallError
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
 from services.character_web_push import WebPushConfig
+from services.creative_revision import can_restore_reply, revise_reply
 
 router = APIRouter(prefix="/api/character-chats", tags=["character-chats"])
+
+
+class CreativeSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    id: str = Field(min_length=1, max_length=100)
+    kind: Literal["world", "character", "relationship", "background", "outline", "constraint", "custom"]
+    title: str = Field(min_length=1, max_length=80)
+    content: str = Field(min_length=1, max_length=2000)
+    locked: bool
+    enabled: bool
+
+
+class CreativeConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    mode: Literal["roleplay", "story", "novel"]
+    sources: Literal["explicit", "off", "always"]
+    temperature: float = Field(ge=0, le=1.5)
+    settings: list[CreativeSetting] = Field(max_length=30)
+
+    @model_validator(mode="after")
+    def unique_settings(self):
+        if len({item.id for item in self.settings}) != len(self.settings):
+            raise ValueError("创作设定 ID 不能重复")
+        return self
 
 
 class CreateSession(BaseModel):
@@ -62,10 +92,12 @@ class CreateSession(BaseModel):
     network_policy: Literal["cloud_allowed", "local_only"] | None = None
     source_corpus_id: str | None = Field(default=None, min_length=1, max_length=100)
     without_original_sources: bool = False
+    creative: CreativeConfig | None = None
 
 
 class SendMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    input_kind: Literal["story", "author", "discussion", "source"] = "story"
     revision: int = Field(ge=1)
     request_id: str = Field(min_length=1, max_length=128)
     message: MessageText = Field(min_length=1, max_length=8000)
@@ -75,6 +107,22 @@ class SendMessage(BaseModel):
 class Revision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=1)
+
+
+class CreativeUpdate(Revision):
+    creative: CreativeConfig
+
+
+class ReplyRevision(Revision):
+    request_id: MessageText = Field(min_length=1, max_length=128)
+    reply: MessageText | None = Field(default=None, min_length=1, max_length=32000)
+    restore_turn_id: MessageText | None = Field(default=None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def choose_revision(self):
+        if (self.reply is None) == (self.restore_turn_id is None):
+            raise ValueError("请编辑回复或选择旧版本，二者只能选一项")
+        return self
 
 
 class MemoryCorrection(Revision):
@@ -261,6 +309,8 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
     jobs = CharacterChatEnrichmentRepository(repo.database)
     enrichment_pending = jobs.is_pending(session)
     enrichment_retryable = jobs.retryable(session)
+    if turns and turns[-1]["id"] != cursor and session["mode"] == "branch" and "creative" in session["state"]:
+        turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
     result = {"session": session, "turns": turns, "generation": generation,
@@ -389,11 +439,12 @@ async def generate_message(
         # Confirm ownership before queueing work or invoking a model.
         await asyncio.to_thread(chat.repository.current_revision, owner, session_id)
         await runtime.check_rate_limits("web", key, owner)
+        payload = body.model_dump(exclude={"input_kind"} if body.input_kind == "story" else None)
         return await container.character_chat_tasks.run(
             (owner, session_id, body.request_id),
-            body.model_dump(),
+            payload,
             lambda: runtime.submit(
-                lambda: chat.generate(owner, session_id, **body.model_dump()),
+                lambda: chat.generate(owner, session_id, **payload),
                 # A rewind can make an active model request obsolete while it is still running.
                 session_id=f"{key}:revision:{body.revision}",
                 priority=runtime.priority_for("web", "private"),
@@ -407,8 +458,10 @@ async def generate_message(
         raise HTTPException(409, "这条消息仍在生成，请稍后查询结果") from exc
     except EnrichmentInProgressError as exc:
         raise HTTPException(409, "上一轮记忆和关系仍在整理，请稍后继续发送") from exc
-    except LocalOnlyPolicyError as exc:
+    except (LocalOnlyPolicyError, CreativeInputError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    except CreativeOutputError as exc:
+        raise HTTPException(502, str(exc)) from exc
     except SceneRecallError as exc:
         raise HTTPException(503, "从历史对话核对当前剧情地点时失败，请稍后重试。") from exc
     except SourceFailure as exc:
@@ -448,6 +501,28 @@ async def generation_event_stream(session_id: str, request_id: str, owner=Depend
 @router.post("/{session_id}/messages/{turn_id}/retract")
 def retract_message(session_id: str, turn_id: str, body: Revision, owner=Depends(account), repo=Depends(repository)):
     return call(repo.retract, owner, session_id, turn_id, body.revision)
+
+
+@router.post("/{session_id}/turns/{turn_id}/revision")
+def revise_turn(session_id: str, turn_id: str, body: ReplyRevision, owner=Depends(account), repo=Depends(repository)):
+    try:
+        return call(
+            lambda: revise_reply(repo, owner, session_id, turn_id, **body.model_dump()),
+            conflict_detail="回复版本已变化，请刷新会话后重试",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.put("/{session_id}/creative")
+def update_creative(session_id: str, body: CreativeUpdate, owner=Depends(account), repo=Depends(repository)):
+    try:
+        return call(
+            repo.update_creative, owner, session_id, body.revision, body.creative.model_dump(),
+            conflict_detail="会话已变化，请刷新后重新核对创作设定",
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.put("/{session_id}/relationship")

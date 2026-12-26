@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
-import { ChatTranscript } from '@/components/chat/ChatTranscript';
+import { ChatTranscript, creativeInputLabels } from '@/components/chat/ChatTranscript';
+import { CreativeSettings } from '@/components/chat/CreativeSettings';
 import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
@@ -17,7 +18,7 @@ import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
 import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat } from '@/lib/api-contracts';
 import { createClientId } from '@/lib/client-id';
-import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory } from '@/lib/api-contracts';
+import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory, CreativeConfig } from '@/lib/api-contracts';
 
 const relationshipStages = { stranger: '初识', acquaintance: '认识', familiar: '熟悉', close: '亲近' };
 const relationshipTones = { restrained: '保持克制', playful: '可以轻松接梗' };
@@ -31,6 +32,11 @@ const enrichmentStages = new Map([
 ]);
 
 const DEFAULT_SESSION_TITLE = '新的相遇';
+const DEFAULT_CREATIVE: CreativeConfig = { mode: 'roleplay', sources: 'explicit', temperature: 0.85, settings: [] };
+
+function completeSettings(config: CreativeConfig) {
+  return config.settings.every(item => item.title.trim() && item.content.trim());
+}
 
 function rememberChatLocation(characterId: string, sessionId?: string) {
   const url = new URL(window.location.href);
@@ -92,7 +98,12 @@ function ChatWorkspace() {
   const [moreShared, setMoreShared] = useState(false);
   const [branchTurn, setBranchTurn] = useState<string>();
   const [hypothesis, setHypothesis] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const [creation, setCreation] = useState<{ premise: string; config: CreativeConfig }>();
+  const [creativeDraft, setCreativeDraft] = useState<{ revision: number; config: CreativeConfig }>();
+  const [replyDraft, setReplyDraft] = useState<string>();
+  const pendingReply = useRef<{ payload: string; id: string } | null>(null);
+  const busy = working || !!creativeDraft || replyDraft !== undefined;
   const [error, setError] = useState('');
   const [messageError, setMessageError] = useState('');
   const [newSession, setNewSession] = useState(true);
@@ -121,6 +132,7 @@ function ChatWorkspace() {
   const editingExcerpt = editingMemory && eventExcerpt(editingMemory);
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
   const turns = snapshot?.turns ?? [];
+  const latestInput = session?.state.creative ? turns.at(-1)?.input_kind : undefined;
   const generation = snapshot?.generation;
   const failure = generationFailure(generation?.error_code);
   const enrichmentPending = snapshot?.enrichment_pending;
@@ -139,6 +151,7 @@ function ChatWorkspace() {
   const revisedSummary = settingsChanged && relationshipScope === 'revised'
     ? revisionDraft ?? preview?.relationship.summary ?? '' : undefined;
   const canStart = !busy && !!selectedCharacter && (!source || (preview && !previewNeedsRefresh))
+    && (!creation || (!!creation.premise.trim() && completeSettings(creation.config)))
     && !needsSourceChoice && (!settingsChanged || acceptChange) && revisedSummary?.trim() !== '';
   const activeChat = useRef<{ sessionId: string; index: number; id?: string } | null>(null);
   const [historyRewrite, setHistoryRewrite] = useState(0);
@@ -178,6 +191,8 @@ function ChatWorkspace() {
     activeChat.current = null;
     rememberChatLocation(characterId);
     setSnapshot(undefined);
+    setCreativeDraft(undefined);
+    setReplyDraft(undefined);
     setNewSession(true);
     setSource('');
     setBranchTurn(undefined);
@@ -188,7 +203,8 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
+  const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
+    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const dismissMissing = useCallback((id: string) => {
@@ -254,6 +270,9 @@ function ChatWorkspace() {
     setMemoryDraft('');
     setMemoryEditing(undefined);
     resetCreation();
+    setCreation(undefined);
+    setCreativeDraft(undefined);
+    setReplyDraft(undefined);
     setSource('');
     setNewSession(false);
     setUnopenedSession(undefined);
@@ -306,6 +325,9 @@ function ChatWorkspace() {
     setSelectedShared([]);
     setUnopenedSession(undefined);
     setSnapshot(undefined);
+    setCreation(undefined);
+    setCreativeDraft(undefined);
+    setReplyDraft(undefined);
     setSource('');
     setAcceptChange(false);
     resetCreation();
@@ -348,12 +370,18 @@ function ChatWorkspace() {
     finally { setBusy(false); }
   }, []);
 
+  function canLeaveCreation() {
+    return !creation || (!creation.premise && creation.config === DEFAULT_CREATIVE)
+      || window.confirm('离开将丢弃尚未创建的剧情前提与设定，确定继续？');
+  }
+
   async function createSession(body: CreateCharacterChat) {
     const payload = JSON.stringify(body);
     if (pendingCreation.current?.payload !== payload) {
       pendingCreation.current = { payload, id: createClientId() };
     }
     const created = await api.createCharacterChat({ ...body, request_id: pendingCreation.current.id });
+    setCreation(undefined);
     resetCreation();
     await enterCreatedSession(created.id);
   }
@@ -394,9 +422,11 @@ function ChatWorkspace() {
   }, []);
 
   const editTurn = useCallback((message: string, turnId: string) => {
-    resetDraft(message, turnId);
+    const current = messageInput.current?.value;
+    if (session?.state.creative && current && current !== message && !window.confirm('用末轮输入替换当前草稿？')) return;
+    resetDraft(message, turnId, latestInput);
     messageInput.current?.focus();
-  }, [resetDraft]);
+  }, [session, latestInput, resetDraft]);
 
   const retractTurn = useCallback((turnId: string) => {
     if (!session || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
@@ -412,19 +442,42 @@ function ChatWorkspace() {
     });
   }, [session, snapshot, editing, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
 
+  async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
+    if (!ending || !session || working || editing || polling) return;
+    const payload = JSON.stringify([session.id, ending.id, session.revision, change]);
+    if (pendingReply.current?.payload !== payload) pendingReply.current = { payload, id: createClientId() };
+    await api.reviseCharacterReply(session.id, ending.id, {
+      revision: session.revision, request_id: pendingReply.current.id, ...change,
+    });
+    pendingReply.current = null;
+    setReplyDraft(undefined);
+    try {
+      await open(session.id);
+      await refreshSessions(characterId);
+      await refreshShared();
+    } catch (cause) {
+      throw new Error('回复已保存，刷新失败。请刷新会话，无需重复保存。', { cause });
+    }
+  }
+
+  function generate(regenerate = false) {
+    return run(() => send({
+      reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared, regenerate,
+    }), setMessageError);
+  }
+
   async function sendMessage(form: HTMLFormElement) {
+    if (busy) return;
     const viewport = form.closest('main');
     const start = viewport?.scrollTop ?? 0;
-    await run(() => send({
-      reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared,
-    }), setMessageError);
+    await generate();
     // Keep feedback and the next input visible unless the reader scrolled back.
     requestAnimationFrame(() => {
       if (form.isConnected && viewport && viewport.scrollTop >= start) form.scrollIntoView({ block: 'nearest' });
     });
   }
 
-  async function refreshRelationship(saved: CharacterChatSession) {
+  async function refreshSettings(saved: CharacterChatSession, label = '关系') {
     if (!snapshot) return;
     const { session } = snapshot;
     // Only this change committed. Keep the read-only memory conflict metadata from GET.
@@ -439,7 +492,7 @@ function ChatWorkspace() {
       await open(session.id);
       await refreshSessions(characterId);
     } catch (error) {
-      setError(`关系已保存，刷新失败。请刷新会话，无需重复保存。${error instanceof Error ? error.message : error}`);
+      setError(`${label}已保存，刷新失败。请刷新会话，无需重复保存。${error instanceof Error ? error.message : error}`);
     }
   }
 
@@ -588,6 +641,7 @@ function ChatWorkspace() {
         <Label htmlFor="chat-character">角色</Label>
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
           const nextCharacter = event.target.value;
+          if (!canLeaveCreation()) return;
           cancelRestore();
           rememberChatLocation(nextCharacter);
           setError('');
@@ -605,6 +659,8 @@ function ChatWorkspace() {
         })}>加载更多角色</Button>}
         {!characters.length && <p className="text-sm text-muted-foreground">先在“我的角色”中创建或导入角色。</p>}
         <Button disabled={busy || !characterId} className="w-full" onClick={() => {
+          if (!canLeaveCreation()) return;
+          setCreation(undefined);
           cancelRestore();
           rememberChatLocation(characterId);
           setUnopenedSession(undefined);
@@ -613,6 +669,7 @@ function ChatWorkspace() {
         }}>新会话</Button>
         <nav aria-label="会话列表" className="space-y-2">
           {sessions.map(item => <button key={item.id} disabled={busy} onClick={() => void run(async () => {
+            if (!canLeaveCreation()) return;
             if (!newSession && session?.id === item.id) return;
             cancelRestore();
             await open(item.id);
@@ -674,7 +731,8 @@ function ChatWorkspace() {
           await createSession({ character_id: characterId, title,
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
             expected_character_revision: preview?.character_revision ?? selectedCharacter.revision,
-            ...(!source ? { shared_memory_ids: selectedShared } : {}),
+            ...(creation ? { creative: creation.config, hypothesis: creation.premise.trim() }
+              : !source ? { shared_memory_ids: selectedShared } : {}),
             ...(preview && sourceSelection === 'none' ? { without_original_sources: true }
               : latestEdition && (sourceSelection === 'latest' || settingsChanged) ? { source_corpus_id: latestEdition.id } : {}),
             ...(preview ? { source_session_id: preview.source_session_id, source_revision: preview.source_revision, accept_settings_change: acceptChange,
@@ -688,11 +746,26 @@ function ChatWorkspace() {
           <p className="text-sm text-muted-foreground">开启后，聊天内容只交给管理员配置的本地模型；云端记忆、关系和摘要处理会跳过。继承仅本地会话或其共享记忆时自动保留此限制。</p>
           <Label htmlFor="chat-title">会话名称</Label><Input id="chat-title" required maxLength={100} value={title} onChange={event => setTitle(event.target.value)} disabled={busy} />
           <Label htmlFor="chat-source">关系起点</Label>
-          <select id="chat-source" className="w-full rounded-md border bg-background p-2" disabled={busy} value={source} onChange={event => { setSource(event.target.value); setAcceptChange(false); }}>
+          <select id="chat-source" className="w-full rounded-md border bg-background p-2" disabled={busy} value={creation ? 'creative' : source} onChange={event => {
+            if (!canLeaveCreation()) return;
+            const independent = event.target.value === 'creative';
+            setCreation(independent ? { premise: '', config: DEFAULT_CREATIVE } : undefined);
+            if (independent) setSelectedShared([]);
+            setSource(independent ? '' : event.target.value);
+            setAcceptChange(false);
+          }}>
             <option value="">从初识开始</option>
+            <option value="creative">独立创作（不继承私人记忆）</option>
             {sessions.filter(item => item.mode !== 'branch').map(item => <option key={item.id} value={item.id}>延续「{item.title}」</option>)}
           </select>
-          {!source && <details className="space-y-2 rounded-lg border p-3">
+          {creation && <>
+            <Label htmlFor="creative-premise">剧情前提</Label>
+            <textarea id="creative-premise" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3"
+              value={creation.premise} onChange={event => setCreation({ ...creation, premise: event.target.value })} />
+            <CreativeSettings value={creation.config} disabled={busy} onChange={config => setCreation({ ...creation, config })} />
+            {!completeSettings(creation.config) && <p role="status">请补全每条设定的标题和正文。</p>}
+          </>}
+          {!source && !creation && <details className="space-y-2 rounded-lg border p-3">
             <summary className="cursor-pointer">选择带入共享记忆（默认不带入）</summary>
             <p className="text-sm text-muted-foreground">仅供你自己的角色会话使用。取消共享只阻止之后带入，已经复制到其他会话的记忆需在对应会话中删除。</p>
             {sharedMemories.map(item => <div key={item.id} className="flex items-start justify-between gap-2 py-2">
@@ -782,7 +855,7 @@ function ChatWorkspace() {
             <input type="checkbox" checked={acceptChange} disabled={busy} onChange={event => setAcceptChange(event.target.checked)} />
             角色设定从版本 {preview?.previous_character_revision} 更新为 {preview?.character_revision}。确认使用所展示的新设定，并按上方选择继承关系、记忆与对话。
           </label>}
-          <Button disabled={!canStart}>开始聊天</Button>
+          <Button disabled={!canStart}>{creation ? '开始创作' : '开始聊天'}</Button>
         </form> : session && <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-medium">{session.title}</h2>
@@ -798,6 +871,26 @@ function ChatWorkspace() {
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
+          {session.state.creative && <form key={session.id} className="space-y-2" onSubmit={event => {
+            event.preventDefault();
+            if (!creativeDraft || working || !completeSettings(creativeDraft.config)) return;
+            void run(async () => {
+              const saved = await api.updateCreativeSettings(session.id, creativeDraft.revision, creativeDraft.config);
+              setCreativeDraft(undefined);
+              await refreshSettings(saved, '创作设置');
+            });
+          }}>
+            <CreativeSettings saved={session.state.creative} value={creativeDraft?.config ?? session.state.creative}
+              disabled={working || replyDraft !== undefined || generation?.status === 'running' || !!enrichmentPending || !!enrichmentRetryable}
+              onChange={config => setCreativeDraft(JSON.stringify(config) === JSON.stringify(session.state.creative)
+                ? undefined : { revision: creativeDraft?.revision ?? session.revision, config })} />
+            {creativeDraft && <div className="flex flex-wrap items-center gap-2">
+              <p role="status" className="text-sm">{completeSettings(creativeDraft.config)
+                ? '请先保存或放弃创作设置，再发送消息或切换会话。' : '请补全每条设定的标题和正文。'}</p>
+              <Button disabled={working || !completeSettings(creativeDraft.config)}>保存创作设置</Button>
+              <Button type="button" variant="ghost" disabled={working} onClick={() => setCreativeDraft(undefined)}>放弃更改</Button>
+            </div>}
+          </form>}
           {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id}
             historyRewrite={historyRewrite} onMissing={dismissMissing} />}
           {!!session.state.summaries?.length && <details className="rounded-lg border p-4">
@@ -825,13 +918,13 @@ function ChatWorkspace() {
               {session.state.relationship_proposal.evidence.map((item, index) => <blockquote key={index} className="border-l-2 pl-3 text-sm">{item.role === 'user' ? '你' : '角色'}：{item.quote}</blockquote>)}
               <div className="flex gap-2">{[true, false].map(accept => <Button key={String(accept)} disabled={busy} variant={accept ? 'default' : 'outline'} onClick={() => void run(async () => {
                 const saved = await api.resolveChatRelationshipProposal(session.id, session.revision, session.state.relationship_proposal!.id, accept);
-                await refreshRelationship(saved);
+                await refreshSettings(saved);
               })}>{accept ? '接受建议' : '保留原关系'}</Button>)}</div>
             </div>}
             <p className="my-3 text-sm text-muted-foreground">记录目前的相处状态与共同经历。调整绑定当前对话位置，撤回到此前会恢复当时的关系；已有分支保持独立。人物仍保有自己的立场。</p>
             <form className="space-y-2" onSubmit={event => { event.preventDefault(); void run(async () => {
               const saved = await api.updateChatRelationship(session.id, session.revision, relationshipStage, relationshipSummary, relationshipDimensions);
-              await refreshRelationship(saved);
+              await refreshSettings(saved);
             }); }}>
               <Label htmlFor="relationship-stage">熟悉程度</Label>
               <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => setStageDraft(event.target.value as typeof relationshipStage)}>
@@ -896,6 +989,31 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
+          {ending && (replyDraft === undefined ? <fieldset disabled={busy || polling || !!editing || !!branchTurn}
+            className="flex flex-wrap gap-2">
+            <legend className="sr-only">末轮回复</legend>
+            <Button variant="outline" onClick={() => setReplyDraft(ending.reply)}>编辑回复</Button>
+            <Button variant="outline" onClick={() => void generate(true)}>重新生成</Button>
+            {ending.can_restore_reply && ending.replaces_turn_id && <Button variant="outline" onClick={() => {
+              const previous = ending.replaces_turn_id;
+              if (previous && window.confirm('恢复上一版回复？当前回复将保留为可切换的上一版。')) {
+                void run(() => reviseReply({ restore_turn_id: previous }), setMessageError);
+              }
+            }}>恢复上一版回复</Button>}
+          </fieldset> : <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
+            event.preventDefault();
+            if (replyDraft.trim() && replyDraft !== ending.reply) {
+              void run(() => reviseReply({ reply: replyDraft }), setMessageError);
+            }
+          }}>
+            <Label htmlFor="creative-reply">编辑末轮回复</Label>
+            <textarea id="creative-reply" autoFocus required maxLength={32000} rows={8} disabled={working}
+              className="w-full rounded-md border bg-background p-3" value={replyDraft}
+              onChange={event => setReplyDraft(event.target.value)} />
+            <p className="text-sm text-muted-foreground">手动修改后将移除该回复的原作引文标记，可切换回上一版。</p>
+            <Button disabled={working || !replyDraft.trim() || replyDraft === ending.reply}>保存回复</Button>
+            <Button type="button" variant="ghost" disabled={working} onClick={() => setReplyDraft(undefined)}>取消编辑回复</Button>
+          </form>)}
           {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
             event.preventDefault();
             const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();
@@ -938,10 +1056,13 @@ function ChatWorkspace() {
             {session.source_corpus_id && (generation.error_code === 'source_index_failed' || generation.error_code === 'source_index_pending') &&
               <CharacterSourceRetry key={`${session.id}:${generation.request_id}:${generation.attempt}`}
                 session={session} failed={generation.error_code === 'source_index_failed'} busy={busy} run={run} />}
-            {generation.body && <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm">{generation.body.message}</p>}
+            {generation.body && <p className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm">
+              {session.state.creative && `${creativeInputLabels[generation.body.input_kind ?? 'story']} · `}{generation.body.message}
+            </p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;
-              if (!body || (draft && draft !== body.message && !window.confirm('用上次未完成的消息替换当前草稿？'))) return;
+              if (!body || (draft && (draft !== body.message || inputKind !== (body.input_kind ?? 'story'))
+                && !window.confirm('用上次未完成的消息替换当前草稿？'))) return;
               restoreDraft(session.id, body);
               messageInput.current?.focus();
             }}>恢复到输入框</Button>}
@@ -950,12 +1071,25 @@ function ChatWorkspace() {
             event.preventDefault();
             void sendMessage(event.currentTarget);
           }}>
+            {session.state.creative && <>
+              <Label htmlFor="creative-input-kind">输入类型</Label>
+              <select id="creative-input-kind" className="w-full rounded-md border bg-background p-2"
+                value={inputKind} disabled={busy || !!editing} onChange={event => setInputKind(event.target.value as typeof inputKind)}>
+                {Object.entries(creativeInputLabels).map(([kind, label]) => <option key={kind} value={kind}
+                  disabled={kind === 'source' && sourceUnavailable}>{label}</option>)}
+              </select>
+              <p className="text-sm text-muted-foreground">
+                剧情输入和作者指令会推进剧情。剧情讨论和原作查询仅供参考，不进入后续剧情。
+                {sourceUnavailable && '使用原作查询需绑定资料并开启原作检索。'}
+              </p>
+            </>}
             <Label htmlFor="chat-message">{editing ? '编辑消息并替换后续走向' : '发送消息'}</Label>
+            {unchangedQuestion && <p className="text-sm text-muted-foreground">请修改问题后再提交。</p>}
             {editMissing
               ? <p role="alert" className="text-sm text-destructive">原消息已撤回或被替换，无法保存此次编辑。请先复制需要保留的文字，再取消编辑。</p>
               : editing && <p className="text-sm text-muted-foreground">生成成功后，原消息及后续对话会退出当前走向。</p>}
             <textarea ref={messageInput} id="chat-message" required maxLength={8000} disabled={busy} rows={4} className="w-full rounded-md border bg-background p-3" value={draft} onChange={event => setDraft(event.target.value)} />
-            <div className="flex gap-2"><Button disabled={busy || !canSend}>{busy ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
+            <div className="flex gap-2"><Button disabled={busy || !canSend}>{working ? '正在处理…' : editing ? '保存并继续' : '发送'}</Button>
               {editing && <Button type="button" variant="ghost" disabled={busy} onClick={() => resetDraft()}>取消编辑</Button>}
             </div>
           </form>

@@ -1,0 +1,154 @@
+"""HTTP boundaries for creative settings and latest reply revisions."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from api.character_chat import CreativeConfig, repository, router, service
+from app.dependencies import get_current_user
+from app.runtime import RuntimeContainer
+from character.library import CharacterSettings
+from db.database import SQLiteDB
+from repositories.character_chat import CharacterChatRepository
+from services.character_chat import CharacterChatService
+
+WORLD = dict(id="island", kind="world", title="群岛", content="岛上没有电", locked=True, enabled=True)
+CONFIG = dict(mode="novel", sources="off", temperature=0, settings=[WORLD])
+
+
+@pytest.mark.parametrize("change", [
+    {"settings": [WORLD, {**WORLD, "id": " island ", "locked": False}]},
+    {"settings": [{**WORLD, "content": "  "}]},
+    {"settings": [{**WORLD, "title": " "}]},
+    {"settings": [{**WORLD, "id": str(i)} for i in range(31)]},
+    {"settings": [{**WORLD, "instruction": "未知字段"}]},
+    {"temperature": 1.51},
+    {"temperature": True},
+])
+def test_reject_invalid_creative_settings(change):
+    with pytest.raises(ValidationError):
+        CreativeConfig.model_validate({**CONFIG, **change})
+
+
+@pytest.fixture
+def creative_api(tmp_path):
+    db = SQLiteDB(tmp_path / "creative.db")
+    try:
+        repo = CharacterChatRepository(db)
+        character = repo.characters.create("1", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[repository] = lambda: repo
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+        with TestClient(app) as client:
+            yield client, repo, character
+    finally:
+        db.close_connection()
+
+
+def test_creative_settings_require_session_owner_and_current_revision(creative_api):
+    client, _, character = creative_api
+    root = "/api/character-chats"
+    body = dict(character_id=character["id"], title="夜航", request_id="first", creative=CONFIG)
+    created = client.post(root, json=body)
+    assert created.status_code == 201
+    session = created.json()
+    assert session["state"]["creative"] == CONFIG
+    assert client.post(root, json=body).json()["id"] == session["id"]
+    url = f"{root}/{session['id']}/creative"
+    rev = session["revision"]
+    assert client.put(url, json=dict(revision=rev, creative={**CONFIG, "settings": []})).status_code == 422
+    update = dict(revision=rev, creative={**CONFIG, "temperature": 1.5})
+    saved = client.put(url, json=update).json()
+    assert saved["revision"] == rev + 1 and saved["state"]["creative"] == update["creative"]
+    assert client.put(url, json=update).status_code == 409
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+    assert client.put(url, json={**update, "revision": rev + 1}).status_code == 404
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "1", "auth_type": "api_key"}
+    assert client.put(url, json=update).status_code == 403
+
+
+def test_revise_and_restore_latest_reply_with_lost_receipt(creative_api):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG)
+    original = repo.commit_turn(session, "first", "抵达港口", "岸上灯火通明。", "test")
+    root = f"/api/character-chats/{session['id']}"
+    url = f"{root}/turns/{original['id']}/revision"
+    edit = dict(request_id="edit", revision=session["revision"] + 1)
+    for fields in ({}, {"reply": " "}, {"reply": "x" * 32001}, {"reply": "黑夜", "restore_turn_id": "old"}):
+        assert client.post(url, json={**edit, **fields}).status_code == 422
+    edit["reply"] = "岸上一片漆黑。"
+    edited = client.post(url, json=edit).json()
+    assert edited["reply"] == edit["reply"]
+    assert client.post(url, json=edit).json()["id"] == edited["id"]
+    assert client.post(url, json={**edit, "request_id": "stale"}).status_code == 409
+    snapshot = client.get(root).json()
+    assert len(snapshot["turns"]) == 1
+    assert snapshot["turns"][0]["can_restore_reply"] is True
+    previous = snapshot["turns"][0]["replaces_turn_id"]
+    assert previous == original["id"]
+    restore = dict(request_id="restore", revision=edit["revision"] + 1, restore_turn_id=previous)
+    url = f"{root}/turns/{edited['id']}/revision"
+    assert client.post(url, json=restore).json()["reply"] == original["reply"]
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+    assert client.post(url, json=restore).status_code == 404
+
+
+def test_restore_button_only_for_current_ending_with_unchanged_input(creative_api):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG)
+    sid = session["id"]
+    first = repo.commit_turn(session, "start", "登船", "出发。", "test")
+    old = repo.commit_turn(repo.get("1", sid), "second", "返航", "靠岸。", "test")
+    repo.commit_turn(repo.get("1", sid), "edit", "转向", "调头。", "test", replace_turn_id=old["id"])
+    url = f"/api/character-chats/{sid}"
+    previous, ending = client.get(url).json()["turns"]
+    assert "can_restore_reply" not in previous
+    assert ending["can_restore_reply"] is False
+    params = {"include_turn_states": False, "after_turn": first["id"]}
+    assert client.get(url, params=params).json()["turns"][0]["can_restore_reply"] is False
+
+
+@pytest.mark.asyncio
+async def test_inflight_generation_distinguishes_discussion_from_story(creative_api):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def submit(factory, **kwargs):
+        started.set()
+        await release.wait()
+        return await factory()
+
+    runtime = SimpleNamespace(submit=submit, check_rate_limits=AsyncMock(), priority_for=lambda *_: 1)
+    client.app.state.runtime_container = RuntimeContainer(repo.database, lambda: False, runtime)
+    complete = AsyncMock(return_value=("她把最后的烛火吹熄。", "test"))
+    client.app.dependency_overrides[service] = lambda: CharacterChatService(repo.database, complete)
+    body = dict(revision=1, request_id="same", message="她把灯熄了？")
+    discussion = {**body, "input_kind": "discussion"}
+    url = f"/api/character-chats/{session['id']}/messages"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url="https://isolated") as http:
+        active = asyncio.create_task(http.post(url, json=body))
+        try:
+            await asyncio.wait_for(started.wait(), 3)
+            conflict = await asyncio.wait_for(http.post(url, json=discussion), 3)
+            assert conflict.status_code == 409
+        finally:
+            release.set()
+            response = await active
+        assert response.status_code == 200 and response.json()["input_kind"] == "story"
+        assert (await http.post(url, json=discussion)).status_code == 409
+        followup = {**discussion, "revision": 2, "request_id": "next"}
+        rejected = await http.post(url, json={**followup, "input_kind": "source"})
+        assert rejected.status_code == 422 and "原作" in rejected.json()["detail"]
+        assert (await http.post(url, json=followup)).json()["input_kind"] == "discussion"
+        complete.return_value = ("```branch_proposals\n[]\n```", "test")
+        invalid = await http.post(url, json={**body, "revision": 3, "request_id": "empty"})
+        assert invalid.status_code == 502 and "branch_proposals" not in invalid.text
+        assert repo.current_revision("1", session["id"]) == 3

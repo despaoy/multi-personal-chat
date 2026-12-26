@@ -125,7 +125,7 @@ class CharacterChatRepository:
         # A rewind snapshot can contain every memory and summary accumulated so far.
         columns = "t.*" if include_states else (
             "t.id,t.session_id,t.position,t.request_id,t.request_revision,t.replaces_turn_id,"
-            "t.message,t.reply,t.model,t.active,t.created_at"
+            "t.message,t.reply,t.model,t.active,t.created_at,t.input_kind"
         )
         params = {"id": session_id, "owner": owner}
         bounds = ""
@@ -421,6 +421,7 @@ class CharacterChatRepository:
                 "session_id": session_id,
                 "created_at": turn["created_at"],
                 "message": turn["message"],
+                "input_kind": turn["input_kind"],
                 "reply": turn["reply"],
                 "evidence": turn["evidence"],
                 "state_after": json.loads(turn["state_after_json"]),
@@ -440,6 +441,9 @@ class CharacterChatRepository:
         return history
 
     def create(self, owner, character_id, title, *, request_id=None, **options):
+        # Keep pre-creative creation receipts replayable when the API supplies its default.
+        if options.get("creative") is None:
+            options.pop("creative", None)
         if request_id is None:
             return self._create(owner, character_id, title, uuid.uuid4().hex, None, **options)
 
@@ -492,13 +496,15 @@ class CharacterChatRepository:
         network_policy=None,
         source_corpus_id=None,
         without_original_sources=False,
+        creative=None,
     ):
         if network_policy not in {None, "cloud_allowed", "local_only"}:
             raise ValueError("无效的模型网络策略")
         character = self.characters.get(owner, character_id)
         state = initial_state()
         baseline = {"history": [], "state": state}
-        mode = "initial"
+        independent_creation = creative is not None and not source_session_id
+        mode = "branch" if independent_creation else "initial"
         settings_changed = False
         statements = []
         if source_session_id:
@@ -546,6 +552,14 @@ class CharacterChatRepository:
             )
         elif source_turn_id or source_revision is not None:
             raise ValueError("继承起点需要指定来源会话")
+        if creative is not None:
+            if mode != "branch":
+                raise ValueError("创作分支只能独立创建或从消息节点分叉")
+            if "creative" in state and state["creative"] != creative:
+                raise ValueError("请先继承分叉点的创作设定，再在新分支修改")
+            # The original node's checkpoint must not acquire a child's settings.
+            state = {**state, "creative": creative}
+            baseline["state"] = state
         if hypothesis and mode != "branch":
             raise ValueError("剧情假设仅能用于假想分支")
         excluded = set(excluded_memory_ids or [])
@@ -601,7 +615,7 @@ class CharacterChatRepository:
                 **({"relationship_revised": True} if revising else {}),
                 "inherit_history": inherit_history,
             }
-        if mode != "branch":
+        if not source_turn_id:
             if (
                 expected_character_revision is not None
                 and expected_character_revision != character["settings_revision"]
@@ -677,9 +691,9 @@ class CharacterChatRepository:
 
         source_repo = CharacterSourceRepository(self.database)
         if without_original_sources:
-            if mode != 'continuation' or source_corpus_id is not None:
-                raise ValueError('仅可为延续会话选择不使用原作资料，且不能同时指定资料版本')
-        elif mode == 'branch':
+            if (mode != 'continuation' and not independent_creation) or source_corpus_id is not None:
+                raise ValueError('仅可为延续会话或独立创作选择不使用原作资料，且不能同时指定资料版本')
+        elif source_turn_id:
             inherited_corpus = selected.get('source_corpus_id')
             if source_corpus_id is not None and source_corpus_id != inherited_corpus:
                 raise ValueError('分支必须使用起点的资料版本')
@@ -690,13 +704,13 @@ class CharacterChatRepository:
             editions = source_repo.list(owner, character_id, character['settings_revision'], 1)
             source_corpus_id = editions[0]['id'] if editions else None
         if source_corpus_id:
-            if mode != 'branch':
+            if not source_turn_id:
                 corpus = source_repo.get(owner, source_corpus_id)
                 if corpus['character_id'] != character_id or corpus['character_revision'] != character['settings_revision']:
                     raise ValueError('资料版本不属于当前角色设定版本')
             # A historical branch preserves the edition's identity even after
             # retrieval is revoked. It does not read the edition's source text.
-            active_only = '' if mode == 'branch' else ' AND revoked=0'
+            active_only = '' if source_turn_id else ' AND revoked=0'
             statements.append((
                 'UPDATE character_source_corpora SET revoked=revoked WHERE id=:corpus AND owner_user_id=:owner '
                 'AND character_id=:character AND character_revision=:revision' + active_only,
@@ -757,6 +771,40 @@ class CharacterChatRepository:
             1,
         )
 
+    def require_latest_turn(self, owner, session_id, turn_id):
+        rows = self.database.execute_sql(
+            "SELECT t.id,t.session_id,t.position,t.replaces_turn_id,t.message,t.input_kind "
+            "FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id "
+            "WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 ORDER BY t.position DESC LIMIT 1",
+            {"owner": owner, "session": session_id},
+        )
+        if not rows or rows[0]["id"] != turn_id:
+            raise RevisionConflictError()
+        return dict(rows[0])
+
+    def previous_reply(self, owner, turn):
+        rows = self.database.execute_sql(
+            "SELECT t.reply,t.model,t.message,t.input_kind,e.payload_json FROM character_chat_turns t "
+            "JOIN character_chat_sessions s ON s.id=t.session_id "
+            "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
+            "WHERE s.owner_user_id=:owner AND t.session_id=:session AND t.id=:id AND t.active=0 AND t.position<:position",
+            {"owner": owner, "session": turn["session_id"], "id": turn["replaces_turn_id"], "position": turn["position"]},
+        )
+        if not rows:
+            raise RevisionConflictError()
+        return self.decode_turn(rows[0])
+
+    def reply_revision_receipt(self, owner, session_id, edit_key, restore_key):
+        rows = self.database.execute_sql(
+            "SELECT t.*,e.payload_json,old.replaces_turn_id AS previous_id FROM character_chat_turns t "
+            "JOIN character_chat_sessions s ON s.id=t.session_id "
+            "JOIN character_chat_turns old ON old.session_id=t.session_id AND old.id=t.replaces_turn_id "
+            "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
+            "WHERE s.owner_user_id=:owner AND t.session_id=:session AND t.request_id IN (:edit,:restore)",
+            {"owner": owner, "session": session_id, "edit": edit_key, "restore": restore_key},
+        )
+        return self.decode_turn(rows[0]) if rows else None
+
     def prior(self, owner, session_id, request_id):
         self.current_revision(owner, session_id)
         rows = self.database.execute_sql(
@@ -768,7 +816,7 @@ class CharacterChatRepository:
 
     def commit_turn(
         self, session, request_id, message, reply, model, *, state=None, replace_turn_id=None, evidence=None,
-        generation_token=None,
+        generation_token=None, input_kind="story",
         enqueue_enrichment=False,
         source_corpus_id=None,
     ):
@@ -819,6 +867,7 @@ class CharacterChatRepository:
             "position": position,
             "request": request_id,
             "message": message,
+            "input_kind": input_kind,
             "reply": reply,
             "model": model,
             "revision": session["revision"],
@@ -828,8 +877,9 @@ class CharacterChatRepository:
         }
         statements.append(
             (
-                "INSERT INTO character_chat_turns (id,session_id,position,request_id,request_revision,replaces_turn_id,message,reply,model,active,state_after_json,created_at) "
-                "VALUES (:id,:session,:position,:request,:revision,:replaces,:message,:reply,:model,1,:state,:now)",
+                "INSERT INTO character_chat_turns (id,session_id,position,request_id,request_revision,replaces_turn_id,"
+                "message,input_kind,reply,model,active,state_after_json,created_at) "
+                "VALUES (:id,:session,:position,:request,:revision,:replaces,:message,:input_kind,:reply,:model,1,:state,:now)",
                 params,
                 1,
             )
@@ -880,38 +930,60 @@ class CharacterChatRepository:
              params, None),
         )
 
-    def before_turn(self, owner, session_id, turn_id, *, include_history=True, evidence: EvidenceScope = "all"):
-        session = self.get(owner, session_id)
-        position = self._active_position(owner, session_id, turn_id)
+    def _rewind_point(self, session, turn_id):
+        session_id = session["id"]
+        position = self._active_position(session["owner_user_id"], session_id, turn_id)
         # Previous edits can leave gaps. Restore exactly the last surviving checkpoint.
         previous = self.database.execute_sql(
             "SELECT id,state_after_json FROM character_chat_turns "
             "WHERE session_id=:session AND active=1 AND position<:position ORDER BY position DESC LIMIT 1",
             {"session": session_id, "position": position},
         )
+        state = json.loads(previous[0]["state_after_json"]) if previous else session["baseline"]["state"]
+        # Rewind derived story state, not the author's current settings and locks.
+        if "creative" in session["state"]:
+            state = {**state, "creative": session["state"]["creative"]}
+        return position, previous[0]["id"] if previous else None, state
+
+    def before_turn(self, owner, session_id, turn_id, *, include_history=True, evidence: EvidenceScope = "all"):
+        session = self.get(owner, session_id)
+        position, previous_id, state = self._rewind_point(session, turn_id)
         earlier = []
-        if previous and include_history:
-            earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous[0]["id"],
+        if previous_id and include_history:
+            earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous_id,
                                          evidence=evidence)
         if self.current_revision(owner, session_id) != session["revision"]:
             raise RevisionConflictError()
-        state = json.loads(previous[0]["state_after_json"]) if previous else session["baseline"]["state"]
         return session, earlier, state, position
 
     def retract(self, owner, session_id, turn_id, revision):
-        session, _, state, position = self.before_turn(owner, session_id, turn_id, include_history=False)
+        session = self._read_session(owner, session_id)
         if session["revision"] != revision:
             raise RevisionConflictError()
-        self.database.revision_transaction(
-            [
-                self.cas(session, state),
-                *self.deactivate_after(session_id, position),
-                ("UPDATE character_chat_proactive_policies SET inactivity_due_at=NULL,inactivity_turn_id=NULL "
-                 "WHERE session_id=:session AND inactivity_due_at IS NOT NULL", {"session": session_id}, None),
-                *self.revoke_changed_shares(session_id, state),
-            ]
-        )
+        position, previous_id, state = self._rewind_point(session, turn_id)
+        statements = [
+            self.cas(session, state),
+            *self.deactivate_after(session_id, position),
+            ("UPDATE character_chat_proactive_policies SET inactivity_due_at=NULL,inactivity_turn_id=NULL "
+             "WHERE session_id=:session AND inactivity_due_at IS NOT NULL", {"session": session_id}, None),
+            *self.revoke_changed_shares(session_id, state),
+        ]
+        if "creative" in state:
+            statements.append(self._checkpoint(session, previous_id, state))
+        self.database.revision_transaction(statements)
         return self.get(owner, session_id)
+
+    def update_creative(self, owner, session_id, revision, creative):
+        session, latest_id = self.session_with_latest_turn_id(owner, session_id, revision)
+        current = session["state"].get("creative")
+        if session["mode"] != "branch" or current is None:
+            raise ValueError("只能修改创作分支的设定")
+        settings = {item["id"]: item for item in creative["settings"]}
+        for item in current["settings"]:
+            if item["locked"] and settings.get(item["id"]) not in (item, {**item, "locked": False}):
+                raise ValueError("请先单独解锁设定，再修改或删除")
+        state = {**session["state"], "creative": creative}
+        return self._save_at_latest_turn(session, latest_id, state)
 
     def update_relationship(self, owner, session_id, revision, stage, summary, dimensions=None):
         """Anchor an explicit relationship adjustment at the current conversation point."""
@@ -950,25 +1022,24 @@ class CharacterChatRepository:
         statements = [self.cas(session, state)]
         if state["memories"] != session["state"]["memories"]:
             statements.extend(self.revoke_changed_shares(session_id, state))
-        if latest_id is not None:
-            statements.append(
-                (
-                    "UPDATE character_chat_turns SET state_after_json=:state WHERE id=:id AND session_id=:session AND active=1",
-                    {"id": latest_id, "session": session_id, "state": json.dumps(state, ensure_ascii=False)},
-                    1,
-                )
-            )
-        else:
-            baseline = {**session["baseline"], "state": state}
-            statements.append(
-                (
-                    "UPDATE character_chat_sessions SET baseline_json=:baseline WHERE id=:id",
-                    {"id": session_id, "baseline": stored_baseline(baseline)},
-                    1,
-                )
-            )
+        statements.append(self._checkpoint(session, latest_id, state))
         self.database.revision_transaction(statements)
         return self.get(owner, session_id)
+
+    @staticmethod
+    def _checkpoint(session, latest_id, state):
+        if latest_id is not None:
+            return (
+                "UPDATE character_chat_turns SET state_after_json=:state WHERE id=:id AND session_id=:session AND active=1",
+                {"id": latest_id, "session": session["id"], "state": json.dumps(state, ensure_ascii=False)},
+                1,
+            )
+        baseline = {**session["baseline"], "state": state}
+        return (
+            "UPDATE character_chat_sessions SET baseline_json=:baseline WHERE id=:id",
+            {"id": session["id"], "baseline": stored_baseline(baseline)},
+            1,
+        )
 
     def manage_memory(self, owner, session_id, revision, *, content=None, memory_id=None, replace_ids=()):
         """User corrections apply to every snapshot in this session, never other branches.

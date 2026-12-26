@@ -171,8 +171,13 @@ export interface CharacterChatEvidence {
   reason?: string;
 }
 
+export type CreativeInputKind = 'story' | 'author' | 'discussion' | 'source';
+
 export interface CharacterChatTurn {
   id: string;
+  replaces_turn_id?: string | null;
+  can_restore_reply?: boolean;
+  input_kind?: CreativeInputKind;
   session_id: string;
   position: number;
   request_id: string;
@@ -213,6 +218,20 @@ interface CharacterChatRelationship {
   dimensions?: CharacterChatRelationshipDimensions;
 }
 
+export interface CreativeConfig {
+  mode: 'roleplay' | 'story' | 'novel';
+  sources: 'explicit' | 'off' | 'always';
+  temperature: number;
+  settings: Array<{
+    id: string;
+    kind: 'world' | 'character' | 'relationship' | 'background' | 'outline' | 'constraint' | 'custom';
+    title: string;
+    content: string;
+    locked: boolean;
+    enabled: boolean;
+  }>;
+}
+
 export interface CharacterChatSession extends CharacterChatSummary {
   source_turn_id: string | null;
   source_corpus_id: string | null;
@@ -222,9 +241,11 @@ export interface CharacterChatSession extends CharacterChatSummary {
   hypothesis: string;
   baseline: { history: Array<{
     id: string; session_id: string; message: string; reply: string;
+    input_kind?: CreativeInputKind;
     character_revision?: number; source_corpus_id?: string | null; evidence?: CharacterChatEvidence;
   }> };
   state: {
+    creative?: CreativeConfig;
     relationship: CharacterChatRelationship;
     relationship_proposal?: CharacterChatRelationship & { id: string; summary: string; evidence: CharacterChatRelationshipEvidence };
     memories: CharacterChatMemory[];
@@ -247,6 +268,7 @@ export interface CharacterChatGeneration {
 }
 
 export interface CreateCharacterChat {
+  creative?: CreativeConfig;
   request_id?: string;
   source_corpus_id?: string;
   without_original_sources?: boolean;
@@ -307,6 +329,7 @@ export interface ContinuationPreview {
 }
 
 export interface SendCharacterChatMessage {
+  input_kind?: CreativeInputKind;
   revision: number;
   request_id: string;
   message: string;

@@ -1,0 +1,162 @@
+from dataclasses import replace
+
+import pytest
+
+from character.library import CharacterSettings
+from db.database import SQLiteDB
+from db.errors import RevisionConflictError
+from inference.generation_request import RetrievalResult, build_generation_request
+from inference.prompt_policy import RAG_GROUNDING_PROMPT
+from repositories.character_chat import CharacterChatRepository
+from repositories.character_library import CharacterNotFoundError
+from repositories.character_sources import CharacterSourceRepository
+from services.character_chat import CharacterChatService, CreativeInputError
+
+WORLD = dict(id="world", kind="world", title="海岛", content="只有夜晚", locked=True, enabled=True)
+CREATIVE = dict(mode="story", sources="explicit", temperature=0.8, settings=[WORLD])
+
+
+@pytest.fixture
+def chat(tmp_path):
+    db = SQLiteDB(tmp_path / "creative.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("owner", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        yield repo, char["id"]
+    finally:
+        db.close_connection()
+
+
+def test_independent_creation_uses_current_sources_without_private_imports(chat):
+    repo, character = chat
+    sources = CharacterSourceRepository(repo.database)
+    corpus = sources.publish("owner", character, 1, [dict(id="doc", title="原作", content="海岛")])
+    args = ("owner", character, "长夜")
+    story = repo.create(*args, creative=CREATIVE, hypothesis="没有日出")
+    assert story["mode"] == "branch" and story["hypothesis"] == "没有日出"
+    assert story["source_session_id"] is None and story["source_turn_id"] is None
+    assert story["source_corpus_id"] == corpus["id"]
+    assert not story["state"]["memories"] and not story["baseline"]["history"]
+    blank = repo.create(*args, creative=CREATIVE, without_original_sources=True)
+    assert blank["source_corpus_id"] is None
+    with pytest.raises(ValueError, match="共享记忆"):
+        repo.create(*args, creative=CREATIVE, shared_memory_ids=["personal"])
+    sources.revoke("owner", corpus["id"])
+    with pytest.raises(CharacterNotFoundError):
+        repo.create(*args, creative=CREATIVE, source_corpus_id=corpus["id"])
+
+
+@pytest.mark.asyncio
+async def test_story_uses_sources_as_reference_and_excludes_discussions_across_forks(chat):
+    repo, character = chat
+    source = CharacterSourceRepository(repo.database)
+    source.publish("owner", character, 1, [dict(id="doc", title="原作", content="岛上有白昼")])
+    session = repo.create("owner", character, "长夜", creative=CREATIVE, hypothesis="岛上没有太阳")
+    lookups, plans = [], []
+
+    async def retrieve(request, session, **kwargs):
+        lookups.append(request.message)
+        return replace(request, retrieval=RetrievalResult(status="ok", evidence="岛上有白昼"))
+
+    async def complete(request, session, request_id):
+        plans.append(build_generation_request(request))
+        return "回应" + request.message, "test"
+
+    service = CharacterChatService(repo.database, complete, sources=retrieve, background=True)
+
+    async def send(kind, message):
+        sid = session["id"]
+        return await service.generate("owner", sid, revision=repo.current_revision("owner", sid),
+                                      request_id=message, message=message, input_kind=kind)
+
+    await send("author", "第三人称写海面")
+    await send("discussion", "考虑彩虹结局")
+    point = await send("source", "查询岛屿")
+    assert lookups == ["查询岛屿"]
+    assert plans[-1].generation["temperature"] == 0.5
+    assert RAG_GROUNDING_PROMPT in plans[-1].messages[0]["content"]
+    session = repo.create("owner", character, "子分支", source_session_id=session["id"], source_turn_id=point["id"],
+                          source_revision=repo.current_revision("owner", session["id"]), hypothesis="发生地震")
+    sid = session["id"]
+    session = repo.update_creative("owner", sid, session["revision"], dict(CREATIVE, sources="always"))
+    await send("story", "继续")
+    plan = plans[-1]
+    assert lookups == ["查询岛屿", "继续"]
+    assert plan.generation["temperature"] == CREATIVE["temperature"]
+    assert RAG_GROUNDING_PROMPT not in plan.messages[0]["content"]
+    text = "".join(m["content"] for m in plan.messages)
+    assert all(term in text for term in ("作者指令", "第三人称写海面", "只有夜晚", "岛上有白昼", "发生地震"))
+    assert not any(term in text for term in ("彩虹结局", "查询岛屿", "locked"))
+    repo.update_creative("owner", sid, repo.current_revision("owner", sid), dict(CREATIVE, sources="off"))
+    with pytest.raises(CreativeInputError):
+        await send("source", "原作查询")
+    assert len(lookups) == 2
+
+
+def test_ordinary_creation_and_fork_do_not_rewrite_the_source_checkpoint(chat):
+    repo, character = chat
+    args = ("owner", character, "旧会话")
+    ordinary = repo.create(*args, request_id="old", network_policy="local_only")
+    assert repo.create(*args, request_id="old", network_policy="local_only", creative=None) == ordinary
+    with pytest.raises(ValueError, match="创作分支"):
+        repo.update_creative("owner", ordinary["id"], ordinary["revision"], CREATIVE)
+    turn = repo.commit_turn(ordinary, "first", "你好", "你好", "test")
+    origin = dict(source_session_id=ordinary["id"], source_revision=ordinary["revision"] + 1)
+    with pytest.raises(ValueError, match="消息节点"):
+        repo.create(*args, **origin, creative=CREATIVE)
+    child = repo.create(*args, **origin, source_turn_id=turn["id"], creative=CREATIVE)
+    assert child["state"]["creative"] == CREATIVE
+    assert child["network_policy"] == "local_only"
+    assert "creative" not in child["baseline"]["history"][0]["state_after"]
+    assert "creative" not in repo.get("owner", ordinary["id"])["state"]
+
+
+def test_locked_setting_requires_explicit_unlock_and_current_revision(chat):
+    repo, character = chat
+    story = repo.create("owner", character, "长夜", creative=CREATIVE)
+    sid, revision = story["id"], story["revision"]
+    unlocked = dict(WORLD, locked=False)
+    for settings in ([], [dict(WORLD, enabled=False)], [dict(unlocked, content="日出")]):
+        with pytest.raises(ValueError, match="解锁"):
+            repo.update_creative("owner", sid, revision, dict(CREATIVE, settings=settings))
+    with pytest.raises(CharacterNotFoundError):
+        repo.update_creative("other", sid, revision, CREATIVE)
+    updated = repo.update_creative("owner", sid, revision, dict(CREATIVE, settings=[unlocked]))
+    with pytest.raises(RevisionConflictError):
+        repo.update_creative("owner", sid, revision, CREATIVE)
+    edited = dict(CREATIVE, settings=[dict(unlocked, content="日出")])
+    result = repo.update_creative("owner", sid, updated["revision"], edited)
+    assert result["baseline"]["state"]["creative"] == edited
+    deleted = repo.update_creative("owner", sid, result["revision"], dict(CREATIVE, settings=[]))
+    assert deleted["state"]["creative"]["settings"] == []
+
+
+def test_fork_uses_selected_settings_but_rewind_keeps_author_changes(chat):
+    repo, character = chat
+    args = ("owner", character, "长夜")
+    initial = dict(CREATIVE, settings=[])
+    story = repo.create(*args, request_id="story", creative=initial)
+    sid = story["id"]
+    first = repo.commit_turn(story, "first", "开场", "天黑了", "test")
+    second = repo.commit_turn(repo.get("owner", sid), "second", "继续", "夜色渐浓", "test")
+    updated = repo.update_creative("owner", sid, repo.current_revision("owner", sid), CREATIVE)
+
+    def fork(turn, **options):
+        return repo.create(
+            *args, source_session_id=sid, source_turn_id=turn["id"],
+            source_revision=repo.current_revision("owner", sid), **options,
+        )
+
+    child = fork(first)
+    assert child["state"]["creative"] == initial
+    assert fork(second)["state"]["creative"] == CREATIVE
+    with pytest.raises(ValueError, match="分叉点"):
+        fork(second, creative=initial)
+    _, _, replacement_state, _ = repo.before_turn("owner", sid, second["id"])
+    assert replacement_state["creative"] == CREATIVE
+    rewound = repo.retract("owner", sid, second["id"], updated["revision"])
+    assert fork(first)["state"]["creative"] == CREATIVE
+    assert repo.get("owner", child["id"], include_inherited_states=False)["state"]["creative"] == initial
+    empty = repo.retract("owner", sid, first["id"], rewound["revision"])
+    assert empty["baseline"]["state"]["creative"] == CREATIVE
+    assert repo.create(*args, request_id="story", creative=initial)["id"] == sid

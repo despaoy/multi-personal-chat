@@ -214,7 +214,12 @@ class GenerationRequest:
     branch_openings: tuple[tuple[int, str], ...] = field(default=(), repr=False)
     # One date per admitted user turn, in full history order, when dates are displayed.
     dialogue_dates: tuple[str | None, ...] = field(default=(), repr=False)
+    # Only the server-side story editor can choose reference-only retrieval.
+    creative_input_label: str = ""
 
+    @property
+    def creative_prose(self) -> bool:
+        return bool(self.creative_input_label)
 
 
 @dataclass(frozen=True)
@@ -266,7 +271,7 @@ def _task_history(request: GenerationRequest) -> tuple[list[Message], str, int]:
     history = [{"role": item["role"], "content": item["content"]} for item in request.history]
     task = request.retrieval.identity_task
     if (
-        not request.retrieval.has_evidence
+        request.creative_prose or not request.retrieval.has_evidence
         or request.retrieval.source_lookup
         or getattr(request.character_context, "branch_context", "")
         or not isinstance(task, Mapping)
@@ -346,7 +351,8 @@ def _system_prompt(request: GenerationRequest) -> str:
                 )
         prompt = compose_system_prompt(
             persona,
-            include_rag=request.retrieval.has_evidence,
+            include_rag=request.retrieval.has_evidence and not request.creative_prose,
+            creative_prose=request.creative_prose,
             dynamic_context=dynamic_context,
         )
         prompt = "\n\n".join(filter(None, (prompt, RUNTIME_CAPABILITY_POLICY)))
@@ -361,6 +367,12 @@ def _system_prompt(request: GenerationRequest) -> str:
     # 净化只能删除结构字符，语义级注入内容仍会以系统区权威出现。
     # 3.3.0 起改由 build_grounded_user_message 放入用户消息的
     # <speaker_label> 不可信参考区。
+    if request.creative_prose:
+        return prompt + (
+            "\n这是虚构剧情。按对话顺序，以最后明示的事实回答；已完成的行动立即改变状态，之后没有新事件就保持不变。"
+            "角色不应获知未见未闻的秘密，对外保密的内容不出现在回答中。"
+            "续写时可自由创作，不得把虚构当成原作。只输出正文，不附带内部标记。"
+        )
     if context is not None and context.branch_context:
         prompt += (
             "\n当前处于反事实分支。人物画像与原作引用描述原作背景；当前分支显式改变的事实仅在本分支成立。"
@@ -681,10 +693,10 @@ def _prepare_fixed_input(request: GenerationRequest) -> tuple[GenerationRequest,
     current_user_message = {
         "role": "user",
         "content": build_grounded_user_message(
-            request.message,
+            request.creative_input_label + request.message,
             request.retrieval.evidence if request.retrieval.has_evidence else "",
             max_chars=request.evidence_max_chars,
-            retrieval_coverage=render_coverage(request.retrieval),
+            retrieval_coverage="" if request.creative_prose else render_coverage(request.retrieval),
             episodic_context=getattr(request.character_context, "episodic_reference_context", ""),
             conversation_context=getattr(request.character_context, "conversation_reference_context", ""),
             # 长期记忆只进入用户消息的不可信参考区，绝不进入系统提示词。
@@ -724,7 +736,8 @@ def _finish_plan(
     messages.extend(history)
     messages.append(current_user_message)
 
-    temperature = min(request.temperature, 0.5) if request.retrieval.has_evidence else request.temperature
+    grounded = request.retrieval.has_evidence and not request.creative_prose
+    temperature = min(request.temperature, 0.5) if grounded else request.temperature
     generation = {
         "temperature": temperature,
         "max_tokens": request.max_tokens,
@@ -913,6 +926,8 @@ async def generate_character_response(
         refreshed = await _revalidate_context(request)
         if refreshed != request:
             return await refresh_answer(refreshed)
+        if request.creative_prose:
+            return result
         result = finalize_answer_citations(result)
         if request.review_citations_against_question:
             result = await review_character_citations(
@@ -928,7 +943,8 @@ async def generate_character_response(
                 return await refresh_answer(refreshed)
         return result
 
-    request = replace(request, retrieval=prepare_answer_citations(request.retrieval))
+    if not request.creative_prose:
+        request = replace(request, retrieval=prepare_answer_citations(request.retrieval))
     # Tokenizing a long transcript can take seconds. Keep the request's
     # provider-specific counter via contextvars without blocking SSE or other chats.
     plan = await asyncio.to_thread(build_generation_request, request)
@@ -981,7 +997,7 @@ async def generate_character_response(
         )
     from inference.task_execution import prepare_independent_tasks
 
-    execution = prepare_independent_tasks(request)
+    execution = None if request.creative_prose else prepare_independent_tasks(request)
     if execution is not None:
         subrequest, tasks, completed = execution
         result = await generate_character_response(subrequest, generate)

@@ -73,7 +73,7 @@ export type * from './api-contracts';
 
 const API_BASE_URL = '/api';
 
-import type { CharacterChatRelationshipDimensions, CharacterChatSession, CharacterChatSummary, CharacterChatTurn, CreateCharacterChat, SendCharacterChatMessage, CharacterLibraryRecord, CharacterPackage, CharacterSettings } from './api-contracts';
+import type { CharacterChatRelationshipDimensions, CharacterChatSession, CharacterChatSummary, CharacterChatTurn, CreateCharacterChat, CreativeConfig, SendCharacterChatMessage, CharacterLibraryRecord, CharacterPackage, CharacterSettings } from './api-contracts';
 
 export class ApiRequestError extends Error {
   constructor(
@@ -605,6 +605,12 @@ class ApiClient {
     return this.request<CharacterChatSession>('/character-chats', { method: 'POST', body: JSON.stringify(body) });
   }
 
+  updateCreativeSettings(id: string, revision: number, creative: CreativeConfig) {
+    return this.request<CharacterChatSession>(`/character-chats/${encodeURIComponent(id)}/creative`, {
+      method: 'PUT', body: JSON.stringify({ revision, creative }),
+    });
+  }
+
   async getCharacterChat(id: string, signal?: AbortSignal, waitForEnrichment?: number, previous?: CharacterChatTurn[]) {
     const query = new URLSearchParams({ include_turn_states: 'false' });
     if (waitForEnrichment !== undefined) query.set('wait_for_enrichment', String(waitForEnrichment));
@@ -669,6 +675,14 @@ class ApiClient {
 
   sendCharacterChat(id: string, body: SendCharacterChatMessage) {
     return this.request<CharacterChatTurn>(`/character-chats/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  reviseCharacterReply(id: string, turnId: string, body: { revision: number; request_id: string } & (
+    { reply: string } | { restore_turn_id: string }
+  )) {
+    return this.request<CharacterChatTurn>(`/character-chats/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/revision`, {
+      method: 'POST', body: JSON.stringify(body),
+    });
   }
 
   retractCharacterChat(id: string, turnId: string, revision: number) {
