@@ -453,6 +453,9 @@ class CharacterChatRepository:
 
         history = list(inherited)
         for turn in turns:
+            state = json.loads(turn["state_after_json"])
+            # Keep edits on their original path, never in the child's starting state.
+            edits = state.pop("branch_relationship_edits", None)
             history.append({
                 "id": turn["id"],
                 "session_id": session_id,
@@ -461,7 +464,8 @@ class CharacterChatRepository:
                 "input_kind": turn["input_kind"],
                 "reply": turn["reply"],
                 "evidence": turn["evidence"],
-                "state_after": json.loads(turn["state_after_json"]),
+                "state_after": state,
+                **({"relationship_edits": edits} if edits else {}),
                 "character_revision": source["character_revision"],
                 "hypothesis": source["hypothesis"],
                 "source_corpus_id": source["source_corpus_id"],
@@ -474,7 +478,7 @@ class CharacterChatRepository:
             if after.get("origin") == "user":
                 changed = [key for key in ("stage", "summary") if before.get(key) != after.get(key)]
                 if changed:
-                    first["relationship_edits"] = changed
+                    first["relationship_edits"] = sorted(set(changed).union(first.get("relationship_edits", ())))
         return history
 
     def create(self, owner, character_id, title, *, request_id=None, **options):
@@ -1053,6 +1057,13 @@ class CharacterChatRepository:
             "source_turn_id": latest_id,
             **({"dimensions": choices} if choices else {}),
         }
+        if session["mode"] == "branch":
+            # Consecutive saves can restore the old value before the next turn.
+            before = session["state"]["relationship"]
+            edited = set(state.get("branch_relationship_edits", ()))
+            edited.update(key for key in ("stage", "summary") if before.get(key) != state["relationship"][key])
+            if edited:
+                state["branch_relationship_edits"] = sorted(edited)
         state.pop("relationship_proposal", None)
         return self._save_at_latest_turn(session, latest_id, state)
 

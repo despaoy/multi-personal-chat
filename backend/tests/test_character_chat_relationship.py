@@ -170,8 +170,9 @@ def test_branch_prompt_orders_manual_change_before_child_premise(tmp_path):
         db.close_connection()
 
 
-@pytest.mark.parametrize("restore", [True, False])
-def test_child_distinguishes_first_turn_name_restoration_from_tone_edit(tmp_path, restore):
+@pytest.mark.parametrize("timing", ["before", "across", "after", "tone_only"])
+def test_child_distinguishes_first_turn_name_restoration_from_tone_edit(tmp_path, timing):
+    restore = timing != "tone_only"
     db = SQLiteDB(tmp_path / "child-name.db")
     try:
         repo = CharacterChatRepository(db)
@@ -185,11 +186,18 @@ def test_child_distinguishes_first_turn_name_restoration_from_tone_edit(tmp_path
                                source_revision=parent["revision"] + 1, source_turn_id=pivot["id"], hypothesis=premise)
 
         branch = fork(root, "分支", "叫我青竹")
-        if restore:
+        if timing in {"before", "across"}:
             branch = repo.update_relationship("1", branch["id"], 1, "familiar", "叫我小兰")
+        if timing == "before":
+            branch = repo.update_relationship("1", branch["id"], 2, "familiar", "叫我紫衣")
         pivot = repo.commit_turn(branch, "one", "关窗", "好", "fixture")
-        branch = repo.update_relationship("1", branch["id"], branch["revision"] + 1, "familiar", "叫我紫衣",
+        branch = repo.get("1", branch["id"])
+        if timing == "after":
+            branch = repo.update_relationship("1", branch["id"], branch["revision"], "familiar", "叫我小兰")
+        branch = repo.update_relationship("1", branch["id"], branch["revision"], "familiar", "叫我紫衣",
                                           RelationshipDimensions(tone="restrained"))
+        current = prepare_request(branch, repo.turns("1", branch["id"]), "怎么叫我？")
+        assert ("紫衣" in json.loads(current.character_context.conversation_reference_context)["branch_hypothesis"]) is restore
         child = repo.create("1", role["id"], "子分支", source_session_id=branch["id"],
                             source_revision=branch["revision"], source_turn_id=pivot["id"], hypothesis="在亭子里")
         nested = fork(child, "再分支", "改叫我南灯")
@@ -203,6 +211,11 @@ def test_child_distinguishes_first_turn_name_restoration_from_tone_edit(tmp_path
             assert premise.index("青竹") < premise.index("紫衣") < premise.index("在亭子里") < premise.index("南灯")
         assert "小兰" not in json.dumps(nested["baseline"], ensure_ascii=False)
         assert "关系阶段" not in premise
+        rewound = repo.retract("1", branch["id"], pivot["id"], branch["revision"])
+        prior = prepare_request(rewound, [], "怎么叫我？")
+        restored = json.loads(prior.character_context.conversation_reference_context)["branch_hypothesis"]
+        assert ("紫衣" in restored) is (timing == "before")
+        assert ("小兰" in restored) is (timing == "across")
     finally:
         db.close_connection()
 

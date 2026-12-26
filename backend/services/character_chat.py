@@ -87,7 +87,7 @@ def _branch_premise_for_prompt(session, branch_edits):
         if field not in relationship:
             continue
         change = f"\n随后用户手动调整了{label}：{relationship[field]}"
-        if field in branch_edits:
+        if field in branch_edits or field in session["state"].get("branch_relationship_edits", ()):
             edits[field] = (len(premise), change)
             continue
         active_premise = premise
