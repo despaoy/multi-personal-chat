@@ -64,7 +64,7 @@ async def test_failed_followup_preserves_known_counts_as_partial(monkeypatch):
 @pytest.mark.parametrize("usage", [None, {}, {"prompt_tokens": True, "completion_tokens": 1, "total_tokens": 2}, {"prompt_tokens": -1, "completion_tokens": 1, "total_tokens": 0}, {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 3}])
 def test_missing_or_malformed_usage_is_not_estimated(usage):
     with collect_usage():
-        with pytest.raises((KeyError, TypeError, ValueError)):
+        with pytest.raises(ValueError):
             begin_completion().read({"usage": usage})
         assert invocation_usage() == {"promptTokens": None, "completionTokens": None, "totalTokens": None, "usageSource": "unavailable"}
 

@@ -13,8 +13,10 @@ class CompletionUsage:
     allow_extra_tokens: bool = False
 
     def read(self, payload):
-        usage = payload["usage"]
-        values = tuple(usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        if not isinstance(usage, dict):
+            raise ValueError("Provider token usage must be an object")
+        values = tuple(usage.get(key) for key in ("prompt_tokens", "completion_tokens", "total_tokens"))
         if any(type(value) is not int or value < 0 for value in values):
             raise ValueError("Provider token usage must contain nonnegative integers")
         # Gemini can report a larger total without itemizing the difference.
