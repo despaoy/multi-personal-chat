@@ -13,9 +13,28 @@ class CharacterChatCompletion:
     evidence: dict = field(default_factory=dict)
 
 
+_LINE_LOOKUP = re.compile(
+    r"(?:请问[，,]?\s*)?那?(?:(?:原文|原作)[里中]?的?)?\s*([上下])一?句(?:话)?"
+    r"(?:呢|是什么|是啥|怎么说的)?[？?。]?"
+)
+
+
+def followup_directions(question):
+    lookup = _LINE_LOOKUP.fullmatch(question.strip())
+    if lookup:
+        return [lookup[1]]
+    return re.findall(
+        r"(?:^|[，,、和与及的那这他她它]|刚才|当时|接着|随后|后来|然后|这句(?:话)?)\s*([上下])一?句", question,
+    )
+
+
 def followup_passage_id(question, history):
     """Only a single citation in the immediately preceding visible turn can anchor a follow-up."""
-    if not history or not re.match(r"^(?:[那这他她它]|刚才|当时|紧?接着|随后|后来|然后|[上下]一?句)", question.lstrip()):
+    question = question.strip()
+    if not history or not (
+        re.match(r"^(?:[那这他她它]|刚才|当时|紧?接着|随后|后来|然后|[上下]一?句)", question)
+        or _LINE_LOOKUP.fullmatch(question)
+    ):
         return None
     sources = (history[-1].get("evidence") or {}).get("sources", [])
     return sources[0].get("id") if len(sources) == 1 else None

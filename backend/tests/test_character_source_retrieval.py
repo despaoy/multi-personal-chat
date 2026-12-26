@@ -22,7 +22,7 @@ from repositories.character_chat_generation import CharacterChatGenerationReposi
 from repositories.character_library import CharacterNotFoundError
 from repositories.character_sources import CharacterSourceRepository
 from services.character_chat import CharacterChatService, prepare_request
-from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
+from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot, followup_passage_id
 from services.character_chat_vectors import embedding_identity
 from services.character_source_indexing import publish_source_index
 from services.character_source_retrieval import _source_passages, retrieve_configured_sources, retrieve_source_context
@@ -172,6 +172,16 @@ async def test_followup_restores_only_exact_expanded_citation_and_requested_neig
     assert await scene_ids("那她呢？") == [anchor]
     assert await scene_ids("上一句呢？") == [anchor, f"{edition}:scene:1:2"]
     assert await scene_ids("下一句呢？") == [anchor, f"{edition}:scene:4:4"]
+    history = [{"evidence": {"sources": [{"id": anchor}]}}]
+    for question in ("请问下一句呢？", "原作下一句是什么？", "那原文下一句呢？"):
+        prior = followup_passage_id(question, history)
+        assert await scene_ids(question, prior) == [anchor, f"{edition}:scene:4:4"]
+    question = "请问，原文里的上一句是什么？"
+    assert await scene_ids(question, followup_passage_id(question, history)) == [anchor, f"{edition}:scene:1:2"]
+    assert followup_passage_id("请问下一句话‘晚安’是谁说的？", history) is None
+    assert followup_passage_id("请问能续写下一句吗？", history) is None
+    assert followup_passage_id(question, [*history, {}]) is None
+    assert followup_passage_id(question, [{"evidence": {"sources": [{"id": anchor}, {"id": "other"}]}}]) is None
     both = await scene_ids("上一句和下一句呢？")
     assert both[0] == anchor and len(both) == 2
     assert await scene_ids("下一句呢？", prior=f"{edition}:scene:2:4") == []

@@ -24,6 +24,7 @@ from knowledge.evidence_packets import document_evidence_packets
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_library import CharacterNotFoundError
 from repositories.character_sources import CharacterSourceRepository, SourceIndexNotReadyError
+from services.character_chat_evidence import followup_directions
 from services.character_chat_policy import require_local_endpoint
 from services.character_chat_vectors import embedding_identity
 
@@ -78,9 +79,7 @@ def _source_passages(ranked, verified, corpus, prior_passage_id, question, *, al
     passages = expand_source_context(ranked, corpus)
     if not prior_passage_id or not passages:
         return passages
-    directions = re.findall(
-        r'(?:^|[，,、和与及的那这他她它]|刚才|当时|接着|随后|后来|然后|这句(?:话)?)\s*([上下])一?句', question,
-    )
+    directions = followup_directions(question)
     candidates = passages
     if directions or not any(item['id'] == prior_passage_id for item in passages):
         remaining = [item for item in verified if item not in ranked]
