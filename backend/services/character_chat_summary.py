@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from inference.context_budget import InputBudgetError
+from inference.creative_task import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from infra.environment import read_bool
 from services.character_chat_policy import (
@@ -237,7 +238,8 @@ def _recover_statements(
     for turn, allowed, folded, index in turns:
         if not oldest_first and turn["id"] in available and any(score(text) for text in available[turn["id"]]):
             return []
-        matches = [turn[key] for _, key in speakers if score(turn[key])]
+        eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
+        matches = [turn[key] for _, key in eligible if score(turn[key])]
         if not matches:
             continue
         omitted = omitted_folded if folded else omitted_primary
@@ -248,7 +250,7 @@ def _recover_statements(
         if index >= omitted:
             return []
         candidates = []
-        for role, key in speakers:
+        for role, key in eligible:
             best = None
             best_score = 0
             original = turn[key]
@@ -277,6 +279,8 @@ def _folded_quotes(folded_sources):
 
     for turn_id, turn in folded_sources.items():
         for role, field in (("user", "message"), ("assistant", "reply")):
+            if not plot_line(turn, role):
+                continue
             content = turn[field]
             for quote in smart_text_split(content, chunk_size=500, overlap=50):
                 yield {"turn_id": turn_id, "role": role, "quote": quote}

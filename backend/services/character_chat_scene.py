@@ -8,6 +8,7 @@ from character.memory_extractor import memory_evidence_allowed, memory_write_all
 from character.quoted_erasure_authority import masked_quotes
 from db.errors import RevisionConflictError
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
+from inference.creative_task import plot_line
 from inference.generation_request import ContextAuthorityChangedError
 
 
@@ -39,6 +40,8 @@ def _candidates(rows):
     seen, items = set(), []
     for turn, omitted in reversed(rows[-32:]):
         for role, key in (("assistant", "reply"), ("user", "message")):
+            if not plot_line(turn, role):
+                continue
             text = turn[key]
             try:
                 masked, _ = masked_quotes(text)
@@ -75,6 +78,8 @@ async def select_scene(indexed, summaries, primary, folded, generate, window, da
         mark = segment.get("scene")
         if mark and mark["turn_id"] in ids and mark["turn_id"] in omitted:
             turn = omitted[mark["turn_id"]]
+            if not plot_line(turn, mark["role"]):
+                break
             text = turn["message" if mark["role"] == "user" else "reply"]
             if not 0 <= mark["start"] < mark["end"] <= len(text) or mark["role"] not in ("user", "assistant"):
                 raise SceneRecallError()

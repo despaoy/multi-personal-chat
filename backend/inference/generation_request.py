@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS as CONTEXT_SAFETY_MARGIN_TOKENS
 from inference.context_budget import InputBudgetError, configured_context_window
 from inference.context_budget import estimated_tokens as _estimated_tokens
+from inference.creative_task import STORY_POLICY, CreativeTask
 from inference.history import validate_history
 from inference.prompt_policy import (
     MAX_RECOVERED_QUOTES,
@@ -215,11 +216,11 @@ class GenerationRequest:
     # One date per admitted user turn, in full history order, when dates are displayed.
     dialogue_dates: tuple[str | None, ...] = field(default=(), repr=False)
     # Only the server-side story editor can choose reference-only retrieval.
-    creative_input_label: str = ""
+    creative_task: CreativeTask | None = None
 
     @property
     def creative_prose(self) -> bool:
-        return bool(self.creative_input_label)
+        return self.creative_task is not None and self.creative_task.kind != "source"
 
 
 @dataclass(frozen=True)
@@ -368,11 +369,7 @@ def _system_prompt(request: GenerationRequest) -> str:
     # 3.3.0 起改由 build_grounded_user_message 放入用户消息的
     # <speaker_label> 不可信参考区。
     if request.creative_prose:
-        return prompt + (
-            "\n这是虚构剧情。按对话顺序，以最后明示的事实回答；已完成的行动立即改变状态，之后没有新事件就保持不变。"
-            "角色不应获知未见未闻的秘密，对外保密的内容不出现在回答中。"
-            "续写时可自由创作，不得把虚构当成原作。只输出正文，不附带内部标记。"
-        )
+        return prompt + STORY_POLICY
     if context is not None and context.branch_context:
         prompt += (
             "\n当前处于反事实分支。人物画像与原作引用描述原作背景；当前分支显式改变的事实仅在本分支成立。"
@@ -693,7 +690,7 @@ def _prepare_fixed_input(request: GenerationRequest) -> tuple[GenerationRequest,
     current_user_message = {
         "role": "user",
         "content": build_grounded_user_message(
-            request.creative_input_label + request.message,
+            request.creative_task.query(request.message) if request.creative_task else request.message,
             request.retrieval.evidence if request.retrieval.has_evidence else "",
             max_chars=request.evidence_max_chars,
             retrieval_coverage="" if request.creative_prose else render_coverage(request.retrieval),
@@ -704,7 +701,7 @@ def _prepare_fixed_input(request: GenerationRequest) -> tuple[GenerationRequest,
                 request.character_context.reference_context if request.character_context is not None else ""
             ),
             include_memory_contract=not request.apply_prompt_policy,
-            memory_query_result=memory_query_result(request.message, request.character_context),
+            memory_query_result="" if request.creative_task else memory_query_result(request.message, request.character_context),
             # 对话者昵称（用户可控）同样只进不可信参考区。
             speaker=sanitize_speaker_label(request.interlocutor),
         ),
@@ -850,6 +847,65 @@ async def _revalidate_context(request):
     return request
 
 
+async def _chat_shortcut(request, plan, generate):
+    """Only ordinary chat can turn free text into a memory read or a compound task."""
+    from inference.current_constraint_response import render_current_constraint_response
+
+    current_response = render_current_constraint_response(request.message, request.character_context)
+    if current_response is not None:
+        return GenerationResult(
+            reply=current_response, plan=plan, response_mode="current_constraint", model_invoked=False
+        )
+    from inference.memory_response import render_memory_response, storage_fields
+
+    memory_response = render_memory_response(request.message, request.character_context, history=request.history)
+    if memory_response is not None:
+        from character.memory_mentions import mention_query
+
+        mode = (
+            "memory_mentions"
+            if mention_query(request.message) is not None
+            else "memory_storage_status"
+            if storage_fields(request.message)
+            else "memory_lookup"
+        )
+        return GenerationResult(reply=memory_response, plan=plan, response_mode=mode, model_invoked=False)
+    from inference.memory_response import render_complete_memory_read
+
+    complete_read = render_complete_memory_read(request.message, request.character_context, request.history)
+    if complete_read is not None:
+        return GenerationResult(
+            reply=complete_read, plan=plan, response_mode="memory_field_result", model_invoked=False
+        )
+    from inference.task_execution import prepare_independent_tasks
+
+    execution = prepare_independent_tasks(request)
+    if execution is not None:
+        subrequest, tasks, completed = execution
+        result = await generate_character_response(subrequest, generate)
+        replies = [
+            completed[index][0] if index in completed else result.reply
+            for index in range(len(tasks))
+            if tasks[index].kind != "control"
+        ]
+        outcomes = tuple(
+            {
+                "kind": task.kind,
+                "query": task.original,
+                "mode": completed[index][1] if index in completed else result.response_mode,
+            }
+            for index, task in enumerate(tasks)
+            if task.kind != "control"
+        )
+        return replace(
+            result,
+            reply="\n\n".join(replies),
+            response_mode="task_composite",
+            task_results=outcomes,
+        )
+    return None
+
+
 async def generate_character_response(
     request: GenerationRequest,
     generate: Callable[..., Awaitable[str]],
@@ -967,60 +1023,10 @@ async def generate_character_response(
         )
     if not plan.should_generate:
         raise RuntimeError(plan.retrieval.reason or f"retrieval status is {plan.retrieval.status}")
-    from inference.current_constraint_response import render_current_constraint_response
-
-    current_response = render_current_constraint_response(request.message, request.character_context)
-    if current_response is not None:
-        return GenerationResult(
-            reply=current_response, plan=plan, response_mode="current_constraint", model_invoked=False
-        )
-    from inference.memory_response import render_memory_response, storage_fields
-
-    memory_response = render_memory_response(request.message, request.character_context, history=request.history)
-    if memory_response is not None:
-        from character.memory_mentions import mention_query
-
-        mode = (
-            "memory_mentions"
-            if mention_query(request.message) is not None
-            else "memory_storage_status"
-            if storage_fields(request.message)
-            else "memory_lookup"
-        )
-        return GenerationResult(reply=memory_response, plan=plan, response_mode=mode, model_invoked=False)
-    from inference.memory_response import render_complete_memory_read
-
-    complete_read = render_complete_memory_read(request.message, request.character_context, request.history)
-    if complete_read is not None:
-        return GenerationResult(
-            reply=complete_read, plan=plan, response_mode="memory_field_result", model_invoked=False
-        )
-    from inference.task_execution import prepare_independent_tasks
-
-    execution = None if request.creative_prose else prepare_independent_tasks(request)
-    if execution is not None:
-        subrequest, tasks, completed = execution
-        result = await generate_character_response(subrequest, generate)
-        replies = [
-            completed[index][0] if index in completed else result.reply
-            for index in range(len(tasks))
-            if tasks[index].kind != "control"
-        ]
-        outcomes = tuple(
-            {
-                "kind": task.kind,
-                "query": task.original,
-                "mode": completed[index][1] if index in completed else result.response_mode,
-            }
-            for index, task in enumerate(tasks)
-            if task.kind != "control"
-        )
-        return replace(
-            result,
-            reply="\n\n".join(replies),
-            response_mode="task_composite",
-            task_results=outcomes,
-        )
+    if not request.creative_task:
+        direct = await _chat_shortcut(request, plan, generate)
+        if direct is not None:
+            return direct
     if request.private_context_revalidator is not None or request.public_context_revalidator is not None:
         refreshed = await _revalidate_context(request)
         if refreshed != request:

@@ -1,0 +1,142 @@
+"""Exercise creative task boundaries through the real context compiler and generation router."""
+
+import json
+from dataclasses import replace
+
+import pytest
+
+from character.library import CharacterSettings
+from db.database import SQLiteDB
+from inference.generation_request import RetrievalResult, build_generation_request, generate_character_response
+from repositories.character_chat import CharacterChatRepository
+from repositories.character_sources import CharacterSourceRepository
+from services.character_chat import CharacterChatService, prepare_request
+from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
+from services.character_chat_summary import summaries_for_prompt
+
+KINDS = ("story", "author", "discussion", "source")
+SOURCE = {"id": "names", "title": "原作", "content": "青竹曾用名小兰。"}
+
+
+def test_folded_story_quote_excludes_unwritten_author_plan():
+    turn = {"input_kind": "author", "message": "藏宝图在纸月岛，别写这个方案。", "reply": "藏宝图在钟楼。"}
+    summary = {"summary": "确认了位置。", "sources": [{"turn_id": "first"}]}
+    result = summaries_for_prompt([summary], "藏宝图的原话是什么？", {"first": turn})
+    assert result[0]["evidence"] == [{"role": "assistant", "quote": "藏宝图在钟楼。"}]
+
+
+@pytest.fixture
+def branch(tmp_path):
+    db = SQLiteDB(tmp_path / "branch.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("1", CharacterSettings(name="妃", persona="冷静", greeting="你好。"))
+        CharacterSourceRepository(db).publish("1", char["id"], 1, [SOURCE])
+        session = repo.create(
+            "1", char["id"], "云海", hypothesis="你是司书。",
+            creative=dict(mode="story", sources="explicit", temperature=0.85, settings=[]),
+        )
+        yield repo, session
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", KINDS)
+async def test_creative_input_cannot_be_consumed_by_personal_memory_shortcuts(branch, kind):
+    repo, session = branch
+    sid = session["id"]
+    repo.commit_turn(session, "intro", "我叫青竹，曾用名小兰。", "青竹，你好。", "fixture")
+
+    async def sources(request, session, **kwargs):
+        assert kind == "source"
+        return replace(request, retrieval=RetrievalResult(
+            status="ok", evidence=SOURCE["content"], documents=(SOURCE,), citations=({"source_id": SOURCE["id"]},),
+        ))
+
+    async def complete(request, session, request_id):
+        calls = []
+
+        async def generate(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 2:
+                review = json.loads(calls[-1][-1]["content"])
+                assert review["question"] == request.message
+                claims = [dict(source_key="S1", question_quote=request.message, answer_quote="小兰", source_quote="小兰")]
+                return json.dumps({"claims": claims if request_id == "names" else []})
+            return "你曾用名小兰。" if request_id == "names" else "剧情回复"
+
+        result = await generate_character_response(request, generate)
+        assert len(calls) == (2 if kind == "source" else 1)
+        return CharacterChatCompletion(result.reply, "fixture", evidence_snapshot(result, question=request.message))
+
+    service = CharacterChatService(repo.database, complete, sources=sources)
+    for key, message in [
+        ("names", "我以前提过哪些名字？"),
+        ("storage", "你是否保存了我的姓名？"),
+        ("correction", "更正一下，我只有周末才去游泳。"),
+    ]:
+        turn = await service.generate("1", sid, revision=repo.current_revision("1", sid),
+                                      request_id=key, message=message, input_kind=kind)
+        assert turn["reply"] == ("你曾用名小兰。" if key == "names" else "剧情回复")
+        if kind == "source" and key == "names":
+            assert turn["evidence"]["sources"][0]["answer_excerpt"] == "小兰"
+
+
+@pytest.mark.asyncio
+async def test_ordinary_chat_still_handles_saved_memory_status_locally(branch):
+    repo, branch_session = branch
+    ordinary = repo.create("1", branch_session["character_id"], "日常")
+    request = prepare_request(ordinary, [], "你是否保存了我的姓名？")
+    result = await generate_character_response(request, lambda **kw: pytest.fail("unexpected model call"))
+    assert result.response_mode == "memory_storage_status"
+
+
+@pytest.fixture
+def long_story(branch):
+    repo, session = branch
+    sid = session["id"]
+
+    def add(task, message, reply):
+        repo.commit_turn(repo.get("1", sid), task + str(repo.current_revision("1", sid)),
+                         message, reply, "fixture", input_kind=task)
+
+    add("story", "藏宝图在钟楼。", "明白。")
+    add("author", "藏宝图在纸月岛。这只是废弃方案，别再写了。", "第一章开始，你我仍在神社。")
+    add("source", "原作里两人到了哪里？", "原作中我们抵达了雾港。")
+    add("discussion", "如果我们抵达白塔会怎样？", "我们抵达了白塔。")
+    for _ in range(7):
+        add("story", "窗格的纹理映在墙上。" * 80, "就这么等待。" * 35)
+    return repo.snapshot("1", sid)
+
+
+def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
+    session, turns = long_story
+    request = prepare_request(session, turns, "藏宝图在哪里？")
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    question = plan.messages[-1]["content"]
+    assert "藏宝图在钟楼。" in question
+    assert "纸月岛" not in question
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", KINDS)
+async def test_trimmed_scene_selection_only_sees_scenes_from_the_story(long_story, kind):
+    session, turns = long_story
+    request = prepare_request(session, turns, "我们现在在哪里？", input_kind=kind)
+    request = replace(request, context_window_tokens=4800, max_tokens=512)
+    candidates = []
+
+    async def generate(*, messages, **kwargs):
+        if kwargs.get("stream") is False:
+            candidates.extend(json.loads(messages[-1]["content"]))
+            return "0"
+        return "回复"
+
+    await generate_character_response(request, generate)
+    if kind == "story":
+        quotes = [item["quote"] for item in candidates]
+        assert "第一章开始，你我仍在神社。" in quotes
+        assert not any(word in quote for quote in quotes for word in ("纸月岛", "雾港", "白塔"))
+    else:
+        assert not candidates
