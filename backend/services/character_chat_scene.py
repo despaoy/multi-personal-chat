@@ -10,6 +10,7 @@ from db.errors import RevisionConflictError
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from inference.creative_task import plot_line
 from inference.generation_request import ContextAuthorityChangedError
+from services.character_chat_recall import quote_lines
 
 
 class SceneRecallError(RuntimeError):
@@ -44,13 +45,7 @@ def _candidates(rows):
         for role, key in (("assistant", "reply"), ("user", "message")):
             if not plot_line(turn, role):
                 continue
-            text = turn[key]
-            try:
-                masked, _ = masked_quotes(text)
-            except ValueError:
-                continue
-            for match in reversed(list(re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked))):
-                quote = text[match.start():match.end()].strip()
+            for quote in reversed(list(quote_lines(turn[key]))):
                 if not 3 <= len(quote) <= 140 or quote in seen:
                     continue
                 seen.add(quote)

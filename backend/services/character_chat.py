@@ -35,15 +35,14 @@ from services.character_chat_policy import (
     require_local_endpoint,
     require_local_provider,
 )
+from services.character_chat_recall import requests_original_words, trimmed_dialogue_quotes
 from services.character_chat_scene import SceneRecallError, asks_current_scene, select_scene
 from services.character_chat_summary import (
     RECENT_TURNS,
     SEGMENT_SIZE,
     creative_summary_eligible,
     creative_summary_segment,
-    requests_original_words,
     summaries_for_prompt,
-    trimmed_dialogue_quotes,
     valid_summaries,
 )
 
