@@ -509,6 +509,20 @@ function ChatWorkspace() {
     }
   }
 
+  function confirmEndingChange(action: string, notice = '') {
+    const turnId = turns.at(-1)?.id;
+    if (!session?.state.creative || !turnId) return true;
+    const changes = [];
+    if (relationship?.origin === 'user' && relationship.source_turn_id === turnId) {
+      changes.push('撤销本轮手动调整的关系');
+    }
+    const count = session.state.memories.filter(memory => memory.origin === 'user'
+      && memory.source_session_id === session.id && memory.source_turn_id === turnId).length;
+    if (count) changes.push(`移除本轮手动添加的 ${count} 条记忆`);
+    const warning = changes.length ? `操作成功后将${changes.join('，并')}。切换回原回复也无法恢复这些记录。` : '';
+    return (!notice && !warning) || window.confirm(`${action}？${notice}${warning}`);
+  }
+
   async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
     if (!ending || !session || working || editing || generating) return;
     const payload = JSON.stringify([session.id, ending.id, session.revision, change]);
@@ -528,13 +542,14 @@ function ChatWorkspace() {
   }
 
   function generate(regenerate = false) {
+    if (regenerate && !confirmEndingChange('重新生成')) return;
     return run(() => send({
       reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared, regenerate,
     }), setMessageError);
   }
 
   async function sendMessage(form: HTMLFormElement) {
-    if (busy) return;
+    if (busy || !canSend || (editing && !confirmEndingChange('保存修改并继续'))) return;
     const viewport = form.closest('main');
     const start = viewport?.scrollTop ?? 0;
     await generate();
@@ -1085,14 +1100,16 @@ function ChatWorkspace() {
             <Button variant="outline" onClick={() => void generate(true)}>重新生成</Button>
             {ending.can_restore_reply && ending.replaces_turn_id && <Button variant="outline" onClick={() => {
               const previous = ending.replaces_turn_id;
-              if (previous && window.confirm('恢复上一版回复？当前回复将保留为可切换的上一版。')) {
+              if (previous && confirmEndingChange('恢复上一版回复', '当前回复将保留为可切换的上一版。')) {
                 void run(() => reviseReply({ restore_turn_id: previous }), setMessageError);
               }
             }}>恢复上一版回复</Button>}
           </fieldset>}
           {replyDraft && <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
             event.preventDefault();
-            if (canSaveReply) void run(() => reviseReply({ reply: replyDraft.text }), setMessageError);
+            if (canSaveReply && confirmEndingChange('保存回复')) {
+              void run(() => reviseReply({ reply: replyDraft.text }), setMessageError);
+            }
           }}>
             <Label htmlFor="creative-reply">编辑末轮回复</Label>
             <textarea id="creative-reply" autoFocus required maxLength={32000} rows={8} disabled={working}

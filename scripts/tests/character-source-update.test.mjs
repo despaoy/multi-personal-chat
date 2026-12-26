@@ -908,6 +908,67 @@ for (const settings of [true, false]) test(`summary completion keeps the ${setti
   }
 });
 
+test('creative ending changes confirm only manual records anchored to this turn before writing', async () => {
+  const previous = globalThis.window;
+  const prompts = [], writes = [];
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} },
+    confirm: message => { prompts.push(message); return false; } };
+  const turn = { id: 'last', message: '抬头', input_kind: 'story', reply: '月亮', replaces_turn_id: 'before', can_restore_reply: true };
+  const memory = { id: 'key', content: '共用一把铜钥匙', origin: 'user', status: 'confirmed',
+    source_session_id: 'room', source_turn_id: turn.id };
+  const session = { id: 'room', character_id: character.id, character, title: '海岛', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: {
+      relationship: { stage: 'close', origin: 'user', source_turn_id: turn.id },
+      memories: [memory, { ...memory, id: 'other', source_turn_id: 'earlier' }],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session, turns: [turn] }),
+    reviseCharacterReply: async (_, id, change) => writes.push(change),
+    sendCharacterChat: async (_, body) => writes.push(body),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
+    const field = id => renderer.root.findByProps({ id });
+    const submit = label => act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes(label)).props.onSubmit({ preventDefault() {} }));
+    await click(renderer, '重新生成');
+    await click(renderer, '恢复上一版回复');
+    assert.match(prompts[1], /当前回复将保留/);
+    await click(renderer, '编辑回复');
+    await change(field('creative-reply'), '月亮。');
+    await submit('保存回复');
+    assert.equal(field('creative-reply').props.value, '月亮。');
+    await click(renderer, '取消编辑回复');
+    await click(renderer, '编辑输入');
+    await change(field('chat-message'), '抬头看');
+    await submit('保存并继续');
+    assert.equal(field('chat-message').props.value, '抬头看');
+    assert.equal(prompts.length, 4);
+    for (const prompt of prompts) assert.match(prompt, /手动调整的关系.*1 条记忆.*无法恢复/);
+    assert.deepEqual(writes, []);
+    await click(renderer, '取消编辑');
+    globalThis.window.confirm = message => { prompts.push(message); return true; };
+    await click(renderer, '恢复上一版回复');
+    assert.equal(prompts.length, 5);
+    assert.equal(writes[0].restore_turn_id, 'before');
+    session.state.relationship.source_turn_id = 'earlier';
+    session.state.memories = session.state.memories.slice(1);
+    await click(renderer, '刷新会话');
+    await click(renderer, '编辑回复');
+    await change(field('creative-reply'), '满月。');
+    await submit('保存回复');
+    assert.equal(prompts.length, 5);
+    assert.equal(writes[1].reply, '满月。');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('creative revisions preserve the next draft, retry safely and follow the current input kind', async () => {
   const previous = globalThis.window;
   const originalEvents = globalThis.EventSource;

@@ -214,6 +214,7 @@ interface CharacterChatRelationship {
   stage: 'stranger' | 'acquaintance' | 'familiar' | 'close';
   summary?: string;
   origin?: string;
+  source_turn_id?: string | null;
   evidence?: CharacterChatRelationshipEvidence;
   dimensions?: CharacterChatRelationshipDimensions;
 }
