@@ -180,9 +180,12 @@ function ChatWorkspace() {
     setSnapshot(response);
     const { id, revision } = response.session;
     const previous = activeChat.current;
-    if (previous?.sessionId !== id) setMemoryTurn(undefined);
-    if (previous?.sessionId === id && response.turns[previous.index]?.id !== previous.id) {
-      setHistoryRewrite(value => value + 1);
+    if (previous?.sessionId !== id) {
+      setMemoryTurn(undefined);
+      setBranchTurn(undefined);
+    } else {
+      setBranchTurn(point => point && hasTurn(response, point) ? point : undefined);
+      if (response.turns[previous.index]?.id !== previous.id) setHistoryRewrite(value => value + 1);
     }
     const index = response.turns.length - 1;
     activeChat.current = { sessionId: id, index, id: response.turns[index]?.id };
@@ -260,10 +263,9 @@ function ChatWorkspace() {
     setDimensionDraft({});
   }, []);
 
-  const open = useCallback(async (id: string, { expectedCharacter, signal, previous, branchPoint }: {
+  const open = useCallback(async (id: string, { expectedCharacter, signal, previous }: {
     expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
-    branchPoint?: string;
   } = {}) => {
     const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
       if (!signal?.aborted && error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
@@ -280,9 +282,9 @@ function ChatWorkspace() {
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
-    if (!branchPoint || !hasTurn(response, branchPoint)) {
+    const pending = pendingCreation.current?.request;
+    if (!pending?.source_turn_id || pending.source_session_id !== id || !hasTurn(response, pending.source_turn_id)) {
       resetCreation();
-      setBranchTurn(undefined);
     }
     setCreation(undefined);
     setCreativeDraft(undefined);
@@ -729,6 +731,7 @@ function ChatWorkspace() {
           rememberChatLocation(characterId);
           setUnopenedSession(undefined);
           resetCreation();
+          setBranchTurn(undefined);
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         {characterId && <CreativeBranchTree key={characterId} characterId={characterId}
@@ -924,7 +927,7 @@ function ChatWorkspace() {
             <p className="text-sm text-muted-foreground">{session.network_policy === 'local_only' ? '仅使用本地模型 · 未配置本地辅助模型时，记忆、关系和摘要需手动管理' : '允许使用已配置的云端模型'}</p>
             {turns.length > 0 && <Button disabled={busy} variant="outline" onClick={() => messageInput.current?.focus()}>跳到输入框</Button>}
             <Button disabled={busy} variant="outline" onClick={() => void run(async () => {
-              await open(session.id, { branchPoint: branchTurn });
+              await open(session.id);
               await refreshSessions(characterId);
             })}>刷新会话</Button>
             {session.mode === 'branch' && session.source_turn_id && <Button disabled={busy} variant="outline"
@@ -932,6 +935,8 @@ function ChatWorkspace() {
             {session.mode === 'branch' && session.source_session_id && <Button disabled={busy} variant="outline"
               onClick={() => void run(() => returnToBranchSource(session))}>返回来源会话</Button>}
             {session.mode !== 'branch' && <Button disabled={busy} variant="outline" onClick={() => {
+              setBranchTurn(undefined);
+              resetCreation();
               setSource(session.id); setNewSession(true);
             }}>延续此会话</Button>}
           </div>

@@ -1006,6 +1006,11 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     getCharacterChat: async () => ({ session: { ...session, revision },
       turns: [{ id: turnId, message: '你好', reply: '好久不见' }],
       creative_summary: { status: 'ready', pending_turns: 1 } }),
+    updateCreativeSettings: async (_, current, creative) => {
+      assert.equal(current, revision);
+      session.state.creative = creative;
+      return { ...session, revision: ++revision };
+    },
     summarizeCreativeChat: () => held,
     createCharacterChat: async body => {
       requests.push(body);
@@ -1056,6 +1061,11 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     await startBranch();
     await submit('保存并进入分支');
     assert.notEqual(requests[6].request_id, requests[5].request_id);
+    await change(renderer.root.findByProps({ type: 'range' }), '1.2');
+    await submit('保存创作设置');
+    assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
+    await submit('保存并进入分支');
+    assert.deepEqual(requests[7], requests[6]);
     turnId = 'replacement';
     await click(renderer, '刷新会话');
     assert.equal(renderer.root.findAllByProps({ id: 'chat-hypothesis' }).length, 0);
