@@ -2,9 +2,10 @@
 
 import copy
 import json
+import time
 
 from db.errors import RevisionConflictError
-from repositories.character_chat import CharacterChatRepository, EvidenceScope, finish_pending_processing
+from repositories.character_chat import CharacterChatRepository, EvidenceScope, finish_pending_processing, timestamp
 from repositories.character_library import CharacterNotFoundError
 
 
@@ -128,10 +129,63 @@ class CharacterChatEnrichmentRepository:
             {"session": session["id"], "revision": session["revision"] - 1},
         ))
 
+    def interrupt_creative_summary(self, session):
+        """Fence the worker in the same transaction as a successful generation lease."""
+        # A replacement request carries rewound state, never write it to the live checkpoint.
+        current, latest = self.chats.session_with_latest_turn_id(
+            session["owner_user_id"], session["id"], session["revision"], include_history=False,
+        )
+        if latest is None or "creative" not in current["state"]:
+            raise RevisionConflictError()
+        state = current["state"]
+        finish_pending_processing(state, "skipped")
+        params = {"session": current["id"], "revision": current["revision"], "state": json.dumps(state, ensure_ascii=False)}
+        return [
+            ("UPDATE character_chat_enrichment_jobs SET status='superseded' "
+             "WHERE session_id=:session AND expected_revision=:revision AND status IN ('pending','submitted')",
+             params, None),
+            ("UPDATE character_chat_sessions SET state_json=:state WHERE id=:session AND revision=:revision", params, 1),
+            self.chats._checkpoint(current, latest, state),
+        ]
+
+    def enqueue_creative_summary(self, owner, session_id, revision):
+        session, latest = self.chats.session_with_latest_turn_id(owner, session_id, revision, include_history=False)
+        self._queue_summary(session, latest)
+        return self.chats.get(owner, session_id)
+
+    def _queue_summary(self, session, latest):
+        if session["mode"] != "branch" or "creative" not in session["state"]:
+            raise ValueError("只能整理创作分支的剧情")
+        if latest is None:
+            raise ValueError("当前分支还没有可整理的消息")
+        session_id, revision = session["id"], session["revision"]
+        state = session["state"]
+        state.pop("enrichment_failed_stage", None)
+        state["summary_processing"] = "pending"
+        params = {"session": session_id, "turn": latest, "revision": revision, "next": revision + 1,
+                  "created": timestamp(), "now": time.time()}
+        self.database.revision_transaction([
+            self.chats.cas(session, state),
+            # Inspect leases after the session lock. A racing claim need not bump the revision.
+            ("SELECT 1 FROM character_chat_generations WHERE session_id=:session AND request_revision=:revision "
+             "AND status='running' AND lease_until>:now UNION ALL "
+             "SELECT 1 FROM character_chat_enrichment_jobs WHERE session_id=:session AND expected_revision=:revision "
+             "AND status IN ('pending','submitted')", params, lambda rows: not rows),
+            ("INSERT INTO character_chat_enrichment_jobs (turn_id,session_id,expected_revision,status,created_at) "
+             "VALUES (:turn,:session,:next,'pending',:created) ON CONFLICT (turn_id) DO UPDATE SET "
+             "expected_revision=excluded.expected_revision,status='pending',created_at=excluded.created_at "
+             "WHERE character_chat_enrichment_jobs.session_id=excluded.session_id "
+             "AND character_chat_enrichment_jobs.expected_revision<=:revision", params, 1),
+            self.chats._checkpoint(session, latest, state),
+        ])
+
     def retry(self, owner, session_id, revision):
         session, latest_id = self.chats.session_with_latest_turn_id(owner, session_id, revision, include_history=False)
         if latest_id is None or not self.retryable(session):
             raise RevisionConflictError()
+        if "creative" in session["state"]:
+            self._queue_summary(session, latest_id)
+            return {"queued": True}
         state = copy.deepcopy(session["state"])
         state.update(memory_processing="pending", relationship_processing="pending", summary_processing="pending")
         state.pop("enrichment_failed_stage", None)

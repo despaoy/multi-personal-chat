@@ -45,24 +45,29 @@ async def process_enrichment(turn_id, *, database, enrich, relationship, expecte
 
     if not await still_active():
         return "superseded"
-    with _stage("memory"):
-        state = await enrich(turn["message"], session, turn["request_id"])
-    if not await still_active():
-        return "superseded"
-    _require_success(state, "memory")
-    with _stage("relationship"):
-        state = await relationship(turn["message"], turn["reply"], {**session, "state": state}, turn["request_id"])
-    if not await still_active():
-        return "superseded"
-    _require_success(state, "relationship")
+    state = session["state"]
+    creative = "creative" in state
+    if not creative:
+        with _stage("memory"):
+            state = await enrich(turn["message"], session, turn["request_id"])
+        if not await still_active():
+            return "superseded"
+        _require_success(state, "memory")
+        with _stage("relationship"):
+            state = await relationship(turn["message"], turn["reply"], {**session, "state": state}, turn["request_id"])
+        if not await still_active():
+            return "superseded"
+        _require_success(state, "relationship")
     if summary:
         with _stage("summary"):
             state = await summary({**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"])
         if not await still_active():
             return "superseded"
         _require_success(state, "summary")
+    if creative and (not summary or state.get("summary_processing") != "completed"):
+        raise EnrichmentStageError("summary")
     with _stage("embeddings"):
-        vector_batch = await asyncio.to_thread(embeddings, state) if embeddings else None
+        vector_batch = await asyncio.to_thread(embeddings, state) if embeddings and not creative else None
     with _stage("commit"):
         applied = await asyncio.to_thread(repo.commit, session, turn, state, vector_batch)
     return "completed" if applied else "superseded"

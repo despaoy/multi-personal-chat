@@ -120,6 +120,17 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
+    def local_story_turns(self, owner, session_id):
+        """Only the active plot written here, without source snapshots or inherited turns."""
+        rows = self.database.execute_sql(
+            "SELECT t.id,t.session_id,t.message,t.reply,t.input_kind FROM character_chat_turns t "
+            "JOIN character_chat_sessions s ON s.id=t.session_id "
+            "WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 "
+            "AND t.input_kind IN ('story','author') ORDER BY t.position",
+            {"owner": owner, "session": session_id},
+        )
+        return [dict(row) for row in rows]
+
     def _active_turns(self, owner, session_id, *, include_states=True, from_turn=None, through_turn=None,
                       evidence: EvidenceScope = "all"):
         # A rewind snapshot can contain every memory and summary accumulated so far.
@@ -557,8 +568,12 @@ class CharacterChatRepository:
                 raise ValueError("创作分支只能独立创建或从消息节点分叉")
             if "creative" in state and state["creative"] != creative:
                 raise ValueError("请先继承分叉点的创作设定，再在新分支修改")
-            # The original node's checkpoint must not acquire a child's settings.
-            state = {**state, "creative": creative}
+        if creative is not None or "creative" in state:
+            # Neither the child's settings nor its job status belong to the parent checkpoint.
+            state = state.copy()
+            if creative is not None:
+                state["creative"] = creative
+            finish_pending_processing(state, "skipped")
             baseline["state"] = state
         if hypothesis and mode != "branch":
             raise ValueError("剧情假设仅能用于假想分支")
@@ -825,6 +840,10 @@ class CharacterChatRepository:
             raise ValueError("模型回复为空")
         state = copy.deepcopy(session["state"] if state is None else state)
         state.pop("enrichment_failed_stage", None)
+        if "creative" in state:
+            finish_pending_processing(state, "skipped")
+            if enqueue_enrichment:
+                state["summary_processing"] = "pending"
         turn_id = uuid.uuid4().hex
         relationship = state["relationship"]
         if relationship.get("source_request_id") == request_id and relationship.get("source_session_id") == session_id:
@@ -943,6 +962,7 @@ class CharacterChatRepository:
         # Rewind derived story state, not the author's current settings and locks.
         if "creative" in session["state"]:
             state = {**state, "creative": session["state"]["creative"]}
+            finish_pending_processing(state, "skipped")
         return position, previous[0]["id"] if previous else None, state
 
     def before_turn(self, owner, session_id, turn_id, *, include_history=True, evidence: EvidenceScope = "all"):

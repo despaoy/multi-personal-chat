@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { ChatTranscript, creativeInputLabels } from '@/components/chat/ChatTranscript';
 import { CreativeSettings } from '@/components/chat/CreativeSettings';
+import { CreativeSummary } from '@/components/chat/CreativeSummary';
 import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
@@ -135,8 +136,8 @@ function ChatWorkspace() {
   const latestInput = session?.state.creative ? turns.at(-1)?.input_kind : undefined;
   const generation = snapshot?.generation;
   const failure = generationFailure(generation?.error_code);
-  const enrichmentPending = snapshot?.enrichment_pending;
-  const enrichmentRetryable = snapshot?.enrichment_retryable;
+  const enrichmentPending = !session?.state.creative && snapshot?.enrichment_pending;
+  const enrichmentRetryable = !session?.state.creative && snapshot?.enrichment_retryable;
   const failedStage = session?.state.enrichment_failed_stage;
   const failedStep = failedStage && enrichmentStages.get(failedStage);
   const editWarning = enrichmentPending
@@ -204,7 +205,7 @@ function ChatWorkspace() {
   }, [removeSessions]);
 
   const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
-    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError } =
+    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
 
   const dismissMissing = useCallback((id: string) => {
@@ -443,7 +444,7 @@ function ChatWorkspace() {
   }, [session, snapshot, editing, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
 
   async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
-    if (!ending || !session || working || editing || polling) return;
+    if (!ending || !session || working || editing || generating) return;
     const payload = JSON.stringify([session.id, ending.id, session.revision, change]);
     if (pendingReply.current?.payload !== payload) pendingReply.current = { payload, id: createClientId() };
     await api.reviseCharacterReply(session.id, ending.id, {
@@ -881,7 +882,7 @@ function ChatWorkspace() {
             });
           }}>
             <CreativeSettings saved={session.state.creative} value={creativeDraft?.config ?? session.state.creative}
-              disabled={working || replyDraft !== undefined || generation?.status === 'running' || !!enrichmentPending || !!enrichmentRetryable}
+              disabled={working || replyDraft !== undefined || generating}
               onChange={config => setCreativeDraft(JSON.stringify(config) === JSON.stringify(session.state.creative)
                 ? undefined : { revision: creativeDraft?.revision ?? session.revision, config })} />
             {creativeDraft && <div className="flex flex-wrap items-center gap-2">
@@ -893,6 +894,9 @@ function ChatWorkspace() {
           </form>}
           {session.mode !== 'branch' && <ProactivePanel key={session.id} sessionId={session.id}
             historyRewrite={historyRewrite} onMissing={dismissMissing} />}
+          {session.state.creative && snapshot?.creative_summary &&
+            <CreativeSummary key={`${session.id}:${session.revision}`} snapshot={snapshot}
+              disabled={busy || generating} onUpdate={applySnapshot} />}
           {!!session.state.summaries?.length && <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">对话摘要 · {session.state.summaries.length} 段</summary>
             <p className="my-2 text-xs text-muted-foreground">摘要用于衔接较早对话，是模型概括，可展开原话核对。</p>
@@ -989,7 +993,7 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
-          {ending && (replyDraft === undefined ? <fieldset disabled={busy || polling || !!editing || !!branchTurn}
+          {ending && (replyDraft === undefined ? <fieldset disabled={busy || generating || !!editing || !!branchTurn}
             className="flex flex-wrap gap-2">
             <legend className="sr-only">末轮回复</legend>
             <Button variant="outline" onClick={() => setReplyDraft(ending.reply)}>编辑回复</Button>

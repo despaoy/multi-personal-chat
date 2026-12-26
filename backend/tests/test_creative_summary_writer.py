@@ -1,0 +1,144 @@
+"""Creative summaries must cover the active story without exporting author notes."""
+
+import json
+from dataclasses import replace
+from functools import partial
+from unittest.mock import AsyncMock
+
+import pytest
+
+from character.library import CharacterSettings
+from character.memory_llm import MemoryLlmConfig
+from db.database import SQLiteDB
+from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
+from inference.generation_request import build_generation_request
+from repositories.character_chat import CharacterChatRepository
+from services.character_chat import prepare_request
+from services.character_chat_enrichment import EnrichmentStageError, process_enrichment
+from services.character_chat_summary import creative_summary_segment, enrich_summary, valid_summaries
+
+CONFIG = MemoryLlmConfig(True, "https://test.invalid", "fixture")
+
+
+@pytest.fixture
+def branch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUMMARY_LLM_ENABLED", "true")
+    db = SQLiteDB(tmp_path / "creative.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("1", CharacterSettings(name="司书", persona="谨慎", greeting="你好"))
+        session = repo.create("1", char["id"], "守城", creative=dict(
+            mode="story", sources="explicit", temperature=0.85, settings=[],
+        ))
+        yield repo, session
+    finally:
+        db.close_connection()
+
+
+def _proposal(turn, **overrides):
+    quote = {"turn_id": turn["id"], "role": "assistant", "quote": turn["reply"]}
+    return json.dumps({"summary": "双方到达城楼。", "scene": quote, "evidence": [quote], **overrides})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 6])
+async def test_recent_summary_only_uses_spare_budget(branch, count):
+    _, session = branch
+    turns = [dict(id=str(i), session_id=session["id"], message=f"第{i + 1}次敲门。", reply="我在城楼等待。")
+             for i in range(count)]
+    turns[0]["message"] = "藏宝图在钟楼。"
+    raw = prepare_request(session, turns, "继续。")
+    full = build_generation_request(raw).messages
+    limit = sum(estimated_tokens(m["content"]) + 4 for m in full) + raw.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
+
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turns[-1], summary="司书留在城楼。", scene=None)
+    session["state"] = await enrich_summary(session, turns, "recent", config=CONFIG, completion=writer)
+    request = prepare_request(session, turns, "继续。")
+    assert build_generation_request(replace(request, context_window_tokens=limit)).messages == full
+    roomy = build_generation_request(request).messages
+    assert roomy[1:-1] == full[1:-1]
+    assert "司书留在城楼。" in roomy[-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_story_text(branch):
+    _, session = branch
+
+    def row(i, kind="story", **fields):
+        return dict({"id": str(i), "session_id": session["id"], "input_kind": kind,
+                     "message": f"对话{i}", "reply": f"回答{i}。"}, **fields)
+
+    author = row(1, "author", message="秘密计划" * 1000, reply="我们到了城楼。")
+    history = [
+        row(0, session_id="parent"), author, row(2, "discussion"), row(3, "source"),
+        row(4, active=False), row(5, message="不要记住。"), row(6, reply="不要保存。"),
+        row(7), row(8), row(9, reply="下一幕。" * 1000),
+        *[row(i) for i in range(10, 18)],
+    ]
+    session["state"]["summary_excluded_turn_ids"] = ["7"]
+    assert [t["id"] for t in creative_summary_segment(session, history)] == ["1", "8", "9", "10", "11", "12"]
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(author)
+    session["state"] = await enrich_summary(session, history, "batch", config=CONFIG, completion=writer)
+    writer.complete.assert_awaited_once()
+    messages = writer.complete.await_args.args[0]
+    assert json.loads(messages[-1]["content"])["turns"] == [
+        {"turn_id": "1", "assistant": author["reply"]},
+        {"turn_id": "8", "user": "对话8", "assistant": "回答8。"},
+    ]
+    segment, = valid_summaries(session["state"], history)
+    assert segment["scene"]["role"] == "assistant"
+    assert [s["turn_id"] for s in segment["sources"]] == ["1", "8"]
+    assert creative_summary_segment(session, history)[0]["id"] == "9"
+    author["message"] = "新指令"
+    assert not valid_summaries(session["state"], history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["scene", "evidence"])
+async def test_author_text_cannot_be_cited_even_when_a_model_guesses_it(branch, field):
+    repo, session = branch
+    turn = repo.commit_turn(session, "author", "我们到了西港。", "我们到了城楼。", "test", input_kind="author")
+    hidden = {"turn_id": turn["id"], "role": "user", "quote": turn["message"]}
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, **{field: hidden if field == "scene" else [hidden]})
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["single", "disabled", "local_only", "superseded"])
+async def test_creative_worker_only_writes_a_current_authorized_summary(branch, monkeypatch, mode):
+    repo, session = branch
+    if mode == "local_only":
+        session = repo.create("1", session["character_id"], "本地", network_policy="local_only",
+                              creative=session["state"]["creative"])
+    if mode == "disabled":
+        monkeypatch.setenv("SUMMARY_LLM_ENABLED", "false")
+    turn = repo.commit_turn(session, "one", "往城楼走。", "我们到了城楼。", "test",
+                            enqueue_enrichment=True, state={**session["state"], "summary_processing": "pending"})
+    sid = session["id"]
+
+    async def complete(messages):
+        if mode == "superseded":
+            repo.retract("1", sid, turn["id"], repo.current_revision("1", sid))
+        return _proposal(turn)
+
+    writer = AsyncMock()
+    writer.complete.side_effect = complete
+    unexpected = AsyncMock(side_effect=AssertionError("Unexpected personal enrichment"))
+    task = process_enrichment(turn["id"], database=repo.database, enrich=unexpected, relationship=unexpected,
+                              summary=partial(enrich_summary, config=CONFIG, completion=writer), embeddings=unexpected)
+    if mode in {"disabled", "local_only"}:
+        with pytest.raises(EnrichmentStageError) as error:
+            await task
+        assert error.value.stage == "summary"
+        writer.complete.assert_not_awaited()
+    else:
+        assert await task == ("completed" if mode == "single" else "superseded")
+        writer.complete.assert_awaited_once()
+    unexpected.assert_not_called()
+    saved = repo.get("1", sid)["state"]
+    assert bool(saved.get("summaries")) == (mode == "single")
+    assert saved["memories"] == [] and saved["relationship"] == session["state"]["relationship"]

@@ -12,6 +12,7 @@ import httpx
 from character.memory_llm import MemoryLlmConfig
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, InputBudgetError
 from inference.token_counting import text_token_counter
+from infra.environment import ConfigurationError, read_bool
 
 
 class ModelHistoryScope:
@@ -97,6 +98,20 @@ def chat_task_config(
         **{key: env[key] for key in ("MEMORY_LLM_TIMEOUT", "MEMORY_LLM_CONFIDENCE_THRESHOLD") if key in env},
     })
     return replace(config, bypass_proxy=local_endpoint_allowed(config.base_url))
+
+
+def creative_summary_status(session, *, background, env=None):
+    """Share the writer's policy across automatic admission, manual requests and the UI."""
+    env = os.environ if env is None else env
+    try:
+        if not background or not read_bool(env, "SUMMARY_LLM_ENABLED"):
+            return "disabled"
+        config = chat_task_config("SUMMARY", env)
+    except (ValueError, ConfigurationError):
+        return "unavailable"
+    if is_local_only(session) and not local_endpoint_allowed(config.base_url):
+        return "local_only"
+    return "ready"
 
 
 def chat_task_error_type(error: Exception) -> str:

@@ -30,6 +30,7 @@ from services.character_chat_memory import memory_write_enabled
 from services.character_chat_policy import (
     LocalOnlyPolicyError,
     ModelHistoryScope,
+    creative_summary_status,
     is_local_only,
     require_local_endpoint,
     require_local_provider,
@@ -37,6 +38,9 @@ from services.character_chat_policy import (
 from services.character_chat_scene import SceneRecallError, asks_current_scene, select_scene
 from services.character_chat_summary import (
     RECENT_TURNS,
+    SEGMENT_SIZE,
+    creative_summary_eligible,
+    creative_summary_segment,
     requests_original_words,
     summaries_for_prompt,
     trimmed_dialogue_quotes,
@@ -302,7 +306,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     greeting = {"role": "assistant", "content": settings["greeting"]}
     history = [] if mixed_settings or creative else [greeting]
     greeting_pending = mixed_settings and not creative
-    complete_history = list(history) if foldable else None
+    # Creative summaries can cover only recent turns. Budget them after the original prose.
+    recent_summary = bool(creative and summaries)
+    complete_history = list(history) if foldable or recent_summary else None
     folded_offsets = []
     non_restorable = set()
     dialogue_turns = []
@@ -449,13 +455,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         complete_history=tuple(complete_history or ()),
         folded_turn_offsets=tuple(folded_offsets),
         summary_recent_turns=RECENT_TURNS,
-        with_summary_budget=with_summary_budget if folded_offsets else None,
+        with_summary_budget=with_summary_budget if folded_offsets or recent_summary else None,
     ))
 
 
 class CharacterChatService:
     def __init__(self, database, complete, enrich=None, relationship=None, *, stream_events=False, background=False,
-                 retrieve=None, sources=None, proactive_history=None):
+                 retrieve=None, sources=None, proactive_history=None, startup_env=None):
         self.repository = CharacterChatRepository(database)
         self.generations = CharacterChatGenerationRepository(database)
         self.complete = complete
@@ -463,6 +469,7 @@ class CharacterChatService:
         self.relationship = relationship
         self.stream_events = stream_events
         self.background = background
+        self.startup_env = startup_env
         self.retrieve = retrieve
         self.sources = sources
         self.proactive_history = proactive_history
@@ -584,11 +591,17 @@ class CharacterChatService:
             # Existing completion adapters may return the original two-field contract.
             reply, model = completion
             evidence = {}
+        enqueue = self.background
         if creative:
             reply = narrative_prose(reply)
             if not reply.strip():
                 raise CreativeOutputError("本轮没有生成可保存的正文，请重试")
             state = session["state"]
+            enqueue = (
+                creative_summary_status(session, background=self.background, env=self.startup_env) == "ready"
+                and creative_summary_eligible(input_kind, message, reply)
+                and len(await asyncio.to_thread(creative_summary_segment, session, turns)) >= SEGMENT_SIZE - 1
+            )
         elif self.background:
             state = copy.deepcopy(session["state"])
             state.update(memory_processing="pending", relationship_processing="pending", summary_processing="pending")
@@ -608,7 +621,7 @@ class CharacterChatService:
             evidence=evidence,
             generation_token=token,
             input_kind=input_kind,
-            enqueue_enrichment=self.background and not creative,
+            enqueue_enrichment=enqueue,
             source_corpus_id=session.get('source_corpus_id') if self.sources and request.retrieval.status == 'ok' else None,
         )
 

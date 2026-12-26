@@ -81,7 +81,10 @@ class CharacterChatGenerationRepository:
     def claim(self, session, request_id, message, replace_turn_id=None, input_kind="story", *, lease_seconds=660):
         from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
-        if not replace_turn_id and CharacterChatEnrichmentRepository(self.database).is_pending(session):
+        jobs = CharacterChatEnrichmentRepository(self.database)
+        creative = "creative" in session["state"]
+        pending = (creative or not replace_turn_id) and jobs.is_pending(session)
+        if pending and not creative:
             raise EnrichmentInProgressError()
         now = time.time()
         # Keep the original payload byte-identical for in-flight requests across upgrades.
@@ -119,6 +122,8 @@ class CharacterChatGenerationRepository:
              "WHERE active.session_id=:session AND active.request_revision=:revision "
              "AND active.status='running' AND active.lease_until>:now)", params, 1),
         ]
+        if pending:
+            statements.extend(jobs.interrupt_creative_summary(session))
         self.database.revision_transaction(statements)
         return params["token"]
 

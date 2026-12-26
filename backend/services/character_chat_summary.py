@@ -63,7 +63,8 @@ scene 仅在本段能确定双方在段末共同身处的地点时填写一个�
 
 def _scene_span(scene: SummaryEvidence, originals: dict) -> dict | None:
     turn = originals.get(scene.turn_id)
-    if turn is None or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
+    if (turn is None or not plot_line(turn, scene.role)
+            or not all(memory_write_allowed(turn[k]) for k in ("message", "reply"))):
         raise ValueError("Scene source unavailable")
     text = turn["message" if scene.role == "user" else "reply"]
     quote = scene.quote.strip()
@@ -329,6 +330,32 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
     return selected
 
 
+def creative_summary_eligible(input_kind, message, reply):
+    # An author can opt the entire turn out, even though only the reply is sent.
+    return (plot_line({"input_kind": input_kind}, "assistant")
+            and memory_write_allowed(message) and memory_write_allowed(reply))
+
+
+def _covered_turns(state, summaries):
+    skip = set(state.get("summary_excluded_turn_ids", ()))
+    skip.update(source["turn_id"] for summary in summaries for source in summary["sources"])
+    return skip
+
+
+def creative_summary_segment(session, history, *, summaries=None):
+    """Keep original rows for fingerprints. Only local plot lines can reach the writer."""
+    state = session["state"]
+    if summaries is None:
+        summaries = valid_summaries(state, history)
+    skip = _covered_turns(state, summaries)
+    candidates = (
+        turn for turn in history
+        if turn.get("session_id") == session["id"] and turn.get("active", True) and turn["id"] not in skip
+        and creative_summary_eligible(turn.get("input_kind", "story"), turn["message"], turn["reply"])
+    )
+    return list(islice(candidates, SEGMENT_SIZE))
+
+
 async def enrich_summary(session, history, request_id, *, database=None, config=None, completion=None):
     state = copy.deepcopy(session["state"])
     writer = None
@@ -338,12 +365,20 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             return state
         summaries = valid_summaries(state, history)
         state["summaries"] = summaries
-        skip = set(state.get("summary_excluded_turn_ids", ()))
-        skip.update(source["turn_id"] for summary in summaries for source in summary["sources"])
-        candidates = (turn for turn in history[:-RECENT_TURNS]
-                      if turn["id"] not in skip and memory_write_allowed(turn["message"]))
-        segment = list(islice(candidates, SEGMENT_SIZE))
-        if len(segment) < SEGMENT_SIZE:
+        instruction = INSTRUCTION
+        creative = "creative" in state
+        if creative:
+            segment = creative_summary_segment(session, history, summaries=summaries)
+            instruction += (
+                "\n这是虚构创作，只根据本段已写出的剧情整理。仅有 assistant 的轮次是作者要求下写成的正文。"
+                "区分人物、物品归属、已发生的场景变化与未来计划，保留人物各自的知情范围和未解决的伏笔。"
+            )
+        else:
+            skip = _covered_turns(state, summaries)
+            candidates = (turn for turn in history[:-RECENT_TURNS]
+                          if turn["id"] not in skip and memory_write_allowed(turn["message"]))
+            segment = list(islice(candidates, SEGMENT_SIZE))
+        if not segment or (not creative and len(segment) < SEGMENT_SIZE):
             state["summary_processing"] = "skipped"
             return state
         config = config or chat_task_config("SUMMARY")
@@ -356,10 +391,11 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
         # Budget locally before calling the writer. Only the accepted prefix becomes a source.
         while True:
             payload = json.dumps({"mode": session["mode"], "turns": [
-                {"turn_id": turn["id"], "user": turn["message"], "assistant": turn["reply"]} for turn in segment
+                {"turn_id": turn["id"], **({"user": turn["message"]} if plot_line(turn, "user") else {}),
+                 "assistant": turn["reply"]} for turn in segment
             ]}, ensure_ascii=False)
             try:
-                messages = chat_task_messages(config, INSTRUCTION, payload, max_tokens=max_tokens)
+                messages = chat_task_messages(config, instruction, payload, max_tokens=max_tokens)
                 break
             except InputBudgetError:
                 if len(segment) == 1:
@@ -379,7 +415,8 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
         for evidence in proposal.evidence:
             original = originals.get(evidence.turn_id)
             field = "message" if evidence.role == "user" else "reply"
-            if original is None or not evidence.quote.strip() or evidence.quote not in original[field]:
+            if (original is None or not plot_line(original, evidence.role)
+                    or not evidence.quote.strip() or evidence.quote not in original[field]):
                 raise ValueError("Summary evidence does not match retained source")
         if not proposal.summary.strip():
             raise ValueError("Empty summary")

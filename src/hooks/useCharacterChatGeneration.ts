@@ -78,7 +78,7 @@ export function useCharacterChatGeneration(
   const editMissing = !!editing && (creative ? latest?.id !== editing : !snapshot?.turns.some(turn => turn.id === editing));
   const unchangedQuestion = !!editing && !!latest && !ending && draft.trim() === latest.message.trim();
   const canSend = !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
-    && generationStatus !== 'running' && (!enrichmentPending || !!editing);
+    && generationStatus !== 'running' && (!enrichmentPending || !!creative || !!editing);
 
   const resetDraft = useCallback((message = '', turnId?: string, inputKind: CreativeInputKind = 'story') => {
     setRecovery(null);
@@ -121,7 +121,7 @@ export function useCharacterChatGeneration(
   }) {
     const session = snapshot?.session;
     const last = regenerate ? ending : undefined;
-    if (!session || (regenerate ? !last || editing || polling || generationStatus === 'running' : !canSend)) return;
+    if (!session || (regenerate ? !last || editing || generating : !canSend)) return;
     const message = last?.message ?? draft;
     const target = last?.id ?? editing;
     const kind = last ? last.input_kind ?? 'story' : inputKind;
@@ -188,7 +188,8 @@ export function useCharacterChatGeneration(
     : generation?.status === 'running' ? generation.request_id : undefined;
 
   const recovering = recovery?.sessionId === sessionId ? recovery : null;
-  const polling = !!sessionId && (generationStatus === 'running' || !!enrichmentPending || !!recovering) && !paused;
+  const generating = generationStatus === 'running' || !!recovering;
+  const polling = !!sessionId && (generating || !!enrichmentPending) && !paused;
   const waitingRevision = enrichmentPending && !recovering && generationStatus !== 'running'
     ? snapshot.session.revision : undefined;
   useEffect(() => {
@@ -246,5 +247,5 @@ export function useCharacterChatGeneration(
   }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, reconcileDraft, recovering, waitingRevision, previous]);
 
   return { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
-    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, polling, recoveryError: recovering?.error };
+    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError: recovering?.error };
 }

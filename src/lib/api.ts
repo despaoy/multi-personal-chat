@@ -621,6 +621,7 @@ class ApiClient {
       turns: CharacterChatTurn[];
       enrichment_pending: boolean;
       enrichment_retryable: boolean;
+      creative_summary?: { status: 'disabled' | 'local_only' | 'ready' | 'unavailable'; pending_turns: number };
       generation: import('./api-contracts').CharacterChatGeneration | null;
       after_turn?: string;
     }>(`/character-chats/${encodeURIComponent(id)}?${query}`, { signal });
@@ -632,6 +633,12 @@ class ApiClient {
       snapshot.turns = snapshot.turns.length ? previous.concat(snapshot.turns) : previous;
     }
     return snapshot;
+  }
+
+  summarizeCreativeChat(id: string, revision: number) {
+    return this.request<CharacterChatSession>(`/character-chats/${encodeURIComponent(id)}/creative/summary`, {
+      method: 'POST', body: JSON.stringify({ revision }),
+    });
   }
 
   retryChatEnrichment(id: string, revision: number) {

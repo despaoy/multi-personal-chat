@@ -822,6 +822,53 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
   }
 });
 
+test('creative summary retries are isolated from generation and preserve the composer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const requests = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({
+      session: { ...session, revision: requests.length ? 6 : 4 },
+      turns: [{ id: 'turn', message: '下雨了', reply: '我有伞。' }],
+      creative_summary: { status: 'ready', pending_turns: requests.length ? 0 : 6 },
+      enrichment_retryable: requests.length === 0,
+    }),
+    summarizeCreativeChat: async (id, revision) => {
+      requests.push([id, revision]);
+      return { ...session, revision: 5, state: { ...session.state, summary_processing: 'pending' } };
+    },
+    retryChatEnrichment: assert.fail,
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = () => renderer.root.findByProps({ id: 'chat-message' });
+    await change(input(), '一起走吧。');
+    assert.match(text(renderer.root), /至少 6 轮待整理/);
+    assert.doesNotMatch(text(renderer.root), /重试后台整理|继续聊天前重试/);
+    await click(renderer, '重试剧情整理');
+    assert.match(text(renderer.root), /正在整理剧情/);
+    assert.equal(button(renderer, '整理剧情').props.disabled, true);
+    assert.equal(renderer.root.findAllByType('fieldset').find(node => text(node).includes('重新生成')).props.disabled, false);
+    assert.equal(button(renderer, '新会话').props.disabled, false);
+    assert.equal(buttons(renderer).find(node => text(node) === '发送').props.disabled, false);
+    await act(async () => t.mock.timers.tick(500));
+    assert.match(text(renderer.root), /0 轮待整理/);
+    assert.equal(input().props.value, '一起走吧。');
+    assert.deepEqual(requests, [['room', 4]]);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('lost creation receipts reuse the request until a new chat or branch is started', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };

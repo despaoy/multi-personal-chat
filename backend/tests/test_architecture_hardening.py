@@ -277,6 +277,7 @@ def test_mutating_routes_default_to_admin_authorization():
         ("POST", "/api/character-chats/{session_id}/messages/{turn_id}/retract"),
         ("POST", "/api/character-chats/{session_id}/turns/{turn_id}/revision"),
         ("PUT", "/api/character-chats/{session_id}/creative"),
+        ("POST", "/api/character-chats/{session_id}/creative/summary"),
         ("PUT", "/api/character-chats/{session_id}/relationship"),
         ("POST", "/api/character-chats/{session_id}/relationship-proposal"),
         ("POST", "/api/character-chats/{session_id}/memories"),

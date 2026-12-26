@@ -16,6 +16,7 @@ from app.runtime import RuntimeContainer
 from character.library import CharacterSettings
 from db.database import SQLiteDB
 from repositories.character_chat import CharacterChatRepository
+from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 from services.character_chat import CharacterChatService
 
 WORLD = dict(id="island", kind="world", title="群岛", content="岛上没有电", locked=True, enabled=True)
@@ -43,6 +44,7 @@ def creative_api(tmp_path):
         repo = CharacterChatRepository(db)
         character = repo.characters.create("1", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
         app = FastAPI()
+        app.state.runtime_container = RuntimeContainer(db, lambda: False, startup_env={})
         app.include_router(router)
         app.dependency_overrides[repository] = lambda: repo
         app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
@@ -113,6 +115,62 @@ def test_restore_button_only_for_current_ending_with_unchanged_input(creative_ap
     assert ending["can_restore_reply"] is False
     params = {"include_turn_states": False, "after_turn": first["id"]}
     assert client.get(url, params=params).json()["turns"][0]["can_restore_reply"] is False
+
+
+@pytest.mark.asyncio
+async def test_summary_uses_eligible_turn_count_and_never_blocks_writing(creative_api):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG)
+    sid = session["id"]
+    base = f"/api/character-chats/{sid}"
+    url = base + "/creative/summary"
+    env = client.app.state.runtime_container.startup_env
+    assert client.get(base).json()["creative_summary"]["status"] == "disabled"
+    assert client.post(url, json={"revision": 1}).status_code == 422
+    env.update(CHARACTER_CHAT_BACKGROUND_ENABLED="true", SUMMARY_LLM_ENABLED="true", SUMMARY_LLM_MODEL="test")
+    assert client.get(base).json()["creative_summary"]["status"] == "unavailable"
+    env.update(SUMMARY_LLM_BASE_URL="https://example.invalid/v1")
+    assert client.post(url, json={"revision": 1}).status_code == 422
+    jobs = CharacterChatEnrichmentRepository(repo.database)
+    complete = AsyncMock(return_value=("我点亮一盏灯。", "test"))
+    chat = CharacterChatService(repo.database, complete, background=True, startup_env=env)
+
+    async def send(kind):
+        revision = repo.current_revision("1", sid)
+        return await chat.generate("1", sid, revision=revision, request_id=str(revision), message="继续", input_kind=kind)
+
+    for kind in ["story"] * 4 + ["discussion", "author"]:
+        last = await send(kind)
+    assert not jobs.pending()
+    compact = client.get(base, params={"after_turn": last["id"], "include_turn_states": False}).json()
+    assert compact["creative_summary"] == {"status": "ready", "pending_turns": 5}
+    sixth = await send("story")
+    [pending] = jobs.pending()
+    assert pending["turn_id"] == sixth["id"]
+    assert client.get(base).json()["enrichment_pending"]
+    await send("discussion")
+    assert not jobs.pending()
+    assert jobs.load_snapshot(sixth["id"], pending["expected_revision"]) is None
+    revision = repo.current_revision("1", sid)
+    assert client.post(url, json={"revision": revision - 1}).status_code == 409
+    response = client.post(url, json={"revision": revision})
+    assert response.status_code == 200 and response.json()["state"]["summary_processing"] == "pending"
+    assert client.post(url, json={"revision": revision}).status_code == 409
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+    assert client.post(url, json={"revision": revision + 1}).status_code == 404
+
+
+def test_local_creative_summary_refuses_remote_writer(creative_api):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG, network_policy="local_only")
+    repo.commit_turn(session, "first", "出发", "船开了。", "test")
+    base = f"/api/character-chats/{session['id']}"
+    env = client.app.state.runtime_container.startup_env
+    env.update(CHARACTER_CHAT_BACKGROUND_ENABLED="true", SUMMARY_LLM_ENABLED="true",
+               SUMMARY_LLM_MODEL="test", SUMMARY_LLM_BASE_URL="https://example.invalid/v1")
+    assert client.get(base).json()["creative_summary"]["status"] == "local_only"
+    assert client.post(base + "/creative/summary", json={"revision": 2}).status_code == 422
+    assert not CharacterChatEnrichmentRepository(repo.database).pending()
 
 
 @pytest.mark.asyncio

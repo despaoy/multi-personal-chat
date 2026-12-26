@@ -37,9 +37,10 @@ from services.character_chat import (
 )
 from services.character_chat_events import generation_events
 from services.character_chat_memory import enrich_state
-from services.character_chat_policy import LocalOnlyPolicyError
+from services.character_chat_policy import LocalOnlyPolicyError, creative_summary_status
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_scene import SceneRecallError
+from services.character_chat_summary import creative_summary_segment
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
 from services.character_web_push import WebPushConfig
@@ -214,6 +215,7 @@ def service(request: Request):
         partial(enrich_relationship, database=container.db),
         stream_events=True,
         background=read_bool(container.startup_env, "CHARACTER_CHAT_BACKGROUND_ENABLED", False),
+        startup_env=container.startup_env,
         retrieve=partial(select_memories, database=container.db)
         if read_bool(container.startup_env, "CHARACTER_CHAT_VECTORS_ENABLED", False) else None,
         sources=partial(retrieve_configured_sources, database=container.db)
@@ -291,10 +293,23 @@ async def get_session(
             if await request.is_disconnected():
                 return
             await asyncio.sleep(0.35)
-    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states, after_turn)
+    return await asyncio.to_thread(_session_snapshot, repo, owner, session_id, include_turn_states, after_turn, request.app)
 
 
-def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
+def _summary_options(app, repo, session, turns=None):
+    env = get_runtime_container(app).startup_env
+    status = creative_summary_status(
+        session, background=read_bool(env, "CHARACTER_CHAT_BACKGROUND_ENABLED", False), env=env,
+    )
+    count = 0
+    if status == "ready":
+        if turns is None:
+            turns = repo.local_story_turns(session["owner_user_id"], session["id"])
+        count = len(creative_summary_segment(session, turns))
+    return {"status": status, "pending_turns": count}
+
+
+def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, app):
     # Rewind states are mutable, so only the compact web reader may reuse a prefix.
     cursor = None if include_turn_states else after_turn
     session, turns = call(lambda: repo.snapshot(
@@ -309,19 +324,49 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn):
     jobs = CharacterChatEnrichmentRepository(repo.database)
     enrichment_pending = jobs.is_pending(session)
     enrichment_retryable = jobs.retryable(session)
-    if turns and turns[-1]["id"] != cursor and session["mode"] == "branch" and "creative" in session["state"]:
-        turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
-    if repo.current_revision(owner, session_id) != session["revision"]:
-        raise HTTPException(409, "会话已变化，请刷新后重试")
     result = {"session": session, "turns": turns, "generation": generation,
               "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
+    if "creative" in session["state"]:
+        if turns and turns[-1]["id"] != cursor:
+            turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
+        result["creative_summary"] = _summary_options(app, repo, session, None if cursor else turns)
+    if repo.current_revision(owner, session_id) != session["revision"]:
+        raise HTTPException(409, "会话已变化，请刷新后重试")
     if cursor and turns and turns[0]["id"] == cursor:
         result.update(after_turn=cursor, turns=turns[1:])
     return result
 
 
+def _require_summary(request, repo, owner, session_id, revision):
+    session = call(lambda: repo.get(owner, session_id, include_inherited_states=False))
+    if session["revision"] != revision:
+        raise HTTPException(409, "剧情已变化，请刷新后重试")
+    if "creative" not in session["state"]:
+        raise HTTPException(422, "仅创作分支可整理剧情")
+    options = _summary_options(request.app, repo, session)
+    errors = {
+        "disabled": "尚未启用后台任务或摘要模型",
+        "local_only": "此分支仅允许本地模型，无法使用当前摘要服务",
+        "unavailable": "摘要模型配置无效，请检查服务地址和模型",
+    }
+    if options["status"] != "ready":
+        raise HTTPException(422, errors[options["status"]])
+    if not options["pending_turns"]:
+        raise HTTPException(422, "没有可整理的新剧情")
+
+
+@router.post("/{session_id}/creative/summary")
+def summarize_story(session_id: str, body: Revision, request: Request, owner=Depends(account), repo=Depends(repository)):
+    _require_summary(request, repo, owner, session_id, body.revision)
+    jobs = CharacterChatEnrichmentRepository(repo.database)
+    return call(jobs.enqueue_creative_summary, owner, session_id, body.revision,
+                conflict_detail="剧情或整理任务已变化，请刷新后重试")
+
+
 @router.post("/{session_id}/enrichment/retry")
-def retry_enrichment(session_id: str, body: Revision, owner=Depends(account), repo=Depends(repository)):
+def retry_enrichment(session_id: str, body: Revision, request: Request, owner=Depends(account), repo=Depends(repository)):
+    if "creative" in call(repo.current_checkpoint, owner, session_id)["state"]:
+        _require_summary(request, repo, owner, session_id, body.revision)
     return call(CharacterChatEnrichmentRepository(repo.database).retry, owner, session_id, body.revision)
 
 
