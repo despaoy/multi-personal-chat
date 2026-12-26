@@ -887,6 +887,21 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     assert.equal(sent[0].input_kind, 'author');
     assert.equal(field('chat-message').props.value, '描写茶馆');
     assert.equal(field('creative-input-kind').props.value, 'discussion');
+    // Same text and input kind, but recovering the failed regeneration would replace the ending.
+    generation = { status: 'failed', request_id: 'redo', body: {
+      request_id: 'redo', revision: session.revision, input_kind: 'author', message: turn.message, replace_turn_id: turn.id } };
+    await click(renderer, '刷新会话');
+    await change(field('creative-input-kind'), 'author');
+    let warning;
+    globalThis.window.confirm = message => { warning = message; return false; };
+    await click(renderer, '恢复到输入框');
+    assert.match(warning, /替换/);
+    assert.equal(field('creative-input-kind').props.disabled, false);
+    assert.equal(field('chat-message').props.value, turn.message);
+    globalThis.window.confirm = () => true;
+    await click(renderer, '恢复到输入框');
+    assert.equal(button(renderer, '保存并继续').props.disabled, false);
+    await click(renderer, '取消编辑');
     turn = { id: 'note', input_kind: 'discussion', message: '节奏如何？', reply: '可以慢一点。' };
     generation = { status: 'failed', request_id: 'retry', body: {
       request_id: 'retry', revision: session.revision, input_kind: 'source', message: '原作中有茶馆吗？' } };

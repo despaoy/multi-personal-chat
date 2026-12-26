@@ -1107,8 +1107,12 @@ function ChatWorkspace() {
             </p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;
-              if (!body || (draft && (draft !== body.message || inputKind !== (body.input_kind ?? 'story'))
-                && !window.confirm('用上次未完成的消息替换当前草稿？'))) return;
+              if (!body) return;
+              const targetChanged = editing !== (body.replace_turn_id || undefined);
+              if ((draft || editing) && (targetChanged || draft !== body.message || inputKind !== (body.input_kind ?? 'story'))) {
+                const action = body.replace_turn_id ? '保存时会替换原消息及后续对话。' : '发送时会新增一条消息。';
+                if (!window.confirm(`用上次未完成的消息替换当前草稿？${targetChanged ? action : ''}`)) return;
+              }
               restoreDraft(session.id, body);
               messageInput.current?.focus();
             }}>恢复到输入框</Button>}
