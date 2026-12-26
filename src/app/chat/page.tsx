@@ -647,7 +647,7 @@ function ChatWorkspace() {
     </div>
     {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{error}</p>}
     <ProactiveInbox key={historyRewrite} hiddenSessions={deletedInboxSessions} />
-    <div className="grid gap-5 md:grid-cols-[240px_1fr]">
+    <div className="grid grid-cols-1 gap-5 wrap-anywhere md:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="space-y-3">
         <Label htmlFor="chat-character">角色</Label>
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
