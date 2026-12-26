@@ -2,7 +2,6 @@
 
 import asyncio
 import copy
-import hashlib
 import json
 import logging
 import os
@@ -16,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
+from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -81,21 +81,6 @@ def _scene_span(scene: SummaryEvidence, originals: dict) -> dict | None:
             or re.search(r"说错|记错|更正|纠正|离开|不在|走了", text[end:])):
         return None
     return {"turn_id": scene.turn_id, "role": scene.role, "start": start, "end": end}
-
-
-def fingerprint(turn):
-    payload = json.dumps([turn["id"], turn["message"], turn["reply"]], ensure_ascii=False)
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def valid_summaries(state, history):
-    originals = {turn["id"]: turn for turn in history}
-    excluded = set(state.get("summary_excluded_turn_ids", []))
-    return [segment for segment in state.get("summaries", []) if segment.get("sources") and all(
-        source["turn_id"] not in excluded and source["turn_id"] in originals
-        and fingerprint(originals[source["turn_id"]]) == source["fingerprint"]
-        for source in segment["sources"]
-    )]
 
 
 def requests_original_words(message):

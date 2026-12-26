@@ -21,6 +21,7 @@ from db.character_chat_history import (
     create_path,
     materialize_baseline,
     stored_baseline,
+    valid_summaries,
 )
 from db.errors import RevisionConflictError
 from repositories.character_library import CharacterLibraryRepository, CharacterNotFoundError
@@ -141,14 +142,15 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
-    def local_story_turns(self, owner, session_id):
+    def local_story_turns(self, owner, session_id, *, before=None):
         """Only the active plot written here, without source snapshots or inherited turns."""
         rows = self.database.execute_sql(
             "SELECT t.id,t.session_id,t.message,t.reply,t.input_kind FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "
             "WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 "
-            "AND t.input_kind IN ('story','author') ORDER BY t.position",
-            {"owner": owner, "session": session_id},
+            "AND t.input_kind IN ('story','author') "
+            + ("AND t.position<:before " if before is not None else "") + "ORDER BY t.position",
+            {"owner": owner, "session": session_id, "before": before},
         )
         return [dict(row) for row in rows]
 
@@ -983,6 +985,12 @@ class CharacterChatRepository:
         # Rewind derived story state, not the author's current settings and locks.
         if "creative" in session["state"]:
             state = {**state, "creative": session["state"]["creative"]}
+            # A late job can summarize older prose while anchored to the discarded turn.
+            # Preserve only complete segments still backed by the surviving path.
+            current = session["state"]
+            if current.get("summaries") != state.get("summaries"):
+                history = self.local_story_turns(session["owner_user_id"], session_id, before=position)
+                state["summaries"] = valid_summaries(current, [*session["baseline"]["history"], *history])
             finish_pending_processing(state, "skipped")
         return position, previous[0]["id"] if previous else None, state
 

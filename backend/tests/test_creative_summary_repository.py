@@ -10,6 +10,9 @@ from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 from repositories.character_chat_generation import CharacterChatGenerationRepository
 from repositories.character_library import CharacterNotFoundError
+from services.character_chat import CharacterChatService
+from services.character_chat_summary import creative_summary_segment, fingerprint
+from services.creative_revision import revise_reply
 
 CONFIG = dict(mode="story", sources="off", temperature=0.8, settings=[])
 
@@ -134,6 +137,49 @@ def test_pending_does_not_travel_to_another_path(story):
     changed = repo.update_creative("u", sid, queued["revision"], dict(CONFIG, mode="novel"))
     assert changed["state"]["summary_processing"] == "skipped"
     assert not jobs.keep_active(first["id"], queued["revision"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "ending_is_source"), [
+    ("retract_discussion", False), ("edit", False), ("restore", False),
+    ("regenerate", False), ("regenerate", True), ("retract", True),
+])
+async def test_rewind_preserves_only_summaries_of_surviving_turns(story, action, ending_is_source):
+    repo, jobs, _, session = story
+    sid = session["id"]
+    for i in range(6 if ending_is_source else 7):
+        kind = "discussion" if i == 6 and action == "retract_discussion" else "story"
+        reply = "旅人在码头停下。" if i == 0 else f"第{i}幕"
+        last = repo.commit_turn(repo.get("u", sid), str(i), "继续", reply, "test", input_kind=kind)
+    if action == "restore":
+        last = revise_reply(repo, "u", sid, last["id"], revision=repo.current_revision("u", sid),
+                            request_id="edit", reply="另一种结局")
+
+    # The latest turn anchors the job but may fall outside the summarized segment.
+    queued = jobs.enqueue_creative_summary("u", sid, repo.current_revision("u", sid))
+    segment = creative_summary_segment(queued, repo.turns("u", sid))
+    summary = dict(summary="旅人停在码头。", source_session_id=sid, source_request_id="summary",
+                   evidence=[dict(turn_id=segment[0]["id"], role="assistant", quote=segment[0]["reply"])],
+                   sources=[dict(turn_id=t["id"], fingerprint=fingerprint(t)) for t in segment])
+    assert jobs.commit(queued, last, dict(queued["state"], summaries=[summary], summary_processing="completed"))
+    revision = repo.current_revision("u", sid)
+    if action.startswith("retract"):
+        repo.retract("u", sid, last["id"], revision)
+    elif action == "regenerate":
+        async def complete(request, session, request_id):
+            context = request.character_context.conversation_reference_context
+            assert (summary["summary"] in context) == (not ending_is_source)
+            return "新的结局", "test"
+
+        await CharacterChatService(repo.database, complete).generate(
+            "u", sid, revision=revision, request_id="again", message=last["message"], replace_turn_id=last["id"],
+        )
+    else:
+        options = dict(reply="新的结局") if action == "edit" else dict(restore_turn_id=last["replaces_turn_id"])
+        revise_reply(repo, "u", sid, last["id"], revision=revision, request_id=action, **options)
+    state = repo.get("u", sid)["state"]
+    assert state.get("summaries", []) == ([] if ending_is_source else [summary])
+    assert json.loads(repo.turns("u", sid)[-1]["state_after_json"]) == state
 
 
 def test_local_story_only_reads_current_prose(story):
