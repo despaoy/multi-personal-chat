@@ -85,6 +85,37 @@ async def test_creative_input_cannot_be_consumed_by_personal_memory_shortcuts(br
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("between", ["discussion", "inherited", "edit", "story", "author", "source"])
+async def test_source_followup_uses_last_visible_turn(branch, between):
+    repo, session = branch
+    first = repo.commit_turn(session, "first", "原文怎么说？", "青竹曾用名小兰。", "fixture",
+                             input_kind="source", evidence={"sources": [{"id": "anchor"}]})
+    if between == "inherited":
+        session = repo.create("1", session["character_id"], "另一条路", source_session_id=session["id"],
+                              source_revision=2, source_turn_id=first["id"], hypothesis="天晴了。")
+    sid = session["id"]
+    kind = "discussion" if between in {"inherited", "edit"} else between
+    repo.commit_turn(repo.get("1", sid), "aside", "中间一轮", "另一种走向", "fixture", input_kind=kind)
+    target = None
+    if between == "edit":
+        old = repo.commit_turn(repo.get("1", sid), "old", "前一句呢？", "旧回复", "fixture",
+                               input_kind="source", evidence={"sources": [{"id": "discarded"}]})
+        target = old["id"]
+
+    async def retrieve(request, current, *, prior_passage_id):
+        assert prior_passage_id == ("anchor" if kind == "discussion" else None)
+        assert ("中间一轮" in str(request.history)) == (kind != "discussion")
+        return request
+
+    async def complete(*args):
+        return "查证结果", "fixture"
+
+    service = CharacterChatService(repo.database, complete, sources=retrieve)
+    await service.generate("1", sid, revision=repo.current_revision("1", sid), request_id="next",
+                           message="下一句呢？", input_kind="source", replace_turn_id=target)
+
+
+@pytest.mark.asyncio
 async def test_ordinary_chat_still_handles_saved_memory_status_locally(branch):
     repo, branch_session = branch
     ordinary = repo.create("1", branch_session["character_id"], "日常")

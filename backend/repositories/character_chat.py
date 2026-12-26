@@ -26,7 +26,7 @@ from db.character_chat_history import (
 from db.errors import RevisionConflictError
 from repositories.character_library import CharacterLibraryRepository, CharacterNotFoundError
 
-EvidenceScope = Literal["all", "latest", "after_cursor", "none"]
+EvidenceScope = Literal["all", "latest", "latest_source", "after_cursor", "none"]
 
 # Read paths and snapshots together without repeating large baselines for every origin.
 _DELETION_SCOPE = (
@@ -184,12 +184,15 @@ class CharacterChatRepository:
             join = "LEFT JOIN character_chat_evidence e ON e.turn_id=t.id "
             if evidence == "after_cursor" and from_turn:
                 join += "AND t.id<>:cursor "
-            if evidence == "latest":
-                # Edits anchor a follow-up to the last surviving turn, not the old tail.
-                latest = ":endpoint" if through_turn else (
-                    "(SELECT id FROM character_chat_turns WHERE session_id=:id AND active=1 ORDER BY position DESC LIMIT 1)"
+            if evidence == "latest" and through_turn:
+                join += "AND t.id=:endpoint "
+            elif evidence in {"latest", "latest_source"}:
+                # Apply the same edit boundary to the last turn visible to the task.
+                visible = "AND t.input_kind <> 'discussion' " if evidence == "latest_source" else ""
+                join += (
+                    "AND t.id=(SELECT t.id FROM character_chat_turns t WHERE t.session_id=:id AND t.active=1 "
+                    f"{bounds}{visible}ORDER BY t.position DESC LIMIT 1) "
                 )
-                join += f"AND t.id={latest} "
         rows = self.database.execute_sql(
             f"SELECT {columns} FROM character_chat_turns t "
             "JOIN character_chat_sessions s ON s.id=t.session_id "

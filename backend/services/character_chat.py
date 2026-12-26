@@ -498,7 +498,9 @@ class CharacterChatService:
             ):
                 raise RevisionConflictError()
             return prior
-        evidence = "latest" if self.sources else "none"
+        evidence = "none"
+        if self.sources:
+            evidence = "latest_source" if input_kind == "source" else "latest"
         if replace_turn_id:
             session, turns, state, _ = await asyncio.to_thread(
                 repo.before_turn, owner, session_id, replace_turn_id, evidence=evidence,
@@ -570,7 +572,10 @@ class CharacterChatService:
         if self.sources and (not creative or creative["sources"] == "always" or input_kind == "source"):
             prior_passage_id = None
             if not request.creative_prose:
-                prior_passage_id = followup_passage_id(message, turns or session["baseline"]["history"])
+                inherited = session["baseline"]["history"]
+                task = request.creative_task
+                history = (task.history(turns) or task.history(inherited)) if task else (turns or inherited)
+                prior_passage_id = followup_passage_id(message, history)
             request = await self.sources(request, session, prior_passage_id=prior_passage_id)
             if input_kind == "source" and request.retrieval.reason == "source_version_revoked":
                 raise CreativeInputError("绑定的原作资料已撤销，无法查询")
