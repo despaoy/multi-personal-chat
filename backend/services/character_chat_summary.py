@@ -9,7 +9,7 @@ import os
 import re
 from contextlib import nullcontext
 from heapq import nlargest
-from itertools import islice
+from itertools import islice, pairwise
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -222,23 +222,35 @@ _KNOWLEDGE = re.compile(r"知道|知情|知晓|得知|听到|听见|听说|看�
 
 
 def _story_event_filter(query, terms):
+    from knowledge.retrieval_core.tokenization import segment
+
     if not re.search(r"谁|是否|有没有|吗|哪位|知不知道", query):
         return None
-    event = next((pattern for pattern in (_KNOWLEDGE, _POSSESSION) if pattern.search(query)), None)
+    # “你知道钥匙在谁手里吗” asks for the holder, not the listener's knowledge.
+    intent = re.sub(r"^(?:请问[，, ]*)?[你您](?:知不知道|知道|是否知道)", "", query.strip().casefold())
+    event = next((pattern for pattern in (_KNOWLEDGE, _POSSESSION) if pattern.search(intent)), None)
+    if not event and _KNOWLEDGE.search(query):
+        event = _KNOWLEDGE
     if not event:
         return None
-    topics = terms - {"是否", "有没有", "位置", "哪位", "那儿", "计划"}
-    topics = {term for term in topics if not event.search(term)}
+    topics = terms - {"是否", "有没有", "位置", "哪位", "那儿", "计划", "目前", "已经"}
+    topics = {term for term in topics if term in intent and not event.search(term)}
     if not topics:
         return None
+    # A shared noun alone (钥匙) cannot establish which object changed hands (黄铜钥匙).
+    names = {a + b for a, b in pairwise(segment(intent)) if a in topics and b in topics}
+    if names:
+        topics = names
 
-    def relevant(text):
+    def relevant(text, visible=False):
         # A newer mention of the object alone says nothing about custody or knowledge.
         for line in re.findall(r"[^。！？.!?\n]+[。！？.!?]*", text):
             action = event.search(line)
             if not action or not any(term in line.casefold() for term in topics):
                 continue
             prefix = line[:action.start()]
+            if visible and event is _KNOWLEDGE and prefix.endswith(("也", "也已", "也已经")):
+                continue
             if line.endswith(("?", "？")) or re.search(r"打算|准备|明天|如果|假如|倘若|计划(?:将|把|向|在|明)", prefix):
                 continue
             if prefix.endswith("计划") and "计划" not in query:
@@ -277,12 +289,13 @@ def _recover_statements(
     if earliest:
         speakers = (("user", "message"),) if earliest[1] == "我" else (("assistant", "reply"),)
 
-    def relevant(text):
-        return score(text) if not event or event(text) else 0
+    def relevant(text, visible=False):
+        return score(text) if not event or event(text, visible) else 0
 
     fallback = None
+    additions = []
     for turn, allowed, folded, index in turns:
-        if not oldest_first and turn["id"] in available and any(relevant(text) for text in available[turn["id"]]):
+        if not oldest_first and any(relevant(text, visible=True) for text in available.get(turn["id"], ())):
             return []
         eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
         matches = [turn[key] for _, key in eligible if score(turn[key])]
@@ -293,7 +306,11 @@ def _recover_statements(
             return []
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
-        if event and not any(relevant(text) for text in matches):
+        if event and not any(relevant(text, visible=index >= omitted) for text in matches):
+            # Keep “also knows” beside the earlier fact. Otherwise the older quote
+            # at the end of a long prompt can overshadow the visible addition.
+            if index >= omitted and len(additions) < MAX_RECOVERED_QUOTES - 1 and any(relevant(t) for t in matches):
+                additions.extend(_matching_quotes(turn, eligible, relevant, dates, subject)[:1])
             if fallback is None:
                 fallback = (turn, eligible) if index < omitted else ()
             continue
@@ -301,6 +318,7 @@ def _recover_statements(
             return []
         quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
         if event:
+            quotes.extend(reversed(additions))
             for quote in quotes:
                 quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
         return quotes

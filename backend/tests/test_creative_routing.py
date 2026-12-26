@@ -123,6 +123,10 @@ def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story)
     ("阿明把青铜钥匙交给了青竹。", "青铜钥匙真好看。", "青铜钥匙在谁手里？"),
     ("小舟不知道身世。", "明天准备告诉小舟他的身世。", "小舟知道身世吗？"),
     ("小满收下了玉佩。", "小满没有把玉佩交给别人。", "玉佩归谁？"),
+    ("小满收下了黄铜钥匙。", "青竹把白银钥匙交给了阿明。", "黄铜钥匙在谁手里？"),
+    ("小满知道北塔图纸的来历。", "青竹知道南塔图纸的来历。", "谁知道北塔图纸的来历？"),
+    ("小满知道北塔图纸的来历。", "青竹也知道北塔图纸的来历。", "谁知道北塔图纸的来历？"),
+    ("小满收下了黄铜钥匙。", "青竹把白银钥匙交给了阿明。", "你知道黄铜钥匙由谁保管吗？"),
 ])
 def test_recent_mention_does_not_hide_a_story_event(long_story, fact, later, question):
     session, turns = long_story
@@ -134,6 +138,8 @@ def test_recent_mention_does_not_hide_a_story_event(long_story, fact, later, que
     assert fact in plan.messages[-1]["content"]
     assert "另一个结局" not in plan.messages[-1]["content"]
     assert "剧情事件" in plan.messages[-1]["content"]
+    if "也知道" in later:
+        assert plan.messages[-1]["content"].index(fact) < plan.messages[-1]["content"].index(later)
 
 
 @pytest.mark.parametrize("later", ["青竹已经把钥匙还给了小满。", "不要记住钥匙的事。"])

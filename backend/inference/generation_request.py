@@ -605,7 +605,10 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
         for count in range(len(quotes), 0, -1):
             evidence = dialogue_evidence_block(json.dumps(quotes[:count], ensure_ascii=False))
             if any("剧情事件" in quote for quote in quotes[:count]):
-                evidence += "\n仅核对所问的剧情结果，直接回答人物姓名和必要的事实。不要复述第一人称原话或补写经过。"
+                evidence += (
+                    "\n结合早期原话和后续剧情，直接回答所问的事实，不复述第一人称原话或补写经过。"
+                    "物品交接以最后实际接收者为准。问谁知情时列全有依据的人，包括实际告知者和听到的人。"
+                )
             candidate = {**current, "content": evidence + "\n\n" + current["content"]}
             available = limit - _message_cost((*fixed, candidate))
             if available >= 0:
