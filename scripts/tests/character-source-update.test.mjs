@@ -1035,6 +1035,8 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     };
     await startBranch();
     await submit('保存并进入分支');
+    await click(renderer, '创建分支');
+    assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
     revision++;
     await act(async () => { rejectSummary(new ErrorClass(409)); });
     conflict = true;

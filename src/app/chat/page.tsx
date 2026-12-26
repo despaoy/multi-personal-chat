@@ -99,6 +99,7 @@ function ChatWorkspace() {
   const [selectedShared, setSelectedShared] = useState<string[]>([]);
   const [moreShared, setMoreShared] = useState(false);
   const [branchTurn, setBranchTurn] = useState<string>();
+  const hypothesisInput = useRef<HTMLTextAreaElement>(null);
   const [hypothesis, setHypothesis] = useState('');
   const [working, setBusy] = useState(false);
   const [creation, setCreation] = useState<{ premise: string; config: CreativeConfig }>();
@@ -416,10 +417,14 @@ function ChatWorkspace() {
   }
 
   const startBranch = useCallback((turnId: string) => {
+    if (turnId === branchTurn) {
+      hypothesisInput.current?.focus();
+      return;
+    }
     resetCreation();
     setBranchTurn(turnId);
     setHypothesis('');
-  }, [resetCreation]);
+  }, [branchTurn, resetCreation]);
 
   const showMemories = useCallback((turnId: string) => {
     setMemoryTurn(turnId);
@@ -1079,7 +1084,7 @@ function ChatWorkspace() {
             <Label htmlFor="branch-title">分支名称（可选）</Label>
             <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle} />
             <Label htmlFor="chat-hypothesis">这个分支有什么不同？</Label>
-            <textarea autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
+            <textarea ref={hypothesisInput} autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>
           </form>}
           {messageError && !(polling && pollError && messageError === recoveryError) &&
