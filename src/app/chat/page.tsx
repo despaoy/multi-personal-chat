@@ -40,6 +40,11 @@ function completeSettings(config: CreativeConfig) {
   return config.settings.every(item => item.title.trim() && item.content.trim());
 }
 
+function confirmDiscard(...drafts: (string | undefined)[]) {
+  const names = drafts.filter(Boolean).join('、');
+  return !names || window.confirm(`继续将丢弃${names}，确定继续？`);
+}
+
 function rememberChatLocation(characterId: string, sessionId?: string) {
   const url = new URL(window.location.href);
   if (url.pathname !== '/chat') return;
@@ -104,6 +109,7 @@ function ChatWorkspace() {
   const [selectedShared, setSelectedShared] = useState<string[]>([]);
   const [moreShared, setMoreShared] = useState(false);
   const [branchTurn, setBranchTurn] = useState<string>();
+  const [branchTitle, setBranchTitle] = useState('');
   const hypothesisInput = useRef<HTMLTextAreaElement>(null);
   const [hypothesis, setHypothesis] = useState('');
   const [working, setBusy] = useState(false);
@@ -387,12 +393,13 @@ function ChatWorkspace() {
     finally { setBusy(false); }
   }, []);
 
-  function canLeaveCreation() {
-    return !creation || (!creation.premise && creation.config === DEFAULT_CREATIVE)
-      || window.confirm('离开将丢弃尚未创建的剧情前提与设定，确定继续？');
-  }
+  const messageDraft = draft || editing ? '消息草稿' : undefined;
+  const branchDraft = branchTurn && (branchTitle || hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
+  const creationDraft = creation && (creation.premise || creation.config !== DEFAULT_CREATIVE)
+    ? '尚未创建的剧情前提与设定' : undefined;
 
   async function createSession(body: CreateCharacterChat) {
+    if (!confirmDiscard(messageDraft)) return;
     // A summary can advance the parent while a branch receipt is in flight.
     // Replay the original revision until the form changes or the server rejects it.
     const payload = JSON.stringify(body.source_turn_id ? { ...body, source_revision: undefined } : body);
@@ -433,10 +440,12 @@ function ChatWorkspace() {
       hypothesisInput.current?.focus();
       return;
     }
+    if (!confirmDiscard(branchDraft)) return;
     resetCreation();
     setBranchTurn(turnId);
+    setBranchTitle('');
     setHypothesis('');
-  }, [branchTurn, resetCreation]);
+  }, [branchDraft, branchTurn, resetCreation]);
 
   const showMemories = useCallback((turnId: string) => {
     setMemoryTurn(turnId);
@@ -668,7 +677,7 @@ function ChatWorkspace() {
   }
 
   async function returnToBranchSource(branch: CharacterChatSession) {
-    if (!branch.source_session_id) return;
+    if (!branch.source_session_id || !confirmDiscard(messageDraft, branchDraft)) return;
     setBranchOrigin(undefined);
     try {
       const parent = await open(branch.source_session_id);
@@ -689,11 +698,12 @@ function ChatWorkspace() {
   }
 
   function selectSession(id: string) {
+    const sameSession = session?.id === id;
+    if ((!newSession && sameSession) || !confirmDiscard(creationDraft, branchDraft, sameSession ? undefined : messageDraft)) return;
     void run(async () => {
-      if (!canLeaveCreation() || (!newSession && session?.id === id)) return;
       cancelRestore();
       await open(id, { expectedCharacter: characterId });
-      if (session?.id !== id) resetDraft();
+      if (!sameSession) resetDraft();
     });
   }
 
@@ -709,7 +719,7 @@ function ChatWorkspace() {
         <Label htmlFor="chat-character">角色</Label>
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
           const nextCharacter = event.target.value;
-          if (!canLeaveCreation()) return;
+          if (nextCharacter === characterId || !confirmDiscard(creationDraft, branchDraft, messageDraft)) return;
           cancelRestore();
           rememberChatLocation(nextCharacter);
           setError('');
@@ -727,7 +737,7 @@ function ChatWorkspace() {
         })}>加载更多角色</Button>}
         {!characters.length && <p className="text-sm text-muted-foreground">先在“我的角色”中创建或导入角色。</p>}
         <Button disabled={busy || !characterId} className="w-full" onClick={() => {
-          if (!canLeaveCreation()) return;
+          if (!confirmDiscard(creationDraft, branchDraft)) return;
           setCreation(undefined);
           cancelRestore();
           rememberChatLocation(characterId);
@@ -814,7 +824,7 @@ function ChatWorkspace() {
           <Label htmlFor="chat-title">会话名称</Label><Input id="chat-title" required maxLength={100} value={title} onChange={event => setTitle(event.target.value)} disabled={busy} />
           <Label htmlFor="chat-source">关系起点</Label>
           <select id="chat-source" className="w-full rounded-md border bg-background p-2" disabled={busy} value={creation ? 'creative' : source} onChange={event => {
-            if (!canLeaveCreation()) return;
+            if (!confirmDiscard(creationDraft)) return;
             const independent = event.target.value === 'creative';
             setCreation(independent ? { premise: '', config: DEFAULT_CREATIVE } : undefined);
             if (independent) setSelectedShared([]);
@@ -937,6 +947,7 @@ function ChatWorkspace() {
             {session.mode === 'branch' && session.source_session_id && <Button disabled={busy} variant="outline"
               onClick={() => void run(() => returnToBranchSource(session))}>返回来源会话</Button>}
             {session.mode !== 'branch' && <Button disabled={busy} variant="outline" onClick={() => {
+              if (!confirmDiscard(branchDraft)) return;
               setBranchTurn(undefined);
               resetCreation();
               setSource(session.id); setNewSession(true);
@@ -1095,12 +1106,12 @@ function ChatWorkspace() {
           </form>}
           {branchTurn && <form key={branchTurn} className="space-y-3 rounded-lg border p-4" onChange={resetCreation} onSubmit={event => {
             event.preventDefault();
-            const branchTitle = new FormData(event.currentTarget).get('branchTitle')?.toString().trim();
-            void run(() => createSession({ character_id: characterId, title: branchTitle || defaultBranchTitle,
+            void run(() => createSession({ character_id: characterId, title: branchTitle.trim() || defaultBranchTitle,
               source_session_id: session.id, source_revision: session.revision, source_turn_id: branchTurn, hypothesis }));
           }}>
             <Label htmlFor="branch-title">分支名称（可选）</Label>
-            <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle} />
+            <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle}
+              value={branchTitle} onChange={event => setBranchTitle(event.target.value)} />
             <Label htmlFor="chat-hypothesis">这个分支有什么不同？</Label>
             <textarea ref={hypothesisInput} autoFocus id="chat-hypothesis" required maxLength={8000} disabled={busy} rows={3} className="w-full rounded-md border bg-background p-3" value={hypothesis} onChange={event => setHypothesis(event.target.value)} />
             <div className="flex gap-2"><Button disabled={busy}>保存并进入分支</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setBranchTurn(undefined)}>取消</Button></div>

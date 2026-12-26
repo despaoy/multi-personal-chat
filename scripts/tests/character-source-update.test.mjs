@@ -1018,6 +1018,68 @@ test('creative summary retries are isolated from generation and preserve the com
   }
 });
 
+test('chat navigation confirms only the drafts it would discard, once per action', async () => {
+  const previous = globalThis.window;
+  const prompts = [], opened = [];
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'),
+    history: { replaceState() {} }, confirm: message => { prompts.push(message); return false; } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 1,
+    mode: 'branch', source_session_id: 'parent', baseline: { history: [] },
+    state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const parent = { ...session, id: 'parent', title: '渡口', source_session_id: undefined };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    listCharacterChats: async () => ({ sessions: [session, parent] }),
+    getCharacterChat: async id => {
+      opened.push(id);
+      return { session: id === session.id ? session : parent,
+        turns: ['first', 'second'].map(id => ({ id, message: '下雨了', reply: '带上伞。' })) };
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const field = id => renderer.root.findByProps({ id });
+    const fork = index => act(async () => buttons(renderer).filter(b => text(b).includes('创建分支'))[index].props.onClick());
+    await change(field('creative-input-kind'), 'author');
+    await change(field('chat-message'), '换个视角');
+    await fork(0);
+    await change(field('branch-title'), '雨夜');
+    await fork(0);
+    await click(renderer, '刷新会话');
+    assert.equal(prompts.length, 0);
+    await fork(1);
+    assert.equal(prompts.length, 1);
+    assert.doesNotMatch(prompts[0], /消息草稿/);
+    await change(field('chat-hypothesis'), '假如没有下雨');
+    await click(renderer, '渡口');
+    await click(renderer, '返回来源会话');
+    await change(field('chat-character'), 'other');
+    assert.equal(prompts.length, 4);
+    for (const prompt of prompts.slice(1)) assert.match(prompt, /分支.*消息草稿|消息草稿.*分支/);
+    await act(async () => renderer.root.findAllByType('form').find(node => text(node).includes('保存并进入分支'))
+      .props.onSubmit({ preventDefault() {} }));
+    assert.equal(prompts.length, 5);
+    assert.match(prompts[4], /消息草稿/);
+    assert.doesNotMatch(prompts[4], /分支/);
+    assert.deepEqual(opened, ['room', 'room']);
+    assert.equal(field('branch-title').props.value, '雨夜');
+    assert.equal(field('chat-hypothesis').props.value, '假如没有下雨');
+    assert.equal(field('chat-message').props.value, '换个视角');
+    assert.equal(field('creative-input-kind').props.value, 'author');
+    globalThis.window.confirm = () => true;
+    await click(renderer, '渡口');
+    assert.equal(opened.at(-1), 'parent');
+    assert.equal(field('chat-message').props.value, '');
+    assert.equal(renderer.root.findAllByProps({ id: 'branch-title' }).length, 0);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('lost creation receipts reuse the request until a new chat or branch is started', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat'), history: { replaceState() {} } };
@@ -1546,6 +1608,7 @@ test('a delayed chat link cannot replace the session selected while it loads', a
     await click(renderer, '新会话');
     const title = () => renderer.root.findByProps({ id: 'chat-title' });
     await change(title(), '私人标题');
+    globalThis.window.confirm = message => { assert.match(message, /消息草稿/); return true; };
     await change(renderer.root.findByProps({ id: 'chat-character' }), 'other');
     assert.equal(title().props.value, '新的相遇');
   } finally {
