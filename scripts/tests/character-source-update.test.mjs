@@ -507,6 +507,13 @@ test('a saved reply survives failed reads without turning the sent message back 
   }
 });
 
+function chatRefs(getRenderer) {
+  return { createNodeMock: element => element.props.id === 'chat-message' ? {
+    get value() { return getRenderer().root.findByProps({ id: 'chat-message' }).props.value; },
+    focus() {},
+  } : null };
+}
+
 test('retraction clears only removed edit targets, even when the session list fails to refresh', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
@@ -531,12 +538,17 @@ test('retraction clears only removed edit targets, even when the session list fa
   });
   let renderer;
   try {
-    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
     const input = () => renderer.root.findByProps({ id: 'chat-message' });
     const retract = index => act(async () => buttons(renderer).filter(b => text(b) === '从此处撤回')[index].props.onClick());
     await change(input(), '下一句');
     await retract(2);
     assert.equal(input().props.value, '下一句');
+    globalThis.window.confirm = () => false;
+    await click(renderer, '编辑');
+    assert.equal(input().props.value, '下一句');
+    assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
+    globalThis.window.confirm = () => true;
     await click(renderer, '编辑');
     await change(input(), '改成乌龙');
     await retract(1);
@@ -863,7 +875,7 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
   });
   let renderer;
   try {
-    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
     const field = id => renderer.root.findByProps({ id });
     const save = () => act(async () => renderer.root.findAllByType('form')
       .find(node => text(node).includes('保存回复')).props.onSubmit({ preventDefault() {} }));
@@ -871,6 +883,11 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     assert.doesNotMatch(text(renderer.root), /恢复上一版回复/);
     await change(field('creative-input-kind'), 'discussion');
     await change(field('chat-message'), turn.message);
+    globalThis.window.confirm = () => false;
+    await click(renderer, '编辑输入');
+    assert.equal(field('creative-input-kind').props.value, 'discussion');
+    assert.equal(field('creative-input-kind').props.disabled, false);
+    globalThis.window.confirm = () => true;
     await click(renderer, '编辑回复');
     await change(field('creative-reply'), '茶香。');
     await save();

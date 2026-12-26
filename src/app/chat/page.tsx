@@ -18,7 +18,7 @@ import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/compo
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
-import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat } from '@/lib/api-contracts';
+import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat, SendCharacterChatMessage } from '@/lib/api-contracts';
 import { createClientId } from '@/lib/client-id';
 import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory, CreativeConfig } from '@/lib/api-contracts';
 
@@ -430,12 +430,22 @@ function ChatWorkspace() {
     panel.scrollIntoView({ block: 'start' });
   }, []);
 
+  const confirmDraftChange = useCallback((
+    current: string, next: Pick<SendCharacterChatMessage, 'message' | 'replace_turn_id' | 'input_kind'>, prompt: string,
+  ) => {
+    if (!current && !editing) return true;
+    const targetChanged = editing !== (next.replace_turn_id || undefined);
+    if (!targetChanged && current === next.message && inputKind === (next.input_kind ?? 'story')) return true;
+    const action = next.replace_turn_id ? '保存时会替换原消息及后续对话。' : '发送时会新增一条消息。';
+    return window.confirm(prompt + (targetChanged ? action : ''));
+  }, [editing, inputKind]);
+
   const editTurn = useCallback((message: string, turnId: string) => {
-    const current = messageInput.current?.value;
-    if (session?.state.creative && current && current !== message && !window.confirm('用末轮输入替换当前草稿？')) return;
+    const next = { message, replace_turn_id: turnId, input_kind: latestInput };
+    if (!confirmDraftChange(messageInput.current?.value ?? '', next, '用这条消息替换当前草稿？')) return;
     resetDraft(message, turnId, latestInput);
     messageInput.current?.focus();
-  }, [session, latestInput, resetDraft]);
+  }, [confirmDraftChange, latestInput, resetDraft]);
 
   const retractTurn = useCallback((turnId: string) => {
     if (!session || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
@@ -1107,12 +1117,7 @@ function ChatWorkspace() {
             </p>}
             {generation.status !== 'running' && generation.body && <Button disabled={busy} variant="outline" onClick={() => {
               const body = generation.body;
-              if (!body) return;
-              const targetChanged = editing !== (body.replace_turn_id || undefined);
-              if ((draft || editing) && (targetChanged || draft !== body.message || inputKind !== (body.input_kind ?? 'story'))) {
-                const action = body.replace_turn_id ? '保存时会替换原消息及后续对话。' : '发送时会新增一条消息。';
-                if (!window.confirm(`用上次未完成的消息替换当前草稿？${targetChanged ? action : ''}`)) return;
-              }
+              if (!body || !confirmDraftChange(draft, body, '用上次未完成的消息替换当前草稿？')) return;
               restoreDraft(session.id, body);
               messageInput.current?.focus();
             }}>恢复到输入框</Button>}
