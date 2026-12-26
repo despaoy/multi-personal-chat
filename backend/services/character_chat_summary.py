@@ -299,12 +299,33 @@ def _adjacent_change(anchor, turn, following, dates):
     return None
 
 
+_NAMING = re.compile(r"[取起]了?个?名|命名|改名|名字[是为叫，,]|叫(?!声|喊|醒|住|了)")
+
+
+def _naming_terms(question):
+    terms = _recall_terms(question, None) - {"名字"}
+    # Keep the single-character object in “给船取名” even if segmented as “船取”.
+    terms.update(t for t in re.findall(r"给([\u4e00-\u9fff])[取起]", question) if t not in "我你他她它")
+    # “桂花酒的酒名” may have been written as “用桂花酿的酒”.
+    terms.update({term[:-1] for term in terms if len(term) > 2 and term[-1] + "名" in terms})
+    if "首次" in terms:
+        terms.add("第一次")
+    return terms
+
+
 def _recover_statements(
     question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest=None, subject=None, *, first=False,
     creative=False,
 ):
     query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
-    terms = {t.casefold() for t in subject} if subject else _recall_terms(query, earliest)
+    question_text = re.split(r"[？?]", query, maxsplit=1)[0]
+    naming = creative and not (earliest or first or subject) and re.search(
+        r"叫什么|怎么称呼|什么名|哪个名|名字是|[\u4e00-\u9fff]名是", question_text,
+    )
+    if naming:
+        terms = _naming_terms(question_text)
+    else:
+        terms = {t.casefold() for t in subject} if subject else _recall_terms(query, earliest)
     if not terms:
         return []
 
@@ -325,14 +346,23 @@ def _recover_statements(
     rank_history = (
         creative and not (oldest_first or event or subject)
         and re.search(r"[?？]|什么|哪|多少|谁|原话", query)
-        and not re.search(r"现在|目前|此刻|当前|最新|最后|后来|如今", query)
+        and not re.search(r"现在|目前|此刻|当前|最新|后来|如今", query)
+        and (naming or "最后" not in query)
     )
     phrases = set(re.findall(r"(?=([\u3400-\u9fff]{3}))", query)) if rank_history else set()
 
-    def historical_score(line):
+    def phrase_score(line):
         weight = score(line)
+        if naming and weight and _NAMING.search(line):
+            weight += 3
         # Break word-level ties such as 旧戏台 / 新戏台 without promoting unrelated phrases.
         return weight * (len(phrases) + 1) + sum(p in line for p in phrases) if weight else 0
+
+    def historical_score(line):
+        if not naming:
+            return phrase_score(line)
+        # Tie the naming verb to its own clause, not another object in the next clause.
+        return max(map(phrase_score, re.split(r"[，,。；;！？\n]", line)))
 
     best_rank = 0
     outcome = creative and not (oldest_first or subject) and re.search(
