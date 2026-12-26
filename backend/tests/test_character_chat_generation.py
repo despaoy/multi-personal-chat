@@ -487,6 +487,15 @@ def test_pending_request_recovery_is_owner_and_revision_scoped(setup):
     assert stale["status"] == "superseded" and "body" not in stale
 
 
+def test_pending_prefers_an_active_retry_over_an_old_failure_with_a_later_deadline(setup):
+    _, _, session, jobs = setup
+    sid = session["id"]
+    first = jobs.claim(session, "a", "旧消息", lease_seconds=900)
+    jobs.fail(sid, "a", first, "offline")
+    jobs.claim(session, "z", "新消息", lease_seconds=300)
+    assert jobs.pending("1", sid) == jobs.get("1", sid, "z")
+
+
 def test_pending_recovers_the_latest_lease_with_stable_request_order(setup):
     db, _, session, jobs = setup
     for request in ("old", "b", "a"):

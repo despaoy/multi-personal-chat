@@ -36,16 +36,18 @@ class CharacterChatGenerationRepository:
         return self._attempt(rows)
 
     def pending(self, owner, session_id):
-        # Select only the winning ID before reading potentially large drafts.
+        # A failed attempt keeps its deadline, which can exceed the active lease.
         rows = self.database.execute_sql(
             f"SELECT {_ATTEMPT_FIELDS} FROM character_chat_sessions s "
             "JOIN character_library c ON c.id=s.character_id AND c.owner_user_id=s.owner_user_id "
             "JOIN character_library_versions v ON v.character_id=c.id AND v.revision=s.character_revision "
             "LEFT JOIN character_chat_generations g ON g.session_id=s.id AND g.request_id=("
             "SELECT request_id FROM character_chat_generations WHERE session_id=s.id AND request_revision=s.revision "
-            "AND status IN ('running','failed') ORDER BY lease_until DESC,request_id LIMIT 1) "
+            "AND status IN ('running','failed') "
+            "ORDER BY CASE WHEN status='running' AND lease_until>:now THEN 0 ELSE 1 END, "
+            "lease_until DESC,request_id LIMIT 1) "
             "WHERE s.id=:session AND s.owner_user_id=:owner",
-            {"session": session_id, "owner": owner},
+            {"session": session_id, "owner": owner, "now": time.time()},
         )
         return self._attempt(rows)
 
