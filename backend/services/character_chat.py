@@ -161,7 +161,7 @@ _SETTING_LABELS = {
 
 
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
-                    input_kind="story"):
+                    input_kind="story", complete_path=False):
     creative = session["state"].get("creative")
     inherited = session["baseline"]["history"]
     settings = session["character"]["settings"]
@@ -170,6 +170,11 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
     premise, summary_in_premise = _branch_premise_for_prompt(session, branch_edits)
     if task:
+        if prose and complete_path:
+            # Only a complete active path proves adjacency across retired rows. Number it
+            # before filtering so a hidden discussion or source query still breaks adjacency.
+            inherited = [dict(turn, position=i) for i, turn in enumerate(inherited)]
+            turns = [dict(turn, position=i) for i, turn in enumerate(turns, len(inherited))]
         inherited = task.history(inherited)
         turns = task.history(turns)
         session = {**session, "baseline": {**session["baseline"], "history": inherited}}
@@ -567,7 +572,7 @@ class CharacterChatService:
         if session["mode"] == "branch" and session["hypothesis"] and session["state"]["relationship"].get("origin") == "user":
             branch_edits = await asyncio.to_thread(self.repository.branch_relationship_edits, session, turns)
         request = prepare_request(session, turns, message, memories, proactive_messages=outreach,
-                                  branch_edits=branch_edits, input_kind=input_kind)
+                                  branch_edits=branch_edits, input_kind=input_kind, complete_path=True)
         if not creative and (self.background or self.enrich):
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
         if self.sources and (not creative or creative["sources"] == "always" or input_kind == "source"):

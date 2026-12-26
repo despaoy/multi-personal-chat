@@ -14,6 +14,7 @@ from repositories.character_sources import CharacterSourceRepository
 from services.character_chat import CharacterChatService, prepare_request
 from services.character_chat_evidence import CharacterChatCompletion, evidence_snapshot
 from services.character_chat_summary import summaries_for_prompt
+from services.creative_revision import revise_reply
 
 KINDS = ("story", "author", "discussion", "source")
 SOURCE = {"id": "names", "title": "原作", "content": "青竹曾用名小兰。"}
@@ -280,6 +281,52 @@ def test_actual_outcome_only_uses_an_adjacent_authorized_change(long_story, plac
     current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
     assert plan in current
     assert ("桃源坪" in current) == (placement in {"sentence", "reply", "next"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["edit", "restore", "resend", "fork", "discussion", "source", "author", "cross"])
+async def test_trimmed_outcome_follows_the_active_path_before_task_filtering(branch, case):
+    repo, session = branch
+
+    def add(message, kind="story"):
+        current = repo.get("1", session["id"])
+        return repo.commit_turn(current, str(current["revision"]), message, "好。", "fixture", input_kind=kind)
+
+    def fork(turn):
+        return repo.create("1", session["character_id"], "次日", source_session_id=session["id"],
+                           source_revision=repo.current_revision("1", session["id"]), source_turn_id=turn["id"])
+
+    start = add("风筝节原定在荷浦举办。")
+    if case == "cross":
+        session = fork(start)
+    if case in {"discussion", "source", "author"}:
+        add("天色渐暗。", case)
+    change = "主办方因积水改在桃源坪办完了活动。"
+    end = add(change)
+    args = repo, "1", session["id"]
+    if case in {"edit", "restore"}:
+        edited = revise_reply(*args, end["id"], revision=3, request_id="edit", reply="知道了。")
+        if case == "restore":
+            revise_reply(*args, edited["id"], revision=4, request_id="restore", restore_turn_id=end["id"])
+    elif case == "resend":
+        repo.retract("1", session["id"], end["id"], 3)
+        add(change)
+    elif case == "fork":
+        session = fork(end)
+    for _ in range(8):
+        add("窗格的纹理映在墙上。" * 95)
+
+    async def complete(request, *_):
+        plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+        current = plan.messages[-1]["content"]
+        assert "荷浦" in current
+        assert (change in current) == (case in {"edit", "restore", "resend", "fork"})
+        return "收到。", "fixture"
+
+    await CharacterChatService(repo.database, complete).generate(
+        "1", session["id"], revision=repo.current_revision("1", session["id"]),
+        request_id="ask", message="风筝节实际在哪里举办？",
+    )
 
 
 @pytest.mark.parametrize("same_speaker", [True, False])
