@@ -36,6 +36,8 @@ def setup(tmp_path):
 @pytest.mark.parametrize("creative", [False, True])
 @pytest.mark.parametrize(("output", "expected"), [
     ('开场{"branch_proposals":[]}尾声', "开场尾声"),
+    (r'开场{"branch\u005fproposals":[{"subject":"内部数据"}]}尾声', "开场尾声"),
+    (r'开场{"version":1,"branch\u005fproposals":[', "开场"),
     ('开场\n```json\n{"version":1,"branch_proposals":[\n```\n尾声', "开场\n\n尾声"),
 ])
 async def test_branch_protocol_is_absent_from_drafts_commits_and_replay(setup, creative, output, expected):

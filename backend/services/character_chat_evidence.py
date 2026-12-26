@@ -78,6 +78,10 @@ def evidence_snapshot(result, *, question=""):
             raise ValueError("Answer-used citation has no source identity")
         if identity not in documents:
             raise ValueError("Answer-used citation has no retrieved source snapshot")
+        # A reviewed excerpt can disappear when a private branch proposal is removed.
+        answer = citation.get("answer_excerpt")
+        if answer and answer not in result.reply:
+            continue
         document = documents[identity]
         text = str(document.get("content") or document.get("text") or "")
         if question and disclaims_requested_detail(question, result.reply, (text,)):
@@ -96,9 +100,8 @@ def evidence_snapshot(result, *, question=""):
             "line_start": citation.get("line_start"),
             "line_end": citation.get("line_end"),
         })
-        answer = citation.get("answer_excerpt")
         quote = citation.get("evidence_quote")
-        if answer and quote and answer in result.reply and quote in text:
+        if answer and quote and quote in text:
             # Keep the original pair readable by older clients and one anchor per passage.
             if "answer_excerpt" in source:
                 source.setdefault("additional_claims", []).append({"answer_excerpt": answer, "evidence_quote": quote})

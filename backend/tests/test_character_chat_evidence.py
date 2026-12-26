@@ -89,6 +89,17 @@ def test_detail_disclaimer_checks_each_marked_source():
     assert [item['id'] for item in snapshot['sources']] == ['inspection']
 
 
+def test_removed_proposal_cannot_anchor_a_source_followup():
+    from repositories.narrative import narrative_prose
+    from services.character_chat_evidence import followup_passage_id
+
+    value = result([{"id": "s1", "answer_excerpt": "灯塔", "evidence_quote": "灯塔"}])
+    value.reply = narrative_prose('天黑了。{"branch_proposals":[{"object":"灯塔"}]}')
+    snapshot = evidence_snapshot(value, question="小满送到了哪里？")
+    assert snapshot["sources"] == []
+    assert followup_passage_id("下一句呢？", [{"evidence": snapshot}]) is None
+
+
 @pytest.mark.parametrize("quote, expected", [("送到了灯塔", True), ("送到了码头", False)])
 def test_snapshot_binds_only_the_reviewed_part_of_a_reply(quote, expected):
     value = result([{"id": "s1", "answer_excerpt": "送到灯塔了。", "evidence_quote": quote}])

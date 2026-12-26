@@ -11,15 +11,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 # Earlier models appended a private protocol, sometimes with more prose after it.
-# Only a closing fence on its own line can terminate a multiline payload.
+# A closing Markdown fence can be longer, but must use the same character.
+_FENCE = r"(?P<fence>(?P<mark>(?<!`)`|(?<!~)~)(?P=mark){2,})"
 _LEGACY_PROPOSALS = re.compile(
-    r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)[ \t]*\r?$|\Z)",
+    _FENCE + r"\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)(?P=mark)*[ \t]*\r?$|\Z)",
     re.I | re.M | re.S,
 )
 _JSON_START = re.compile(r'\{\s*"')
-_JSON_FIELD = re.compile(r'\s*"((?:[^"\\]|\\.)*)"\s*:\s*')
+_JSON_FIELD = re.compile(r'\s*("(?:[^"\\]|\\.)*")\s*:\s*')
 _JSON_COMMA = re.compile(r"\s*,")
-_JSON_FENCE = re.compile(r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})[ \t]*(?:json)?\s*$", re.I)
+_JSON_FENCE = re.compile(_FENCE + r"[ \t]*(?:json)?\s*$", re.I)
 
 
 def narrative_delta(pending: str | None, delta: str) -> tuple[str, str | None]:
@@ -37,9 +38,9 @@ def _truncated_proposals(text, start, decoder):
     """Inspect complete top-level keys up to the broken value, including after metadata."""
     cursor = start + 1
     while field := _JSON_FIELD.match(text, cursor):
-        if field[1].lower() == "branch_proposals":
-            return True
         try:
+            if decoder.decode(field[1]).lower() == "branch_proposals":
+                return True
             _, cursor = decoder.raw_decode(text, field.end())
         except (ValueError, RecursionError):
             break
@@ -50,7 +51,7 @@ def _truncated_proposals(text, start, decoder):
 
 
 def narrative_prose(reply: str) -> str:
-    if "branch_proposals" not in reply.lower():
+    if "branch_proposals" not in reply.lower() and r"\u" not in reply:
         return reply
     text, removed = _LEGACY_PROPOSALS.subn("", reply)
     # Decode one envelope at a time so braces inside quoted values and trailing prose survive.
@@ -66,7 +67,7 @@ def narrative_prose(reply: str) -> str:
                 cursor = match.end()
                 continue
             fence = _JSON_FENCE.search(text, offset, start)
-            end = re.compile(r"^[ \t]*" + fence["fence"] + r"[ \t]*\r?$", re.M).search(text, start) if fence else None
+            end = re.compile(r"^[ \t]*" + fence["fence"] + r"+[ \t]*\r?$", re.M).search(text, start) if fence else None
             parts.append(text[offset:fence.start() if fence else start])
             offset = cursor = end.end() if end else len(text)
             continue
@@ -75,7 +76,7 @@ def narrative_prose(reply: str) -> str:
         fence = _JSON_FENCE.search(text, offset, start)
         if fence:
             start = fence.start()
-            if end := re.compile(r"\s*" + fence["fence"]).match(text, cursor):
+            if end := re.compile(r"\s*" + fence["fence"] + "+").match(text, cursor):
                 cursor = end.end()
         parts.append(text[offset:start])
         offset = cursor
