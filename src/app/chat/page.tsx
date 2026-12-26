@@ -124,6 +124,8 @@ function ChatWorkspace() {
   const [summaryDraft, setSummaryDraft] = useState<string>();
   const [dimensionDraft, setDimensionDraft] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
+  const staleSettings = creativeDraft && creativeDraft.revision !== session?.revision;
+  const canSaveSettings = !working && !staleSettings && creativeDraft && completeSettings(creativeDraft.config);
   const turnMemories = useMemo(() => memoriesByTurn(session), [session]);
   const selectedMemories = memoryTurn ? turnMemories.get(memoryTurn) : undefined;
   const relationship = session?.state.relationship;
@@ -888,9 +890,9 @@ function ChatWorkspace() {
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}
-          {session.state.creative && <form key={session.id} className="space-y-2" onSubmit={event => {
+          {session.state.creative && <form key={`settings:${session.id}`} className="space-y-2" onSubmit={event => {
             event.preventDefault();
-            if (!creativeDraft || working || !completeSettings(creativeDraft.config)) return;
+            if (!creativeDraft || !canSaveSettings) return;
             void run(async () => {
               const saved = await api.updateCreativeSettings(session.id, creativeDraft.revision, creativeDraft.config);
               setCreativeDraft(undefined);
@@ -902,9 +904,11 @@ function ChatWorkspace() {
               onChange={config => setCreativeDraft(JSON.stringify(config) === JSON.stringify(session.state.creative)
                 ? undefined : { revision: creativeDraft?.revision ?? session.revision, config })} />
             {creativeDraft && <div className="flex flex-wrap items-center gap-2">
-              <p role="status" className="text-sm">{completeSettings(creativeDraft.config)
-                ? '请先保存或放弃创作设置，再发送消息或切换会话。' : '请补全每条设定的标题和正文。'}</p>
-              <Button disabled={working || !completeSettings(creativeDraft.config)}>保存创作设置</Button>
+              {staleSettings
+                ? <p role="alert" className="text-sm">会话已更新，当前设置草稿无法保存。请先复制需要保留的内容，再放弃更改并核对最新设置。</p>
+                : <p role="status" className="text-sm">{completeSettings(creativeDraft.config)
+                  ? '请先保存或放弃创作设置，再发送消息或切换会话。' : '请补全每条设定的标题和正文。'}</p>}
+              <Button disabled={!canSaveSettings}>保存创作设置</Button>
               <Button type="button" variant="ghost" disabled={working} onClick={() => setCreativeDraft(undefined)}>放弃更改</Button>
             </div>}
           </form>}
