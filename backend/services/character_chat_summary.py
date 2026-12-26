@@ -152,7 +152,8 @@ def _parallel_subjects(question):
     return []
 
 
-def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary, omitted_folded, *, dates=None):
+def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary, omitted_folded, *,
+                            dates=None, creative=False):
     """Cover distinct questions first, then a second speaker on the same object."""
     if not (omitted_primary or omitted_folded):
         return []
@@ -179,7 +180,8 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
             originals.extend(original)
         for subject in (_parallel_subjects(unquoted) or [None])[:remaining]:
             matches = _recover_statements(
-                query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject
+                query, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest, subject,
+                creative=creative,
             )
             primary.extend(matches[:1])
             secondary.extend(matches[1:])
@@ -212,15 +214,53 @@ def _recall_terms(query, earliest):
     return terms
 
 
+_POSSESSION = re.compile(
+    r"保管|持有|拿着|归谁|属于|所有者|主人|手里|手中|谁那[儿里]|归.{1,10}所有|"
+    r"交给|交到|递给|转交|收下|接过|拿走|带走|归还|还给|丢失|遗失|抢走|放进|放在"
+)
+_KNOWLEDGE = re.compile(r"知道|知情|知晓|得知|听到|听见|听说|看见|目睹|告诉|告知|透露|坦白|保密|瞒着|获悉")
+
+
+def _story_event_filter(query, terms):
+    if not re.search(r"谁|是否|有没有|吗|哪位|知不知道", query):
+        return None
+    event = next((pattern for pattern in (_KNOWLEDGE, _POSSESSION) if pattern.search(query)), None)
+    if not event:
+        return None
+    topics = terms - {"是否", "有没有", "位置", "哪位", "那儿", "计划"}
+    topics = {term for term in topics if not event.search(term)}
+    if not topics:
+        return None
+
+    def relevant(text):
+        # A newer mention of the object alone says nothing about custody or knowledge.
+        for line in re.findall(r"[^。！？.!?\n]+[。！？.!?]*", text):
+            action = event.search(line)
+            if not action or not any(term in line.casefold() for term in topics):
+                continue
+            prefix = line[:action.start()]
+            if line.endswith(("?", "？")) or re.search(r"打算|准备|明天|如果|假如|倘若|计划(?:将|把|向|在|明)", prefix):
+                continue
+            if prefix.endswith("计划") and "计划" not in query:
+                continue
+            if event is _POSSESSION and re.search(r"没有|并未|没把|未曾|尚未", prefix):
+                continue
+            return True
+        return False
+
+    return relevant
+
+
 def _recover_statements(
     question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest=None, subject=None, *, first=False,
+    creative=False,
 ):
-    from character.quoted_erasure_authority import masked_quotes
-
     query = question[:earliest.start()] + " " + question[earliest.end():] if earliest else question
     terms = {t.casefold() for t in subject} if subject else _recall_terms(query, earliest)
     if not terms:
         return []
+
+    event = _story_event_filter(query, terms) if creative and not (earliest or first) else None
 
     def score(text):
         text = text.casefold()
@@ -236,8 +276,13 @@ def _recover_statements(
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
         speakers = (("user", "message"),) if earliest[1] == "我" else (("assistant", "reply"),)
+
+    def relevant(text):
+        return score(text) if not event or event(text) else 0
+
+    fallback = None
     for turn, allowed, folded, index in turns:
-        if not oldest_first and turn["id"] in available and any(score(text) for text in available[turn["id"]]):
+        if not oldest_first and turn["id"] in available and any(relevant(text) for text in available[turn["id"]]):
             return []
         eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
         matches = [turn[key] for _, key in eligible if score(turn[key])]
@@ -248,30 +293,46 @@ def _recover_statements(
             return []
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
+        if event and not any(relevant(text) for text in matches):
+            if fallback is None:
+                fallback = (turn, eligible) if index < omitted else ()
+            continue
         if index >= omitted:
             return []
-        candidates = []
-        for role, key in eligible:
-            best = None
-            best_score = 0
-            original = turn[key]
-            try:
-                masked, _ = masked_quotes(original)
-            except ValueError:
-                continue
-            for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
-                quote = original[match.start():match.end()].strip()
-                relevance = score(quote)
-                if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
-                    best = {"role": role, "quote": quote}
-                    best_score = relevance
-            if best:
-                if dates and turn["id"] in dates:
-                    best["dialogue_date"] = dates[turn["id"]]
-                candidates.append((best_score, best))
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        return [quote for _, quote in candidates[:2 if subject else 1]]
+        quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
+        if event:
+            for quote in quotes:
+                quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
+        return quotes
+    if fallback:
+        return _matching_quotes(*fallback, score, dates, subject)
     return []
+
+
+def _matching_quotes(turn, eligible, score, dates, subject):
+    from character.quoted_erasure_authority import masked_quotes
+
+    candidates = []
+    for role, key in eligible:
+        best = None
+        best_score = 0
+        original = turn[key]
+        try:
+            masked, _ = masked_quotes(original)
+        except ValueError:
+            continue
+        for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
+            quote = original[match.start():match.end()].strip()
+            relevance = score(quote)
+            if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
+                best = {"role": role, "quote": quote}
+                best_score = relevance
+        if best:
+            if dates and turn["id"] in dates:
+                best["dialogue_date"] = dates[turn["id"]]
+            candidates.append((best_score, best))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [quote for _, quote in candidates[:2 if subject else 1]]
 
 
 def _folded_quotes(folded_sources):

@@ -119,6 +119,33 @@ def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story)
     assert "纸月岛" not in question
 
 
+@pytest.mark.parametrize(("fact", "later", "question"), [
+    ("阿明把青铜钥匙交给了青竹。", "青铜钥匙真好看。", "青铜钥匙在谁手里？"),
+    ("小舟不知道身世。", "明天准备告诉小舟他的身世。", "小舟知道身世吗？"),
+    ("小满收下了玉佩。", "小满没有把玉佩交给别人。", "玉佩归谁？"),
+])
+def test_recent_mention_does_not_hide_a_story_event(long_story, fact, later, question):
+    session, turns = long_story
+    turns[0]["message"] = fact
+    turns[1]["message"] = "把" + fact + "改成另一个结局。"
+    turns[-1]["message"] = later
+    request = prepare_request(session, turns, question)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    assert fact in plan.messages[-1]["content"]
+    assert "另一个结局" not in plan.messages[-1]["content"]
+    assert "剧情事件" in plan.messages[-1]["content"]
+
+
+@pytest.mark.parametrize("later", ["青竹已经把钥匙还给了小满。", "不要记住钥匙的事。"])
+def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later):
+    session, turns = long_story
+    turns[0]["message"] = "钥匙交给了青竹。"
+    turns[-1]["message"] = later
+    request = prepare_request(session, turns, "钥匙在谁手里？")
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    assert "钥匙交给了青竹。" not in plan.messages[-1]["content"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", KINDS)
 async def test_trimmed_scene_selection_only_sees_scenes_from_the_story(long_story, kind):

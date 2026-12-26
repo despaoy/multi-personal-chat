@@ -430,7 +430,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         )
 
         def recover(primary, folded):
-            return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates)
+            return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
 
         async def scene(primary, folded, generate, window):
             current = indexed[len(inherited):] if session["mode"] == "branch" else indexed
