@@ -12,12 +12,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # Earlier models appended a private protocol, sometimes with more prose after it.
 # Only a closing fence on its own line can terminate a multiline payload.
-_PROPOSAL_OBJECT = re.compile(r'\{\s*"branch_proposals"\s*:', re.I)
 _LEGACY_PROPOSALS = re.compile(
     r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)[ \t]*\r?$|\Z)",
     re.I | re.M | re.S,
 )
 _JSON_START = re.compile(r'\{\s*"')
+_JSON_FIELD = re.compile(r'\s*"((?:[^"\\]|\\.)*)"\s*:\s*')
+_JSON_COMMA = re.compile(r"\s*,")
 _JSON_FENCE = re.compile(r"(?P<fence>(?<!`)`{3,}|(?<!~)~{3,})[ \t]*(?:json)?\s*$", re.I)
 
 
@@ -30,6 +31,22 @@ def narrative_delta(pending: str | None, delta: str) -> tuple[str, str | None]:
     if not marker:
         return text, ""
     return text[:marker.start()], marker["partial"]
+
+
+def _truncated_proposals(text, start, decoder):
+    """Inspect complete top-level keys up to the broken value, including after metadata."""
+    cursor = start + 1
+    while field := _JSON_FIELD.match(text, cursor):
+        if field[1].lower() == "branch_proposals":
+            return True
+        try:
+            _, cursor = decoder.raw_decode(text, field.end())
+        except (ValueError, RecursionError):
+            break
+        if not (comma := _JSON_COMMA.match(text, cursor)):
+            break
+        cursor = comma.end()
+    return False
 
 
 def narrative_prose(reply: str) -> str:
@@ -45,7 +62,7 @@ def narrative_prose(reply: str) -> str:
         try:
             obj, cursor = decoder.raw_decode(text, start)
         except (ValueError, RecursionError):
-            if not _PROPOSAL_OBJECT.match(text, start):
+            if not _truncated_proposals(text, start, decoder):
                 cursor = match.end()
                 continue
             fence = _JSON_FENCE.search(text, offset, start)
