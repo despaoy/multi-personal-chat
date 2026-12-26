@@ -1,6 +1,8 @@
 """Second-stage ranking and bounded context for verified character sources."""
 
 import asyncio
+import math
+import re
 from functools import partial
 from hashlib import sha256
 from itertools import zip_longest
@@ -68,6 +70,36 @@ async def rank_source_candidates(query, documents, *, rerank=None, timeout=None,
         cancelled.set()
 
 
+def _local_matches(query, documents):
+    """Prefer clues that occur together over names scattered across a long passage."""
+    if len(documents) <= SOURCE_EVIDENCE_LIMIT or len(query) > 256:
+        return []
+    pairs = set(re.findall(r"(?=([\u3400-\u9fff]{2}))", re.sub(r"《[^》]+》", "", query)))
+    if len(pairs) < 3:
+        return []
+
+    def weight(term):
+        frequency = sum(term in doc["content"] for doc in documents)
+        return math.log((len(documents) + 1) / (frequency + 1)) + 0.1
+
+    phrases = [(term, weight(term)) for term in sorted(pairs)]
+    characters = [(char, weight(char)) for char in sorted(set("".join(pairs)))]
+
+    def score(text):
+        best = 0
+        # Half-overlapping windows keep nearby lines together. Single characters
+        # (including short names) can strengthen a match but never create one.
+        for start in range(0, len(text), 90):
+            window = text[start:start + 180]
+            hits = [w for term, w in phrases if term in window]
+            if len(hits) >= 2:
+                best = max(best, sum(hits) + 0.3 * sum(w for char, w in characters if char in window))
+        return best
+
+    scored = [(score(doc["content"]), doc) for doc in documents]
+    return [doc for value, doc in sorted(scored, key=lambda item: -item[0])[:2] if value]
+
+
 def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
     if rerank is not None:
         ranked = rerank(query, [dict(document) for document in documents])
@@ -91,7 +123,10 @@ def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
     scene = []
     if lexical_ranks:
         scene = sorted((d for d in documents if d["id"] in lexical_ranks), key=lambda d: lexical_ranks[d["id"]])
-    selected = {}
+    # Reserve early slots for hybrid paraphrases even when the prompt fits
+    # only a few passages. Named chapters already have a dedicated scene rank.
+    local = [] if lexical_ranks else _local_matches(query, documents)
+    selected = {hit["id"]: hit for pair in zip(local, documents) for hit in pair}
     for group in zip_longest(literal, documents, scene):
         for hit in group:
             if hit is None:

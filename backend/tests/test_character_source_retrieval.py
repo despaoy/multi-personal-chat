@@ -91,6 +91,19 @@ def test_disabled_reranker_keeps_hybrid_hit_when_literal_matches_fill_evidence_w
     assert ranked[:3] == [matches[0], passage, scene]
 
 
+def test_local_scene_clues_share_the_first_slots_with_hybrid_paraphrases():
+    question = "阿宁和小舟核对行李时，谁拿着红伞？"
+    scattered = ("窗外下雨。" * 45).join(["阿宁", "小舟", "核对", "行李", "红伞"])
+    distractors = [{"id": str(i), "title": "杂记", "content": scattered} for i in range(10)]
+    hybrid = {"id": "hybrid", "title": "渡口", "content": "她手里撑着那把绯色的雨具。"}
+    scene = {"id": "scene", "title": "渡口", "content": "潮声。" * 29 + "阿宁提着行李，小舟拿着红伞。"}
+    documents = [hybrid, *distractors, scene]
+    ranked = asyncio.run(rank_source_candidates(question, documents))
+    assert ranked[:2] == [scene, hybrid]
+    assert len({doc["id"] for doc in ranked}) == SOURCE_EVIDENCE_LIMIT
+    assert asyncio.run(rank_source_candidates(question, documents, rerank=lambda q, docs: docs)) == documents[:8]
+
+
 def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage(tmp_path):
     db = SQLiteDB(tmp_path / 'source-followup.db')
     try:
