@@ -113,6 +113,7 @@ async def test_edition_supplements_only_a_successful_unranked_search_in_the_boun
         entries = [{"id": f"other{i}", "title": "旅途", "content": "他们在等船。"} for i in range(8)]
         entries += [{"id": f"note{i}", "title": "登记簿", "content": f"阿宁在渡口登记了行李{i}。"}
                     for i in range(3)]
+        entries.insert(9, {**entries[8], "id": "note-copy"})
         corpus = repo.publish("owner", char["id"], 1, entries)
         chunks = repo.chunks("owner", corpus["id"])
         repo.mark_indexed("owner", corpus["id"], {
@@ -136,7 +137,9 @@ async def test_edition_supplements_only_a_successful_unranked_search_in_the_boun
         result = await retrieve()
         documents = result.retrieval.documents
         assert len(documents) == SOURCE_EVIDENCE_LIMIT
-        assert sum(doc["source_id"].startswith("note") for doc in documents) == 2
+        notes = [doc for doc in documents if doc["source_id"].startswith("note")]
+        assert len(notes) == 2
+        assert len({doc["content"] for doc in notes}) == 2
         assert all(doc["corpus_revision"] == corpus["id"] for doc in documents)
         assert "新行李" not in result.retrieval.evidence
         for options in ({"rerank": lambda q, docs: docs}, {"prior_passage_id": chunks[0]["chunk_id"]}):

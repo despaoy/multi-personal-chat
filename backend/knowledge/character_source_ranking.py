@@ -112,7 +112,11 @@ def edition_matches(query, chunks, hybrid):
     scored = _window_scores(query, chunks, edition=True)
     scores = {doc["chunk_id"]: value for value, doc in scored}
     anchor = max(hybrid[:2], key=lambda doc: scores.get(doc["id"], 0))
-    return _strongest(scored), anchor
+    # Repeated imports should not consume both supplemental slots.
+    distinct = {}
+    for value, doc in scored:
+        distinct.setdefault((doc["title"], doc["content"]), (value, doc))
+    return _strongest(distinct.values()), anchor
 
 
 def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
