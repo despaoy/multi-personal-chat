@@ -163,6 +163,40 @@ def test_trimmed_story_distinguishes_historical_details_from_latest_state(long_s
     assert (older in current) != (newer in current)
 
 
+@pytest.mark.parametrize("placement", ["sentence", "reply", "later_reply", "next", "discussion", "source", "author",
+                                       "excluded", "gap", "different_session", "opt_out", "rejected", "unrelated"])
+def test_actual_outcome_only_uses_an_adjacent_authorized_change(long_story, placement):
+    session, turns = long_story
+    plan = "风筝节原定在荷浦举办。"
+    change = "主办方因积水改在桃源坪办完了活动。"
+    turns[0].update(message=plan, position=1)
+    turns[1].update(message=change, reply="好的。", input_kind="story", position=2)
+    if placement in {"sentence", "reply", "later_reply"}:
+        if placement == "sentence":
+            turns[0]["message"] += change
+        else:
+            turns[0]["reply"] = change if placement == "reply" else "夜幕降临。" + change
+        turns[1]["message"] = "夜幕降临。"
+    elif placement in {"discussion", "source", "author"}:
+        turns[1]["input_kind"] = placement
+    elif placement == "gap":
+        turns[1]["position"] = 3
+    elif placement == "different_session":
+        turns[1]["session_id"] = "parent"
+    elif placement == "excluded":
+        session["state"]["summary_excluded_turn_ids"] = [turns[1]["id"]]
+    elif placement == "opt_out":
+        turns[1]["reply"] = "不要记住这件事。"
+    elif placement == "rejected":
+        turns[1]["message"] = "有人提议改到桃源坪，但被否决了。"
+    elif placement == "unrelated":
+        turns[1]["message"] = "另一场活动改到桃源坪。"
+    request = prepare_request(session, turns, "风筝节实际在哪里举办？")
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    assert plan in current
+    assert ("桃源坪" in current) == (placement in {"sentence", "reply", "next"})
+
+
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
     session, turns = long_story
     request = prepare_request(session, turns, "藏宝图在哪里？")

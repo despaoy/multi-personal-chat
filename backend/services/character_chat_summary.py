@@ -252,6 +252,43 @@ def _story_event_filter(query, terms):
     return relevant
 
 
+def _adjacent_change(anchor, turn, following, dates):
+    """Return at most one adjacent outcome, never search ahead for a matching change."""
+    if not re.search(r"原定|原本|原来|最初|起初|定在|约好|预定|计划", anchor["quote"]):
+        return None
+    role = anchor["role"]
+    key = "message" if role == "user" else "reply"
+    text = turn[key]
+    if text.count(anchor["quote"]) != 1:
+        return None
+    rest = text.partition(anchor["quote"])[2].lstrip()
+    candidates = []
+    if rest:
+        candidates.append((turn, role, rest))
+    else:
+        if role == "user":
+            candidates.append((turn, "assistant", turn["reply"]))
+        if following:
+            other, allowed, omitted = following
+            if (allowed and omitted and turn.get("position") is not None
+                    and other.get("position") == turn["position"] + 1
+                    and other["session_id"] == turn["session_id"] and plot_line(other, role)
+                    and all(memory_write_allowed(other[k]) for k in ("message", "reply"))):
+                candidates.append((other, role, other[key]))
+    for source, speaker, content in candidates:
+        line = next(_quote_lines(content), "")
+        if not re.search(r"改[在到为成乘去由用期选]|改了主意|更换|换[成到]|换了人|接任|最后将", line):
+            continue
+        if (len(line) > 140 or not memory_evidence_allowed(line)
+                or re.search(r"假如|如果|打算|计划|提议|考虑|否决|没有|并未|准备|建议|另一|隔壁|想改|想换", line)):
+            return None
+        result = {"role": speaker, "quote": line}
+        if dates and source["id"] in dates:
+            result["dialogue_date"] = dates[source["id"]]
+        return result
+    return None
+
+
 def _recover_statements(
     question, dialogue_turns, available, omitted_primary, omitted_folded, dates, earliest=None, subject=None, *, first=False,
     creative=False,
@@ -288,6 +325,20 @@ def _recover_statements(
         return weight * (len(phrases) + 1) + sum(p in line for p in phrases) if weight else 0
 
     best_rank = 0
+    outcome = creative and not (oldest_first or subject) and re.search(
+        r"实际|最终|最后|后来|正式|完工|[时后](?:谁|由|在|用|的)", query,
+    ) and not re.search(r"原定|最初|原来|最早|起初|本来", query)
+
+    def with_outcome(quotes, turn, distance):
+        if not (outcome and quotes):
+            return quotes
+        following = None
+        if distance:
+            other, allowed, folded, index = dialogue_turns[-distance]
+            following = other, allowed, index < (omitted_folded if folded else omitted_primary)
+        change = _adjacent_change(quotes[0], turn, following, dates)
+        return [quotes[0], change] if change else quotes
+
     turns = dialogue_turns if oldest_first else reversed(dialogue_turns)
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
@@ -321,7 +372,7 @@ def _recover_statements(
             quotes = _matching_quotes(turn, eligible, historical_score, dates, subject)
             if quotes and (rank := historical_score(quotes[0]["quote"])) > best_rank:
                 best_rank = rank
-                recovered = quotes if index < omitted else []
+                recovered = with_outcome(quotes, turn, distance) if index < omitted else []
             continue
         if event and not any(relevant(text, visible=index >= omitted) for text in matches):
             # Keep “also knows” beside the earlier fact. Otherwise the older quote
@@ -335,9 +386,13 @@ def _recover_statements(
             return recovered
         quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
         if not event:
-            return quotes
+            return with_outcome(quotes, turn, distance)
         if not quotes:
             return recovered
+        if outcome and not recovered:
+            pair = with_outcome(quotes, turn, distance)
+            if len(pair) > len(quotes):
+                return pair
         for quote in quotes + additions:
             quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
         for quote in quotes:
@@ -351,20 +406,23 @@ def _recover_statements(
     return recovered
 
 
-def _matching_quotes(turn, eligible, score, dates, subject):
+def _quote_lines(original):
     from character.quoted_erasure_authority import masked_quotes
 
+    try:
+        masked, _ = masked_quotes(original)
+    except ValueError:
+        return
+    for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
+        yield original[match.start():match.end()].strip()
+
+
+def _matching_quotes(turn, eligible, score, dates, subject):
     candidates = []
     for role, key in eligible:
         best = None
         best_score = 0
-        original = turn[key]
-        try:
-            masked, _ = masked_quotes(original)
-        except ValueError:
-            continue
-        for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
-            quote = original[match.start():match.end()].strip()
+        for quote in _quote_lines(turn[key]):
             relevance = score(quote)
             if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
                 best = {"role": role, "quote": quote}
