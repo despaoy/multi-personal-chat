@@ -421,6 +421,38 @@ test('event excerpts distinguish two records without relabeling corrected or sha
   }
 });
 
+test('retry progress stays connected across the previous attempt ending before admission', async () => {
+  const original = globalThis.EventSource;
+  let stream, renderer;
+  globalThis.EventSource = class extends EventTarget {
+    constructor() { super(); stream = this; }
+    close() { this.closed = true; }
+  };
+  const { GenerationDraft } = loader({})('src/components/chat/GenerationDraft.tsx');
+  const emit = (attempt, status, draft_text) => act(async () => {
+    const data = JSON.stringify({ request_id: 'same', attempt, status, draft_text });
+    stream.dispatchEvent(new MessageEvent('generation', { data }));
+  });
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(GenerationDraft, { sessionId: 'room', requestId: 'same', previousAttempt: 1 }));
+    });
+    await emit(1, 'failed', '上次草稿');
+    assert.ok(!stream.closed);
+    await act(async () => stream.onerror());
+    assert.doesNotMatch(text(renderer.root), /停止|上次草稿|中断/);
+    await emit(2, 'running', '本次草稿');
+    assert.match(text(renderer.root), /本次草稿/);
+    await emit(2, 'completed');
+    assert.equal(stream.closed, true);
+    assert.doesNotMatch(text(renderer.root), /本次草稿/);
+    assert.match(text(renderer.root), /已保存/);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.EventSource = original;
+  }
+});
+
 test('chat distinguishes a prior failure, a new explained failure and a committed edit after a timeout', async () => {
   const body = { request_id: 'original', revision: 4, message: '上一次编辑', replace_turn_id: 'turn' };
   const generation = { status: 'failed', request_id: body.request_id, attempt: 1, error_code: 'local_model_required', body };

@@ -219,6 +219,8 @@ function ChatWorkspace() {
   const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
     editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
+  const previousAttempt = generation && generation.status !== 'running' && generation.request_id === watchedRequest
+    ? generation.attempt : undefined;
 
   const dismissMissing = useCallback((id: string) => {
     if (activeChat.current?.sessionId !== id) return false;
@@ -1105,7 +1107,8 @@ function ChatWorkspace() {
           </form>}
           {messageError && !(polling && pollError && messageError === recoveryError) &&
             <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{messageError}</p>}
-          {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`} sessionId={session.id} requestId={watchedRequest} />}
+          {watchedRequest && <GenerationDraft key={`${session.id}:${watchedRequest}`}
+            sessionId={session.id} requestId={watchedRequest} previousAttempt={previousAttempt} />}
           {polling && pollError && <p role="alert" className="rounded-lg border border-destructive p-3 text-sm">{pollError}</p>}
           {enrichmentPending && !(polling && pollError) && <p role="status" className="rounded-lg border p-3 text-sm">回复已保存，正在整理记忆、关系和对话摘要。你可以先输入下一条，整理结束后即可发送。</p>}
           {enrichmentRetryable && <div role="status" className="space-y-2 rounded-lg border p-3 text-sm">
@@ -1126,7 +1129,7 @@ function ChatWorkspace() {
                 : current);
             }, setMessageError)}>重试后台整理</Button>
           </div>}
-          {generation && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
+          {generation && previousAttempt === undefined && <div role={failure ? 'alert' : 'status'} className="space-y-2 rounded-lg border p-3">
             <p>{generation.status === 'running'
               ? `正在等待正式回复，可以先离开页面。如果到 ${new Date(generation.lease_until * 1000).toLocaleTimeString('zh-CN', { hour12: false })} 仍未收到回复，可恢复原消息后重试。`
               : `${failure || '上次生成未完成。'}可恢复原消息后重试。`}</p>
