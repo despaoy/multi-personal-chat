@@ -273,6 +273,21 @@ def _recover_statements(
     oldest_first = first or bool(earliest)
     if not oldest_first and any(score(text) for text in available[None]):
         return []
+    # Historical questions can share most nouns with a more recent, different
+    # scene. Keep recency for current state, and use it to break ties elsewhere.
+    rank_history = (
+        creative and not (oldest_first or event or subject)
+        and re.search(r"[?？]|什么|哪|多少|谁|原话", query)
+        and not re.search(r"现在|目前|此刻|当前|最新|最后|后来|如今", query)
+    )
+    phrases = set(re.findall(r"(?=([\u3400-\u9fff]{3}))", query)) if rank_history else set()
+
+    def historical_score(line):
+        weight = score(line)
+        # Break word-level ties such as 旧戏台 / 新戏台 without promoting unrelated phrases.
+        return weight * (len(phrases) + 1) + sum(p in line for p in phrases) if weight else 0
+
+    best_rank = 0
     turns = dialogue_turns if oldest_first else reversed(dialogue_turns)
     speakers = (("user", "message"), ("assistant", "reply"))
     if earliest:
@@ -282,12 +297,12 @@ def _recover_statements(
         return score(text) if not event or event(text, visible) else 0
 
     fallback = None
-    events = []
+    recovered = []
     additions = []
     for distance, (turn, allowed, folded, index) in enumerate(turns):
         # A segment may mention an earlier handoff while omitting a later one.
         # For plot events check the underlying turns in reverse order instead.
-        if not event and not oldest_first and any(score(text) for text in available.get(turn["id"], ())):
+        if not (event or oldest_first or rank_history) and any(score(text) for text in available.get(turn["id"], ())):
             return []
         eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
         matches = [turn[key] for _, key in eligible if score(turn[key])]
@@ -295,8 +310,18 @@ def _recover_statements(
             continue
         omitted = omitted_folded if folded else omitted_primary
         if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
-            return events
+            return recovered
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
+            continue
+        if rank_history:
+            # A single sentence cannot outrank its complete message. Avoid
+            # splitting older turns that cannot improve on the current choice.
+            if all(historical_score(text) <= best_rank for text in matches):
+                continue
+            quotes = _matching_quotes(turn, eligible, historical_score, dates, subject)
+            if quotes and (rank := historical_score(quotes[0]["quote"])) > best_rank:
+                best_rank = rank
+                recovered = quotes if index < omitted else []
             continue
         if event and not any(relevant(text, visible=index >= omitted) for text in matches):
             # Keep “also knows” beside the earlier fact. Otherwise the older quote
@@ -307,25 +332,23 @@ def _recover_statements(
                 fallback = (turn, eligible) if index < omitted else ()
             continue
         if index >= omitted:
-            return events
+            return recovered
         quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
         if not event:
             return quotes
         if not quotes:
-            return events
+            return recovered
         for quote in quotes + additions:
             quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
         for quote in quotes:
             quote["_distance"] = distance
-        events.extend(quotes)
+        recovered.extend(quotes)
         # One prior change can explain a transfer or another person's knowledge.
-        if additions or len(events) >= 2:
-            return events + additions[::-1]
-    if events:
-        return events
-    if fallback:
+        if additions or len(recovered) >= 2:
+            return recovered + additions[::-1]
+    if fallback and not recovered:
         return _matching_quotes(*fallback, score, dates, subject)
-    return []
+    return recovered
 
 
 def _matching_quotes(turn, eligible, score, dates, subject):

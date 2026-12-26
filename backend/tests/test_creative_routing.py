@@ -146,6 +146,23 @@ def test_compound_story_recall_reserves_each_latest_event_before_earlier_changes
     assert [item["quote"] for item in json.loads(block)] == latest
 
 
+@pytest.mark.parametrize(("older", "newer", "question", "expected"), [
+    ("第一炉烧成的瓷碗共有十七只。", "第二炉烧成的瓷碗共有二十三只。", "第一炉烧成了多少只瓷碗？", "十七"),
+    ("旧戏台的幕布是绛紫色。", "新戏台的幕布是石青色。", "旧戏台幕布是什么颜色？", "绛紫色"),
+    ("帆船叫逐浪号。", "帆船叫听潮号。", "帆船叫什么？", "听潮号"),
+    ("我把帆船叫作逐浪号。", "帆船改名听潮号。", "我现在把帆船叫作什么？", "听潮号"),
+])
+def test_trimmed_story_distinguishes_historical_details_from_latest_state(long_story, older, newer, question, expected):
+    session, turns = long_story
+    turns[0]["message"] = older
+    turns[1]["reply"] = newer
+    request = prepare_request(session, turns, question)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    assert expected in current
+    assert (older in current) != (newer in current)
+
+
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
     session, turns = long_story
     request = prepare_request(session, turns, "藏宝图在哪里？")
