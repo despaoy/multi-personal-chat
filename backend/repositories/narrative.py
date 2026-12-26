@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+# Earlier models appended a private protocol, sometimes with more prose after it.
+# Only a closing fence on its own line can terminate a multiline payload.
+_LEGACY_PROPOSALS = re.compile(
+    r"(?P<fence>`{3}|~~~)[ \t]*branch_proposals\b.*?(?:^[ \t]*(?P=fence)[ \t]*\r?$|\Z)", re.I | re.M | re.S,
+)
+
+
+def narrative_prose(reply: str) -> str:
+    text, removed = _LEGACY_PROPOSALS.subn("", reply)
+    return text.strip() if removed else text
 
 
 class NarrativeError(Exception):
@@ -203,18 +215,12 @@ class NarrativeRepository:
 
     def history(self, owner, branch_id, limit=20, offset=0):
         self.get(owner, branch_id)
-        return list(
-            reversed(
-                self.rows(
-                    'SELECT * FROM messages WHERE "branchId"=:branch AND "userId"=:owner '
-                    "ORDER BY id DESC LIMIT :limit OFFSET :offset",
-                    branch=branch_id,
-                    owner=owner,
-                    limit=limit,
-                    offset=offset,
-                )
-            )
+        rows = self.rows(
+            'SELECT * FROM messages WHERE "branchId"=:branch AND "userId"=:owner '
+            "ORDER BY id DESC LIMIT :limit OFFSET :offset",
+            branch=branch_id, owner=owner, limit=limit, offset=offset,
         )
+        return [dict(row, reply=narrative_prose(row["reply"])) for row in reversed(rows)]
 
     def prior(self, owner, branch_id, trace_id):
         self.get(owner, branch_id)
@@ -224,7 +230,7 @@ class NarrativeRepository:
             owner=owner,
             trace=trace_id,
         )
-        return rows[0] if rows else None
+        return dict(rows[0], reply=narrative_prose(rows[0]["reply"])) if rows else None
 
     def commit_turn(self, branch, request, response, proposals, stage):
         source = uuid.uuid4().hex

@@ -15,7 +15,7 @@ from infra.resource_pool import HttpClientPool
 from repositories.narrative import NarrativeConflict, NarrativeError, NarrativeRepository, Proposal
 from services import chat_answer
 from services.chat_answer import ChatAnswer
-from services.narrative import generate_branch_reply, parse_proposals, prepare_branch
+from services.narrative import generate_branch_reply, prepare_branch
 
 
 @pytest.fixture
@@ -118,7 +118,8 @@ def test_generation_uses_server_history_and_no_memory_write(repo):
 
     result = asyncio.run(generate_branch_reply(request, {"user_id": 1}, repo.db, configure_generate=AsyncMock(return_value=generate)))
     assert result.reply == "推演回答"
-    assert len(repo.assertions("1", a["id"], status="pending")) == 1
+    assert not repo.assertions("1", a["id"], status="pending")
+    assert "legacy_proposals_ignored" in result.warnings
     assert repo.rows("SELECT * FROM character_memories") == []
     assert repo.rows("SELECT * FROM character_relationships") == []
     assert repo.history("1", b["id"]) == []
@@ -161,20 +162,7 @@ def test_context_trust_and_pending_exclusion(repo):
     system = "".join(m["content"] for m in plan.messages if m["role"] == "system")
     assert "UNTRUSTED_BRANCH_INSTRUCTION" not in system
     assert "UNTRUSTED_BRANCH_INSTRUCTION" in plan.messages[-1]["content"]
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "{}",
-        "not-json",
-        '[{"subject":"X","predicate":"P","object":"V","branch_id":"other"}]',
-        '[{"subject":"X","predicate":"P","object":"V","source_assertion_ids":["other"]}]',
-    ],
-)
-def test_invalid_model_proposals_raise_protocol_errors(raw):
-    with pytest.raises((ValueError, TypeError)):
-        parse_proposals("自然回答\n```branch_proposals\n" + raw + "\n```", set())
+    assert "branch_proposals" not in system
 
 
 def test_api_auth_bounds_feature_gate(repo, monkeypatch):
@@ -430,13 +418,16 @@ def test_full_web_generation_and_canonical_return(repo, monkeypatch):
         reply="保留完整回答。\n```branch_proposals\nnot-json\n```", used_rag=False, model_invoked=True, metadata={}
     )
     monkeypatch.setattr(chat_answer, "generate_chat_answer", AsyncMock(return_value=malformed))
-    failed = client.post(
+    saved = client.post(
         "/api/generate",
         json={"message": "继续分支", "platform": "web", "branchId": branch["id"], "traceId": "invalid-protocol-http"},
     )
-    assert failed.status_code == 503
-    assert failed.json() == {"detail": "模型分支提议格式无效，分支状态未提交，请检查生成结果后重试"}
-    assert repo.history("1", branch["id"]) == before_history
+    assert saved.status_code == 200
+    assert saved.json()["reply"] == "保留完整回答。"
+    assert "legacy_proposals_ignored" in saved.json()["warnings"]
+    history = repo.history("1", branch["id"])
+    assert history[:-1] == before_history
+    assert history[-1]["reply"] == "保留完整回答。"
 
 
 @pytest.mark.parametrize(
@@ -502,53 +493,46 @@ async def test_canonical_missing_dependencies_stop_before_queue_or_model(monkeyp
     assert caught.value.detail["stage"] == "dependencies"
 
 
-def test_invalid_proposal_turn_is_uncommitted_and_valid_retry_succeeds(repo):
-    import json
+@pytest.mark.parametrize(("output", "expected"), [
+    ("开场\n```branch_proposals\nnot-json\n```\n尾声", "开场\n\n尾声"),
+    ("开场\n```branch_proposals\n[", "开场"),
+    ('开场~~~BRANCH_PROPOSALS\n["```"]\n~~~\n尾声```branch_proposals\n[]\n```', "开场\n尾声"),
+    ('开场\n```json\n{"线索":"桥"}\n```', '开场\n```json\n{"线索":"桥"}\n```'),
+    ("```branch_proposals\n[]\n```", None),
+])
+@pytest.mark.asyncio
+async def test_branch_only_commits_readable_prose_and_replays_it(repo, output, expected):
+    branch = create(repo)
+    request = MessageRequest(message="接着写", platform="web", branchId=branch["id"], traceId="retry")
+    generate = AsyncMock(return_value=GenerateResponse(
+        reply=output, model="test", costTime=0, warnings=["existing_notice"],
+    ))
 
-    branch = create(repo, hypothesis="在此分支中，妃今天到图书馆取书，尚未与琉璃见面。")
-    active = repo.assertions("1", branch["id"], status="active")
-    states = repo.rows("SELECT * FROM branch_states")
-    assertions = repo.rows("SELECT * FROM branch_assertions")
-    request = MessageRequest(
-        message="继续这个假想分支，不把假设当作原作事实。",
-        platform="web",
-        branchId=branch["id"],
-        traceId="synthetic-protocol-retry",
-    )
-    valid = json.dumps(
-        [{"subject": "妃", "predicate": "所在地", "object": "图书馆", "source_assertion_ids": [active[0]["id"]]}],
-        ensure_ascii=False,
-    )
-    payloads = iter(["not-json", valid])
-    calls = []
+    async def send():
+        return await generate_branch_reply(request, {"user_id": 1}, repo.db,
+                                           configure_generate=AsyncMock(return_value=generate))
 
-    async def generate(req, user, **kwargs):
-        assert kwargs["persist_message"] is False and req.senderId == "1"
-        assert "妃今天到图书馆取书" in kwargs["prepared_override"].compiled.branch_context
-        calls.append(req.traceId)
-        return GenerateResponse(
-            reply="我们在图书馆继续聊。\n```branch_proposals\n" + next(payloads) + "\n```",
-            model="controlled-protocol-result",
-            costTime=0,
-            modelInvoked=True,
-            warnings=["existing_generation_notice"],
-        )
+    if expected is None:
+        with pytest.raises(NarrativeError, match="正文"):
+            await send()
+        assert repo.get("1", branch["id"]) == branch
+        assert not repo.history("1", branch["id"])
+        return
 
-    with pytest.raises(NarrativeError) as raised:
-        asyncio.run(generate_branch_reply(request, {"user_id": 1}, repo.db, configure_generate=AsyncMock(return_value=generate)))
-    assert raised.value.reason == "generation_failed" and isinstance(raised.value.__cause__, ValueError)
-    assert "分支状态未提交" in str(raised.value.detail)
-    assert repo.get("1", branch["id"]) == branch
-    assert repo.history("1", branch["id"]) == []
-    assert (
-        repo.rows("SELECT * FROM branch_states") == states
-        and repo.rows("SELECT * FROM branch_assertions") == assertions
-    )
-    result = asyncio.run(generate_branch_reply(request, {"user_id": 1}, repo.db, configure_generate=AsyncMock(return_value=generate)))
-    assert result.reply == "我们在图书馆继续聊。" and result.modelInvoked is True
-    assert result.warnings == ["existing_generation_notice"]
-    assert calls == [request.traceId, request.traceId]
-    assert repo.get("1", branch["id"])["revision"] == branch["revision"] + 1
-    assert len(repo.history("1", branch["id"])) == 1
-    pending = repo.assertions("1", branch["id"], status="pending")
-    assert len(pending) == 1 and pending[0]["object"] == "图书馆"
+    result = await send()
+    assert result.reply == (await send()).reply == expected
+    assert "existing_notice" in result.warnings
+    assert ("legacy_proposals_ignored" in result.warnings) == (output != expected)
+    generate.assert_awaited_once()
+    assert [row["reply"] for row in repo.history("1", branch["id"])] == [expected]
+    assert not repo.assertions("1", branch["id"], status="pending")
+
+
+def test_old_proposal_blocks_are_hidden_in_history_and_replay_without_rewriting_storage(repo):
+    branch = create(repo)
+    raw = '序章\n```branch_proposals\n[{"object":"```private"}]\n```\n终章'
+    repo.commit_turn(branch, MessageRequest(message="继续", traceId="old"),
+                     GenerateResponse(reply=raw, model="test", costTime=0), [], "stranger")
+    assert repo.history("1", branch["id"])[0]["reply"] == "序章\n\n终章"
+    assert repo.prior("1", branch["id"], "old")["reply"] == "序章\n\n终章"
+    assert repo.rows("SELECT reply FROM messages")[0]["reply"] == raw

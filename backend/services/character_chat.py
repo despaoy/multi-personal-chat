@@ -443,7 +443,16 @@ class CharacterChatService:
             )
         if session["revision"] != revision:
             raise RevisionConflictError()
-        token = await asyncio.to_thread(self.generations.claim, session, request_id, message, replace_turn_id)
+        claim = asyncio.create_task(asyncio.to_thread(
+            self.generations.claim, session, request_id, message, replace_turn_id,
+        ))
+        try:
+            token = await asyncio.shield(claim)
+        except asyncio.CancelledError:
+            # The database thread can still commit after the scheduler cancels us.
+            # Only a successful claim gives us a lease we may release.
+            await asyncio.shield(self._interrupt_claim(claim, session_id, request_id))
+            raise
         try:
             async with asyncio.timeout(600):
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token)
@@ -456,6 +465,13 @@ class CharacterChatService:
                 code = "interrupted" if isinstance(exc, asyncio.CancelledError) else "generation_failed"
             await asyncio.shield(asyncio.to_thread(self.generations.fail, session_id, request_id, token, code))
             raise
+
+    async def _interrupt_claim(self, claim, session_id, request_id):
+        try:
+            token = await claim
+        except Exception:
+            return  # Claim rejected. Preserve cancellation and leave the current owner alone.
+        await asyncio.to_thread(self.generations.fail, session_id, request_id, token, "interrupted")
 
     async def generate_claimed(self, session, turns, request_id, message, replace_turn_id, token):
         # Edits use historical state; current-session vector indexes cannot represent that state.

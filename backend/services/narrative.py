@@ -4,43 +4,28 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from dataclasses import replace
 
-from character.memory_extractor import next_relationship_stage
 from character.profile_registry import get_default_profile_registry
 from db.schemas import GenerateResponse
-from repositories.character_memory import DatabaseCharacterMemoryRepository
-from repositories.narrative import NarrativeConflict, NarrativeError, NarrativeRepository, Proposal, owner_id
+from repositories.narrative import NarrativeConflict, NarrativeError, NarrativeRepository, narrative_prose, owner_id
 from services.character_context import CharacterContextService, TurnInput
 
 
-def parse_proposals(reply, active_ids):
-    """Parse optional proposal metadata; malformed declared blocks are errors."""
-    match = re.search(r"\n?```branch_proposals\s*\n(.*?)\n```\s*$", reply, re.S)
-    if not match:
-        return reply, []
-    body = reply[: match.start()].strip()
-    if not body:
-        raise ValueError("proposal metadata requires a dialogue reply")
-    if len(match[1]) > 8000:
-        raise ValueError("oversized")
-    raw = json.loads(match[1])
-    if not isinstance(raw, list) or len(raw) > 3:
-        raise ValueError("invalid proposal list")
-    proposals = [Proposal.model_validate(item) for item in raw]
-    if any(not set(item.source_assertion_ids).issubset(active_ids) for item in proposals):
-        raise ValueError("unknown dependency")
-    return body, proposals
+class _BranchMemoryRepository:
+    """Branch state is the only relationship input. Never open the owner's private store."""
 
-
-class _BranchMemoryRepository(DatabaseCharacterMemoryRepository):
-    def __init__(self, database, state):
-        super().__init__(database)
+    def __init__(self, state):
         self.state = state
 
     async def get_relationship_record(self, *_args):
         return self.state
+
+    async def list_relationship_notes(self, *_args):
+        return []
+
+    async def list_memory_records(self, *_args, **_kwargs):
+        return []
 
 
 class _BranchHistory:
@@ -72,19 +57,19 @@ async def prepare_branch(request, owner, repo, branch):
     latest = await asyncio.to_thread(repo.get, owner, branch["id"], writable=True)
     if latest["revision"] != branch["revision"]:
         raise NarrativeError("conflict", "分支状态已变化，请重试")
-    memory_repo = _BranchMemoryRepository(repo.db, states[0])
     service = CharacterContextService(
         get_default_profile_registry(),
-        memory_repo,
+        _BranchMemoryRepository(states[0]),
         _BranchHistory(rows),
+        source_recall_enabled=False,
     )
     # Derive identity server-side. No client-supplied history, sender or conversation is trusted.
     turn = TurnInput(
         request.message,
         "web",
-        "narrative:" + branch["character_id"],
+        "narrative",
         owner,
-        "canonical:" + branch["character_id"],
+        branch["id"],
         "private",
     )
     prepared = await service.prepare_turn(turn, branch["character_id"])
@@ -138,19 +123,19 @@ async def generate_branch_reply(request, current_user, database, *, configure_ge
     response = await generate(
         internal, current_user, persist_message=False, message_db=database, prepared_override=prepared
     )
-    if not response.reply.strip():
-        raise NarrativeError("generation_failed", "本轮未成功生成，分支状态未提交")
-    try:
-        reply, proposals = parse_proposals(response.reply, {a["id"] for a in active})
-    except (ValueError, TypeError) as exc:
-        raise NarrativeError("generation_failed", "模型分支提议格式无效，分支状态未提交，请检查生成结果后重试") from exc
+    reply = narrative_prose(response.reply)
+    if not reply.strip():
+        raise NarrativeError("generation_failed", "本轮未成功生成正文，分支状态未提交")
+    warnings = list(response.warnings or ())
+    if reply != response.reply:
+        warnings.append("legacy_proposals_ignored")
     response = response.model_copy(
         update={
             "reply": reply,
             "branchId": branch["id"],
             "branchRevision": branch["revision"] + 1,
             "answerMode": "counterfactual",
-            "warnings": list(response.warnings or ()),
+            "warnings": warnings,
             # These describe supplied evidence, not a semantic verification of generated claims.
             "evidenceSources": [
                 {
@@ -167,9 +152,8 @@ async def generate_branch_reply(request, current_user, database, *, configure_ge
             ],
         }
     )
-    stage = next_relationship_stage(prepared.relationship.stage, prepared.interaction_count + 1)
     try:
-        await asyncio.to_thread(repo.commit_turn, branch, internal, response, proposals, stage)
+        await asyncio.to_thread(repo.commit_turn, branch, internal, response, [], prepared.relationship.stage)
     except NarrativeConflict:
         prior = await asyncio.to_thread(repo.prior, owner, request.branchId, request.traceId)
         if prior and prior["message"] == request.message and (prior["loraName"] or "") == request.loraName:

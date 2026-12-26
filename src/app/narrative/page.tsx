@@ -115,14 +115,22 @@ function Workspace() {
         : await api.narrative<GenerateResponse>('/canonical/generate', {
           character_id: character, message: text, traceId: retry.current.trace,
         });
+      setInput(''); retry.current = null;
       if (selected) {
-        await loadBranch(selected, generation.current);
+        try {
+          await loadBranch(selected, generation.current);
+        } catch {
+          setError('正文已保存，但未能读取最新内容。请刷新分支，无需重发。');
+          return;
+        }
+        if (response.warnings?.includes('legacy_proposals_ignored')) {
+          setError('正文已保存。已忽略旧格式的设定提议，未改变分支事实。');
+        }
         setMessages(items => items.map((m, i) => i === items.length - 1
           ? { ...m, sources: response.evidenceSources } : m));
       } else {
         setMessages(items => [...items, { role: 'user', content: text }, { role: 'assistant', content: response.reply }]);
       }
-      setInput(''); retry.current = null;
     } catch (e) {
       setError(`${String(e)}。可重试；若提示版本冲突，请刷新分支。`);
     } finally { setBusy(false); }
@@ -180,7 +188,7 @@ function Workspace() {
         <h2 className="font-medium">{selected ? `假想分支 · ${branch?.title || '加载中'}` : '正史模式'}</h2>
         {branch && <p className="text-sm bg-muted rounded p-3">当前假设：{branch.initial_hypothesis}</p>}
         <div className="h-[430px] overflow-y-auto space-y-4" aria-live="polite">
-          {!messages.length && <p className="text-muted-foreground text-sm">{loading ? '正在加载…' : '发送消息开始对话。分支回复中的推演需确认后才成为有效事实。'}</p>}
+          {!messages.length && <p className="text-muted-foreground text-sm">{loading ? '正在加载…' : selected ? '发送消息开始创作。只保存正文，不自动新增设定。' : '发送消息开始对话。'}</p>}
           {messages.map((m, i) => <div key={i} className={`rounded-lg p-3 ${m.role === 'user' ? 'bg-primary/10' : 'bg-muted'}`}>
             <p className="text-xs text-muted-foreground mb-1">{m.role === 'user' ? '你' : '角色'}</p>
             <p className="whitespace-pre-wrap break-words">{m.content}</p>

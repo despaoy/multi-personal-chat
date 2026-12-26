@@ -5,6 +5,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from functools import partial
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -358,6 +359,41 @@ def test_cancelled_generation_can_retry_and_no_result_is_fabricated(setup):
     status = jobs.get("1", session["id"], "request")
     assert status["status"] == "failed" and status["error_code"] == "interrupted"
     assert repo.turns("1", session["id"]) == []
+
+
+@pytest.mark.parametrize("already_owned", [False, True])
+def test_cancel_during_claim_releases_only_its_own_attempt(setup, monkeypatch, already_owned):
+    db, repo, session, jobs = setup
+    sid = session["id"]
+    if already_owned:
+        owner_token = jobs.claim(session, "request", "你好")
+    service = CharacterChatService(db, lambda *_: pytest.fail("cancelled before generation"))
+    started, release = Event(), Event()
+
+    def delayed_claim(*args):
+        started.set()
+        assert release.wait(5)
+        return jobs.claim(*args)
+
+    monkeypatch.setattr(service.generations, "claim", delayed_claim)
+
+    async def exercise():
+        task = asyncio.create_task(service.generate("1", sid, revision=1, request_id="request", message="你好"))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            task.cancel()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(exercise())
+    assert repo.turns("1", sid) == []
+    if already_owned:
+        jobs.require_active(session, "request", owner_token)
+    else:
+        assert jobs.get("1", sid, "request")["error_code"] == "interrupted"
+        jobs.claim(session, "request", "你好")
 
 
 def test_user_change_invalidates_running_generation(setup):
