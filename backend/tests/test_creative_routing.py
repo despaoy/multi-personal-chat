@@ -295,6 +295,56 @@ def test_story_recall_keeps_latest_changes_within_one_turn(long_story, same_spea
     assert "阿月" not in current and "小舟" not in current
 
 
+@pytest.mark.parametrize(("case", "note"), [
+    ("player", "她还不知道。"), ("reply", "他已经知情了。"),
+    ("person", "小兰还不知道。"), ("topic", "她还不知道明天要停课。"),
+    ("gap", "她还不知道。"), ("speaker", "她还不知道。"), ("excluded", "她还不知道。"),
+    ("opt_out", "她还不知道。"), ("possession", "她还不知道。"), ("hypothetical", "她还不知道。"),
+])
+def test_trimmed_knowledge_note_stays_with_its_story_statement(long_story, case, note):
+    session, turns = long_story
+    anchor = "夜子离开后我才把蓝钥匙给你。"
+    turn = turns[0]
+    turn["message"] = anchor + note
+    if case == "reply":
+        turn.update(message="继续。", reply="阿明离开后你才把蓝钥匙给我。" + note)
+        anchor = "阿明离开后你才把蓝钥匙给我。"
+    elif case == "gap":
+        turn["message"] = anchor + "窗外下雨了。" + note
+    elif case == "speaker":
+        turn.update(message=anchor, reply=note)
+    elif case == "excluded":
+        session["state"]["summary_excluded_turn_ids"] = [turn["id"]]
+    elif case == "opt_out":
+        turn["reply"] = "不要记住这件事。"
+    elif case == "hypothetical":
+        turn["message"] = "假如" + anchor + note
+    question = ("阿明" if case == "reply" else "夜子") + "知道蓝钥匙的事吗？"
+    if case == "possession":
+        question = "你知道蓝钥匙在谁手里吗？"
+    request = prepare_request(session, turns, question)
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    assert (note in current) == (case in {"player", "reply"})
+    if note in current:
+        assert current.index(anchor) < current.index(note)
+    if case in {"opt_out", "excluded"}:
+        assert anchor not in current
+
+
+@pytest.mark.parametrize("third", [False, True])
+def test_knowledge_note_never_splits_from_anchor_or_displaces_another_question(long_story, third):
+    session, turns = long_story
+    anchor, note = "夜子离开后我才把蓝钥匙给你。", "她还不知道。"
+    dress, lamp = "铃兰的衣服是红色。", "灯笼是黄色。"
+    turns[0].update(message=anchor + note, reply=dress + lamp)
+    question = "夜子知道蓝钥匙的事吗？铃兰的衣服是什么颜色？" + ("灯笼是什么颜色？" if third else "")
+    request = prepare_request(session, turns, question)
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
+    assert [item["quote"] for item in json.loads(block)] == ([anchor, dress, lamp] if third else [anchor, note, dress])
+    assert "_after" not in current
+
+
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
     session, turns = long_story
     request = prepare_request(session, turns, "藏宝图在哪里？")

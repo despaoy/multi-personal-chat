@@ -182,8 +182,13 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
             break
     # Allocate slots newest-first per question, then present events in story order.
     selected.sort(key=lambda q: (q not in originals, -q.get("_distance", 0)))
-    for quote in selected:
+    # Reserve one slot per question first, then keep pronouns beside their antecedents.
+    for quote in selected.copy():
         quote.pop("_distance", None)
+        if "_after" in quote:
+            selected.remove(quote)
+            anchor = quote.pop("_after")
+            selected.insert(selected.index(anchor) + 1, quote)
     return selected
 
 
@@ -211,14 +216,18 @@ _WITNESS = re.compile(r"看见|目睹|旁观")
 _KNOWLEDGE = re.compile(rf"知道|知情|知晓|得知|听到|听见|听说|{_WITNESS.pattern}|告诉|告知|透露|坦白|保密|瞒着|获悉")
 
 
+def _event_intent(query):
+    # “你知道钥匙在谁手里吗” asks for the holder, not the listener's knowledge.
+    question = re.split(r"[？?]", query, maxsplit=1)[0]
+    return re.sub(r"^(?:请问[，, ]*)?[你您](?:知不知道|知道|是否知道)", "", question.strip().casefold())
+
+
 def _story_event_filter(query, terms):
     from knowledge.retrieval_core.tokenization import segment
 
     if not re.search(r"谁|是否|有没有|吗|哪位|知不知道", query):
         return None
-    # “你知道钥匙在谁手里吗” asks for the holder, not the listener's knowledge.
-    question = re.split(r"[？?]", query, maxsplit=1)[0]
-    intent = re.sub(r"^(?:请问[，, ]*)?[你您](?:知不知道|知道|是否知道)", "", question.strip().casefold())
+    intent = _event_intent(query)
     event = next((pattern for pattern in (_KNOWLEDGE, _POSSESSION) if pattern.search(intent)), None)
     if not event and _KNOWLEDGE.search(query):
         event = _KNOWLEDGE
@@ -260,6 +269,18 @@ def _story_event_filter(query, terms):
         return False
 
     return relevant
+
+
+def _knowledge_note(anchor, turn):
+    """Keep a pronoun-only knowledge statement attached to its unique antecedent."""
+    line = anchor["quote"]
+    text = turn["message" if anchor["role"] == "user" else "reply"]
+    if text.count(line) != 1 or not memory_evidence_allowed(line) or re.search(r"假如|如果|打算|计划|明天|倘若", line):
+        return None
+    note = next(_quote_lines(text.partition(line)[2].lstrip()), "")
+    if re.fullmatch(r"[他她]们?(?:还|仍然?|已经|也|并|尚)?(?:不|未)?(?:知道|知情|知晓)了?[。！.!]?", note):
+        return {**anchor, "quote": note, "_after": anchor}
+    return None
 
 
 def _adjacent_change(anchor, turn, following, dates):
@@ -479,7 +500,12 @@ def _recover_statements(
         if additions or len(recovered) >= 2:
             return recovered + additions[::-1]
     if fallback and not recovered:
-        return _matching_quotes(*fallback, score, dates, subject)
+        quotes = _matching_quotes(*fallback, score, dates, subject)
+        if len(quotes) == 1 and re.search(r"知道|知情|知晓", _event_intent(query)):
+            note = _knowledge_note(quotes[0], fallback[0])
+            if note:
+                quotes.append(note)
+        return quotes
     return recovered
 
 
