@@ -293,6 +293,9 @@ class CharacterChatTurn(Base):
     request_id: Mapped[str] = mapped_column(Text, nullable=False)
     request_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     replaces_turn_id: Mapped[Optional[str]] = mapped_column(Text)
+    input_kind: Mapped[str] = mapped_column(
+        Text, CheckConstraint("input_kind IN ('story','author','discussion','source')"), nullable=False, server_default="story"
+    )
     message: Mapped[str] = mapped_column(Text, nullable=False)
     reply: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str] = mapped_column(Text, nullable=False)

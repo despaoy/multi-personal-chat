@@ -770,6 +770,8 @@ class SQLiteDB:
                     cursor.execute(str(CreateIndex(index).compile(dialect=dialect())))
             migrate_baselines(cursor.execute)
 
+        self._ensure_column(cursor, 'character_chat_turns', 'input_kind',
+                            "TEXT NOT NULL DEFAULT 'story' CHECK (input_kind IN ('story','author','discussion','source'))")
         if self._ensure_column(cursor, 'character_chat_generations', 'request_revision', 'INTEGER NOT NULL DEFAULT 0'):
             cursor.execute(
                 "UPDATE character_chat_generations SET request_revision=CASE WHEN json_valid(payload_json) "

@@ -7,6 +7,34 @@ import pytest
 from db.database import SQLiteDB
 
 
+def test_character_chat_input_kind_preserves_legacy_turns(tmp_path):
+    from character.library import CharacterSettings
+    from repositories.character_chat import CharacterChatRepository
+
+    path = tmp_path / "story.db"
+    db = SQLiteDB(path)
+    try:
+        repo = CharacterChatRepository(db)
+        character = repo.characters.create("owner", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        session = repo.create("owner", character["id"], "旧会话")
+        repo.commit_turn(session, "request", "请进", "谢谢", "test")
+    finally:
+        db.close_connection()
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE character_chat_turns DROP COLUMN input_kind")
+    SQLiteDB(path).close_connection()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT message, reply, input_kind FROM character_chat_turns").fetchone() == (
+            "请进", "谢谢", "story",
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE character_chat_turns SET input_kind='unknown'")
+        conn.execute("UPDATE character_chat_turns SET input_kind='author'")
+    SQLiteDB(path).close_connection()
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("SELECT input_kind FROM character_chat_turns").fetchone() == ("author",)
+
+
 def _legacy_training(path, with_id):
     with sqlite3.connect(path) as connection:
         connection.execute(f"""

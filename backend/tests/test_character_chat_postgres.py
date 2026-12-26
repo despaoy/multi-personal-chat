@@ -605,7 +605,7 @@ def test_postgres_legacy_generation_upgrade_preserves_receipt():
         connection.execute(sa.text("CREATE TABLE character_chat_turns (id TEXT PRIMARY KEY)"))
         modules = []
         for name in ("021_character_chat_generation", "022_character_chat_draft", "023_character_chat_enrichment",
-                     "039_generation_request_revision"):
+                     "039_generation_request_revision", "043_character_chat_input_kind"):
             path = Path(__file__).parents[1] / "alembic" / "versions" / (name + ".py")
             spec = importlib.util.spec_from_file_location(name, path)
             module = importlib.util.module_from_spec(spec)
@@ -615,6 +615,7 @@ def test_postgres_legacy_generation_upgrade_preserves_receipt():
         modules[0].upgrade()
         assert "draft_text" not in {column["name"] for column in sa.inspect(connection).get_columns("character_chat_generations")}
         connection.execute(sa.text("INSERT INTO character_chat_sessions (id) VALUES ('legacy-session')"))
+        connection.execute(sa.text("INSERT INTO character_chat_turns (id) VALUES ('legacy-turn')"))
         connection.execute(sa.text("INSERT INTO character_chat_generations "
             "(session_id,request_id,payload_json,status,lease_token,lease_until,attempt,turn_id) "
             "VALUES ('legacy-session','legacy-request','[7,\"fixture\",null]','completed','token',0,1,'legacy-turn')"))
@@ -625,6 +626,11 @@ def test_postgres_legacy_generation_upgrade_preserves_receipt():
         assert row["request_id"] == "legacy-request" and row["turn_id"] == "legacy-turn"
         assert row["status"] == "completed" and row["draft_text"] == "" and row["draft_revision"] == 0
         assert row["request_revision"] == 7
+        assert connection.scalar(sa.text("SELECT input_kind FROM character_chat_turns")) == "story"
+        connection.execute(sa.text("UPDATE character_chat_turns SET input_kind='discussion'"))
+        with pytest.raises(RuntimeError, match="non-story"):
+            modules[-1].downgrade()
+        connection.execute(sa.text("UPDATE character_chat_turns SET input_kind='story'"))
         for module in reversed(modules[1:]):
             module.downgrade()
         assert connection.execute(sa.text("SELECT turn_id FROM character_chat_generations")).scalar_one() == "legacy-turn"
