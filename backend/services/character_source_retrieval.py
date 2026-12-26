@@ -15,6 +15,7 @@ from knowledge.character_source_ranking import (
     SOURCE_CANDIDATE_LIMIT,
     SOURCE_EVIDENCE_LIMIT,
     SourceFailure,
+    edition_matches,
     expand_source_context,
     rank_source_candidates,
     rerank_source_model,
@@ -38,6 +39,25 @@ def _bound_edition_revoked(repo, session):
         session['owner_user_id'], session['character_id'], session['character_revision'],
         session['source_corpus_id'], revoked=True,
     )
+
+
+def _supplement_passages(repo, edition, question, ranked, verified):
+    if len(question) > 256 or not re.search(r'[\u3400-\u9fff]{4}', question):
+        return ranked
+    if any(len(s['title']) >= 3 and s['title'] in question for s in edition['sources']):
+        return ranked
+    chunks = repo.edition_chunks(edition)
+    if len(chunks) <= len(verified):
+        return ranked
+    matches, anchor = edition_matches(question, chunks, verified)
+    if not matches:
+        return ranked
+    extra = repo.verify_candidates(edition['owner_user_id'], edition['character_id'],
+                                   edition['character_revision'], edition['id'], matches)
+    # Keep independent evidence from hybrid retrieval and its original ranking
+    # near the front, even if a small context only has room for three passages.
+    order = [extra[0], anchor, ranked[0], *extra[1:], *ranked]
+    return list({doc['id']: doc for doc in order}.values())[:SOURCE_EVIDENCE_LIMIT]
 
 
 def _source_passages(ranked, verified, corpus, prior_passage_id, question):
@@ -127,6 +147,13 @@ async def retrieve_source_context(request, session, *, database, index, provider
     lexical_ranks = {hit['chunk_id']: hit['lexical_rank'] for hit in candidates if 'lexical_rank' in hit}
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout,
                                           lexical_ranks=lexical_ranks)
+    if ranked and rerank is None and not prior_passage_id and not lexical_ranks:
+        try:
+            ranked = await asyncio.to_thread(_supplement_passages, repo, edition, request.message, ranked, documents)
+        except (RevisionConflictError, CharacterNotFoundError):
+            raise
+        except Exception as exc:
+            raise SourceFailure("source_search_failed") from exc
     edition_digest = edition['content_digest']
     await asyncio.to_thread(validate, edition_digest)
     documents = await asyncio.to_thread(_source_passages, ranked, documents, edition, prior_passage_id, request.message)

@@ -234,7 +234,11 @@ class CharacterSourceRepository:
     def chunks(self, owner, corpus_id, *, max_chars=1500):
         if type(max_chars) is not int or not 1 <= max_chars <= 12000:
             raise ValueError('Invalid source chunk size')
-        corpus = self.get(owner, corpus_id)
+        return self.edition_chunks(self.get(owner, corpus_id), max_chars=max_chars)
+
+    @classmethod
+    def edition_chunks(cls, corpus, *, max_chars=1500):
+        """Split the already authorized edition exactly as it was indexed."""
         chunks = []
         for source in corpus['sources']:
             lines = source['content'].splitlines()
@@ -243,12 +247,12 @@ class CharacterSourceRepository:
                 if len(line) > max_chars:
                     raise ValueError('Source line exceeds chunk limit; split the source into shorter lines')
                 if selected and size + len(line) + 1 > max_chars:
-                    chunks.append(self._chunk(corpus, source, start, position - 1, selected))
+                    chunks.append(cls._chunk(corpus, source, start, position - 1, selected))
                     start, selected, size = position, [], 0
                 size += len(line) + (1 if selected else 0)
                 selected.append(line)
             if selected:
-                chunks.append(self._chunk(corpus, source, start, len(lines), selected))
+                chunks.append(cls._chunk(corpus, source, start, len(lines), selected))
         return chunks
 
     @staticmethod

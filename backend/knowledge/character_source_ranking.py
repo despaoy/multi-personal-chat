@@ -70,10 +70,8 @@ async def rank_source_candidates(query, documents, *, rerank=None, timeout=None,
         cancelled.set()
 
 
-def _local_matches(query, documents):
-    """Prefer clues that occur together over names scattered across a long passage."""
-    if len(documents) <= SOURCE_EVIDENCE_LIMIT or len(query) > 256:
-        return []
+def _window_scores(query, documents, *, edition=False):
+    """Score nearby clues with frequencies from this candidate set or edition only."""
     pairs = set(re.findall(r"(?=([\u3400-\u9fff]{2}))", re.sub(r"《[^》]+》", "", query)))
     if len(pairs) < 3:
         return []
@@ -83,21 +81,38 @@ def _local_matches(query, documents):
         return math.log((len(documents) + 1) / (frequency + 1)) + 0.1
 
     phrases = [(term, weight(term)) for term in sorted(pairs)]
-    characters = [(char, weight(char)) for char in sorted(set("".join(pairs)))]
+    chars = set(re.findall(r"[\u3400-\u9fff]", query)) if edition else set("".join(pairs))
+    characters = [(char, weight(char)) for char in sorted(chars)]
+    # In a whole edition even a single character (a name, for example) can be
+    # distinctive. Among preselected candidates give phrases more weight.
+    width, char_weight = (90, 3.0) if edition else (180, 0.3)
 
     def score(text):
         best = 0
-        # Half-overlapping windows keep nearby lines together. Single characters
-        # (including short names) can strengthen a match but never create one.
-        for start in range(0, len(text), 90):
-            window = text[start:start + 180]
-            hits = [w for term, w in phrases if term in window]
+        words = [(t, w) for t, w in phrases if t in text]
+        if len(words) < 2:
+            return best
+        letters = [(t, w) for t, w in characters if t in text]
+        for start in range(0, len(text), width // 2):
+            window = text[start:start + width]
+            hits = [w for term, w in words if term in window]
             if len(hits) >= 2:
-                best = max(best, sum(hits) + 0.3 * sum(w for char, w in characters if char in window))
+                best = max(best, sum(hits) + char_weight * sum(w for char, w in letters if char in window))
         return best
 
-    scored = [(score(doc["content"]), doc) for doc in documents]
-    return [doc for value, doc in sorted(scored, key=lambda item: -item[0])[:2] if value]
+    return [(score(doc["content"]), doc) for doc in documents]
+
+
+def _strongest(scores):
+    return [doc for value, doc in sorted(scores, key=lambda item: -item[0])[:2] if value]
+
+
+def edition_matches(query, chunks, hybrid):
+    """Pick up to two edition hits and keep the strongest early hybrid hit."""
+    scored = _window_scores(query, chunks, edition=True)
+    scores = {doc["chunk_id"]: value for value, doc in scored}
+    anchor = max(hybrid[:2], key=lambda doc: scores.get(doc["id"], 0))
+    return _strongest(scored), anchor
 
 
 def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
@@ -125,7 +140,9 @@ def rank_verified_sources(query, documents, *, rerank=None, lexical_ranks=None):
         scene = sorted((d for d in documents if d["id"] in lexical_ranks), key=lambda d: lexical_ranks[d["id"]])
     # Reserve early slots for hybrid paraphrases even when the prompt fits
     # only a few passages. Named chapters already have a dedicated scene rank.
-    local = [] if lexical_ranks else _local_matches(query, documents)
+    local = []
+    if not lexical_ranks and len(documents) > SOURCE_EVIDENCE_LIMIT and len(query) <= 256:
+        local = _strongest(_window_scores(query, documents))
     selected = {hit["id"]: hit for pair in zip(local, documents) for hit in pair}
     for group in zip_longest(literal, documents, scene):
         for hit in group:

@@ -104,6 +104,49 @@ def test_local_scene_clues_share_the_first_slots_with_hybrid_paraphrases():
     assert asyncio.run(rank_source_candidates(question, documents, rerank=lambda q, docs: docs)) == documents[:8]
 
 
+@pytest.mark.asyncio
+async def test_edition_supplements_only_a_successful_unranked_search_in_the_bound_version(tmp_path):
+    db = SQLiteDB(tmp_path / "source-supplement.db")
+    try:
+        repo = CharacterSourceRepository(db)
+        char = repo.characters.create("owner", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        entries = [{"id": f"other{i}", "title": "旅途", "content": "他们在等船。"} for i in range(8)]
+        entries += [{"id": f"note{i}", "title": "登记簿", "content": f"阿宁在渡口登记了行李{i}。"}
+                    for i in range(3)]
+        corpus = repo.publish("owner", char["id"], 1, entries)
+        chunks = repo.chunks("owner", corpus["id"])
+        repo.mark_indexed("owner", corpus["id"], {
+            "index_name": "test-index", "embedding_identity": embedding_identity(Provider()),
+            "chunk_count": len(chunks), "corpus_digest": corpus["content_digest"],
+        })
+        session = CharacterChatRepository(db).create("owner", char["id"], "原作")
+        repo.publish("owner", char["id"], 1, [{"id": "note0", "title": "新版", "content": "阿宁在渡口登记了新行李。"}])
+
+        class Index:
+            index = "test-index"
+            dimension = 3
+            hits = chunks[:8]
+
+            async def candidates(self, *args, **kwargs):
+                return self.hits
+
+        index = Index()
+        retrieve = partial(retrieve_source_context, GenerationRequest(message="阿宁在渡口登记了什么行李？"),
+                           session, database=db, index=index, provider=Provider())
+        result = await retrieve()
+        documents = result.retrieval.documents
+        assert len(documents) == SOURCE_EVIDENCE_LIMIT
+        assert sum(doc["source_id"].startswith("note") for doc in documents) == 2
+        assert all(doc["corpus_revision"] == corpus["id"] for doc in documents)
+        assert "新行李" not in result.retrieval.evidence
+        for options in ({"rerank": lambda q, docs: docs}, {"prior_passage_id": chunks[0]["chunk_id"]}):
+            assert "行李" not in (await retrieve(**options)).retrieval.evidence
+        index.hits = []
+        assert (await retrieve()).retrieval.status == "character_abstention"
+    finally:
+        db.close_connection()
+
+
 def test_followup_retains_only_a_current_verified_hit_for_the_last_cited_passage(tmp_path):
     db = SQLiteDB(tmp_path / 'source-followup.db')
     try:
