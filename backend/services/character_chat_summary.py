@@ -213,7 +213,9 @@ _POSSESSION = re.compile(
     r"交给|交到|递给|转交|收下|接过|拿走|带走|归还|还给|丢失|遗失|抢走|放进|放在"
 )
 _WITNESS = re.compile(r"看见|目睹|旁观")
-_KNOWLEDGE = re.compile(rf"知道|知情|知晓|得知|听到|听见|听说|{_WITNESS.pattern}|告诉|告知|透露|坦白|保密|瞒着|获悉")
+_KNOWLEDGE = re.compile(
+    rf"知道|知情|知晓|得知|听到|听见|听说|听[^，。！？\n]{{1,8}}亲口说|{_WITNESS.pattern}|告诉|告知|透露|坦白|保密|瞒着|获悉"
+)
 
 
 def _event_intent(query):
@@ -242,6 +244,16 @@ def _story_event_filter(query, terms):
         return None
     # A shared noun alone (钥匙) cannot establish which object changed hands (黄铜钥匙).
     names = {a + b for a, b in pairwise(segment(intent)) if a in topics and b in topics}
+    minimum = 1
+    if names and event is _KNOWLEDGE:
+        from jieba.posseg import cut
+
+        # Keep compound nouns intact (北塔图纸). For incidental neighbors like
+        # 自己周一, require two topic matches in the sentence, in either order.
+        names &= {a.word + b.word for a, b in pairwise(cut(intent))
+                  if a.flag.startswith("n") and b.flag.startswith("n")}
+        if not names:
+            minimum = 2
     if names:
         topics = names
 
@@ -254,7 +266,10 @@ def _story_event_filter(query, terms):
         # A newer mention of the object alone says nothing about custody or knowledge.
         for line in re.findall(r"[^。！？.!?\n]+[。！？.!?]*", text):
             action = action_pattern.search(line)
-            if not action or not any(term in line.casefold() for term in topics):
+            if not action:
+                continue
+            folded = line.casefold()
+            if sum(term in folded for term in topics) < minimum:
                 continue
             prefix = line[:action.start()]
             if visible and event is _KNOWLEDGE and prefix.endswith(("也", "也已", "也已经")):
