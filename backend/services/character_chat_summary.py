@@ -95,7 +95,7 @@ def _folded_quotes(folded_sources):
                 yield {"turn_id": turn_id, "role": role, "quote": quote}
 
 
-def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None):
+def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None, stages=None):
     """Keep original quotes useful for this turn and keep provenance IDs server-side."""
     if not summaries:
         return []
@@ -126,12 +126,18 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
         for index in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT]):
             item = evidence[index]
             quote = {"role": item["role"], "quote": item["quote"]}
+            if stages and item.get("turn_id") in stages:
+                quote["阶段"] = stages[item["turn_id"]]
             if dates and item.get("turn_id") in dates:
                 quote["dialogue_date"] = dates[item["turn_id"]]
             if revisions and revisions.get(item.get("turn_id")) is not None:
                 quote["设定版本"] = revisions[item["turn_id"]]
             quotes.append(quote)
         section = {"summary": summary["summary"], "evidence": quotes}
+        if stages:
+            labels = {stages.get(src["turn_id"]) for src in summary["sources"]}
+            if len(labels) == 1 and None not in labels:
+                section["阶段"] = labels.pop()
         if revisions:
             section["设定版本"] = list(dict.fromkeys(revisions[src["turn_id"]] for src in summary["sources"]))
         selected.append(section)

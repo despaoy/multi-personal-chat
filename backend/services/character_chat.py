@@ -79,7 +79,7 @@ def _branch_premise_for_prompt(session, branch_edits):
     premise = session["hypothesis"]
     edits = {}
     if session["mode"] != "branch" or relationship.get("origin") != "user" or not premise:
-        return premise, False
+        return premise, {}
     history = session["baseline"]["history"]
     root_state = (history[0].get("state_after") or {}) if history else session["state"]
     for field, label in (("stage", "关系阶段"), ("summary", "相处关系")):
@@ -109,12 +109,12 @@ def _branch_premise_for_prompt(session, branch_edits):
                 edits[field] = (len(active_premise), change)
     for offset, change in sorted(edits.values(), reverse=True):
         premise = premise[:offset] + change + premise[offset:]
-    return premise, "summary" in edits
+    return premise, edits
 
 
-def _branch_openings(session, turns, premise):
+def _branch_openings(session, turns, premise, edits):
     """Locate each new premise from the inherited snapshots, never by splitting user text."""
-    if not premise or premise != session["hypothesis"] or session["mode"] != "branch":
+    if not premise or session["mode"] != "branch":
         return ()
     inherited = session["baseline"]["history"]
     openings = []
@@ -126,8 +126,12 @@ def _branch_openings(session, turns, premise):
         prefix = previous + "\n后续调整：" if previous else ""
         if not current.startswith(prefix):
             return ()
-        openings.append((len(inherited) + len(turns) - i, current[len(prefix):]))
+        # Manual changes belong after their original premise, even if its text repeats.
+        text = current[len(prefix):] + "".join(change for offset, change in sorted(edits.values()) if offset == len(current))
+        openings.append((len(inherited) + len(turns) - i, text))
         previous = current
+    if "\n后续调整：".join(text for _, text in openings) != premise:
+        return ()
     # A new child can have inherited openings before its first local turn.
     return tuple(openings) if openings and openings[0][0] else ()
 
@@ -167,7 +171,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     task = CreativeTask(input_kind, creative["mode"], settings["name"]) if creative else None
     prose = task is not None and input_kind != "source"
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
-    premise, summary_in_premise = _branch_premise_for_prompt(session, branch_edits)
+    premise, edits = _branch_premise_for_prompt(session, branch_edits)
     if task:
         if prose and complete_path:
             # Only a complete active path proves adjacency across retired rows. Number it
@@ -233,7 +237,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         if relationship.get("summary"):
             if session["mode"] == "branch" and premise:
                 summary = relationship.pop("summary")
-                if not summary_in_premise:
+                if "summary" not in edits:
                     relationship["分支前的关系背景"] = summary
             else:
                 persona += "\nconversation_reference 中 relationship.summary 是用户手动确认的本会话关系背景。可沿用其中的称呼。"
@@ -328,6 +332,15 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     dialogue_turns = []
     primary_count = 0
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
+    openings = _branch_openings(session, turns, premise, edits)
+    # A trimmed parent opening can force every premise back into the final message.
+    # Keep the same timeline on visible turns, summaries and recovered quotes.
+    stages, starts = {}, {}
+    if prose and len(openings) > 1:
+        starts = {back: f"剧情阶段{i}" for i, (back, _) in enumerate(openings, 1)}
+        openings = tuple((back, f"【{starts[back]}】{text}") for back, text in openings)
+        persona += "\n按剧情阶段编号从小到大核对。每阶段先应用该阶段的开场改写，再按本阶段实际发生的事件更新。"
+    stage = None
     for index, turn in enumerate(retained):
         turn_revision = turn.get("character_revision")
         # A branch can already inherit dialogue from the current version.
@@ -338,6 +351,11 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             greeting_pending = False
         prefix = f"【旧设定版本 {turn_revision} 时】" if mixed_settings and turn_revision not in {None, revision} else ""
         label = task.history_label(turn) if task else ""
+        stage = starts.get(len(retained) - index, stage)
+        if stage:
+            stages[turn["id"]] = stage
+            label = f"【{stage}】" + label
+            turn = {**turn, "plot_stage": stage}
         if turn["id"] in revised_turns:
             prefix += "【历史原话，用户后来已手动更新其中的记忆项，该项现以手动记录为准】"
         date_prefix = f"【对话日期 {dates[turn['id']]}】" if turn["id"] in dates else ""
@@ -370,8 +388,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         revisions = {turn["id"]: turn.get("character_revision") for turn in inherited}
         revisions.update({turn["id"]: revision for turn in turns})
         persona += "\n摘要标明来源设定版本。跨版本的摘要里，按引文各自的版本区分当时和现在。"
-    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates, revisions=revisions)
-    openings = _branch_openings(session, turns, premise) if not non_restorable else ()
+    prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates, revisions=revisions,
+                                            stages=stages)
+    if (non_restorable or edits) and not starts:
+        openings = ()
     if prose and premise:
         # Keep perspective next to each opening, even when it moves back into history.
         voice = f"【已生效的开场，玩家陈述，我指玩家，你指{settings['name']}】"
@@ -466,7 +486,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
-        branch_openings=openings,
+        branch_openings=() if non_restorable or edits else openings,
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=examples, creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),

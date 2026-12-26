@@ -142,6 +142,62 @@ def test_first_child_question_keeps_inherited_opening_before_the_handoff(branch,
         assert current.index(adjustment) < current.index("谁拿着钥匙？")
 
 
+@pytest.mark.parametrize("source", ["quote", "visible", "summary", "manual"])
+def test_trimmed_story_distinguishes_handoffs_before_and_after_the_fork(branch, source):
+    repo, parent = branch
+    handoff = "白鹭把青铜钥匙交给了青竹。"
+    premise = "从此刻开始，青铜钥匙由白鹭保管。"
+    filler = [("云影在窗前慢慢移动。" * 80, "静静等一会儿。" * 35)] * 8
+    lines = [("太阳下山了。", "嗯。"), (handoff, "嗯。")]
+    path = filler + lines if source == "visible" else lines + filler
+    index = path.index((handoff, "嗯。"))
+    for i, (message, reply) in enumerate(path):
+        repo.commit_turn(repo.get("1", parent["id"]), str(i), message, reply, "test")
+    parent, turns = repo.snapshot("1", parent["id"])
+
+    def fork(position):
+        child = repo.create("1", parent["character_id"], "岔路", source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=turns[position]["id"], hypothesis=premise)
+        for i, (message, reply) in enumerate(path[position + 1:]):
+            repo.commit_turn(repo.get("1", child["id"]), str(i), message, reply, "test")
+        if source == "manual":
+            repo.update_relationship("1", child["id"], repo.current_revision("1", child["id"]), "close", "彼此信任。")
+        session, local = repo.snapshot("1", child["id"])
+        question = "青铜钥匙在谁手里？"
+        if source == "summary":
+            turn = (session["baseline"]["history"] + local)[index]
+            session["state"]["summaries"] = [{
+                "summary": "白鹭将钥匙交给青竹。",
+                "sources": [{"turn_id": turn["id"], "fingerprint": fingerprint(turn)}],
+                "evidence": [{"role": "user", "turn_id": turn["id"], "quote": handoff}],
+            }]
+            question = "当前场景里众人各自保管什么？"
+        request = prepare_request(session, local, question, complete_path=True)
+        messages = build_generation_request(replace(request, context_window_tokens=8192, max_tokens=512)).messages
+        content = "".join(m["content"] for m in messages)
+        assert content.count(handoff) == content.count(premise) == 1
+        assert f"【剧情阶段2】{premise}" in content
+        if source == "manual":
+            assert content.index(premise) < content.index("随后用户手动调整了相处关系：彼此信任。")
+        stage = "剧情阶段2" if position < index else "剧情阶段1"
+        assert (handoff in messages[-1]["content"]) == (source != "visible")
+        if source == "visible":
+            assert any(f"【{stage}】" in m["content"] and handoff in m["content"] for m in messages[:-1])
+        else:
+            tag = "conversation_reference" if source == "summary" else "dialogue_evidence"
+            block = content.split(f"<{tag}", 1)[1].split(">", 1)[1].split(f"</{tag}>", 1)[0]
+            items = json.loads(block)
+            if source == "summary":
+                section = items["conversation_summaries"][0]
+                assert section["阶段"] == stage
+                items = section["evidence"]
+            assert [(item["quote"], item["阶段"]) for item in items] == [(handoff, stage)]
+        return messages
+
+    # The same words imply different holders: the later transfer or the later premise wins.
+    assert fork(index - 1) != fork(index)
+
+
 @pytest.fixture
 def long_story(branch):
     repo, session = branch

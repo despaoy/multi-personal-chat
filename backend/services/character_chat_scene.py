@@ -113,4 +113,5 @@ def _record(turn, item, dates, parent_id):
     turn_id = turn["id"]
     before_fork = parent_id and turn.get("session_id") == parent_id
     return {**item, "scene": "分叉前" if before_fork else "发生在剧情起点之后、保留的近期对话之前。以之后的新变化为准",
+            **({"阶段": turn["plot_stage"]} if "plot_stage" in turn else {}),
             **({"dialogue_date": dates[turn_id]} if turn_id in dates else {})}

@@ -232,6 +232,15 @@ def _knowledge_note(anchor, turn):
     return None
 
 
+def _quote(turn, role, line, dates):
+    item = {"role": role, "quote": line}
+    if dates and turn["id"] in dates:
+        item["dialogue_date"] = dates[turn["id"]]
+    if "plot_stage" in turn:
+        item["阶段"] = turn["plot_stage"]
+    return item
+
+
 def _adjacent_change(anchor, turn, following, dates):
     """Return at most one adjacent outcome, never search ahead for a matching change."""
     if not re.search(r"原定|原本|原来|最初|起初|定在|约好|预定|计划", anchor["quote"]):
@@ -262,10 +271,7 @@ def _adjacent_change(anchor, turn, following, dates):
         if (len(line) > 140 or not memory_evidence_allowed(line)
                 or re.search(r"假如|如果|打算|计划|提议|考虑|否决|没有|并未|准备|建议|另一|隔壁|想改|想换", line)):
             return None
-        result = {"role": speaker, "quote": line}
-        if dates and source["id"] in dates:
-            result["dialogue_date"] = dates[source["id"]]
-        return result
+        return _quote(source, speaker, line, dates)
     return None
 
 
@@ -518,10 +524,7 @@ def _recent_changes(turn, eligible, relevant, dates, limit):
         for line in reversed(list(quote_lines(turn[key]))):
             if len(line) > 140 or line.endswith(("?", "？")) or not relevant(line):
                 continue
-            item = {"role": role, "quote": line}
-            if dates and turn["id"] in dates:
-                item["dialogue_date"] = dates[turn["id"]]
-            changes.append(item)
+            changes.append(_quote(turn, role, line, dates))
             if len(changes) == limit:
                 return changes
     return changes
@@ -535,11 +538,9 @@ def _matching_quotes(turn, eligible, score, dates, subject):
         for quote in quote_lines(turn[key]):
             relevance = score(quote)
             if relevance > best_score and len(quote) <= 140 and not quote.endswith(("?", "？")):
-                best = {"role": role, "quote": quote}
+                best = _quote(turn, role, quote, dates)
                 best_score = relevance
         if best:
-            if dates and turn["id"] in dates:
-                best["dialogue_date"] = dates[turn["id"]]
             candidates.append((best_score, best))
     candidates.sort(key=lambda item: item[0], reverse=True)
     return [quote for _, quote in candidates[:2 if subject else 1]]
