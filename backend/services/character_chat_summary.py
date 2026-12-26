@@ -180,7 +180,11 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
             selected.append(quote)
         if len(selected) == MAX_RECOVERED_QUOTES:
             break
-    return sorted(selected, key=lambda quote: quote not in originals)
+    # Allocate slots newest-first per question, then present events in story order.
+    selected.sort(key=lambda q: (q not in originals, -q.get("_distance", 0)))
+    for quote in selected:
+        quote.pop("_distance", None)
+    return selected
 
 
 def _recall_terms(query, earliest):
@@ -278,9 +282,12 @@ def _recover_statements(
         return score(text) if not event or event(text, visible) else 0
 
     fallback = None
+    events = []
     additions = []
-    for turn, allowed, folded, index in turns:
-        if not oldest_first and any(relevant(text, visible=True) for text in available.get(turn["id"], ())):
+    for distance, (turn, allowed, folded, index) in enumerate(turns):
+        # A segment may mention an earlier handoff while omitting a later one.
+        # For plot events check the underlying turns in reverse order instead.
+        if not event and not oldest_first and any(score(text) for text in available.get(turn["id"], ())):
             return []
         eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
         matches = [turn[key] for _, key in eligible if score(turn[key])]
@@ -288,7 +295,7 @@ def _recover_statements(
             continue
         omitted = omitted_folded if folded else omitted_primary
         if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
-            return []
+            return events
         if not subject and not earliest and "的" in query and all(_different_subject_statement(text, query) for text in matches):
             continue
         if event and not any(relevant(text, visible=index >= omitted) for text in matches):
@@ -300,13 +307,22 @@ def _recover_statements(
                 fallback = (turn, eligible) if index < omitted else ()
             continue
         if index >= omitted:
-            return []
+            return events
         quotes = _matching_quotes(turn, eligible, relevant, dates, subject)
-        if event:
-            quotes.extend(reversed(additions))
-            for quote in quotes:
-                quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
-        return quotes
+        if not event:
+            return quotes
+        if not quotes:
+            return events
+        for quote in quotes + additions:
+            quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
+        for quote in quotes:
+            quote["_distance"] = distance
+        events.extend(quotes)
+        # One prior change can explain a transfer or another person's knowledge.
+        if additions or len(events) >= 2:
+            return events + additions[::-1]
+    if events:
+        return events
     if fallback:
         return _matching_quotes(*fallback, score, dates, subject)
     return []

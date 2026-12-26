@@ -602,14 +602,22 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
         if request.selected_quote:
             selected = request.selected_quote
             quotes = [selected, *(q for q in quotes if q["quote"] != selected["quote"])][:MAX_RECOVERED_QUOTES]
+        chronological = all("剧情事件" in quote for quote in quotes)
         for count in range(len(quotes), 0, -1):
-            evidence = dialogue_evidence_block(json.dumps(quotes[:count], ensure_ascii=False))
-            if any("剧情事件" in quote for quote in quotes[:count]):
+            selected = quotes[-count:] if chronological else quotes[:count]
+            evidence = dialogue_evidence_block(json.dumps(selected, ensure_ascii=False))
+            content = current["content"]
+            if any("剧情事件" in quote for quote in selected):
                 evidence += (
-                    "\n结合早期原话和后续剧情，直接回答所问的事实，不复述第一人称原话或补写经过。"
+                    "\n剧情事件按发生顺序排列，摘要只概括部分经过。结合后续剧情，以最后发生的变化为准，直接回答所问的事实，不复述第一人称原话或补写经过。"
                     "物品交接以最后实际接收者为准。问谁知情时列全有依据的人，包括实际告知者和听到的人。"
                 )
-            candidate = {**current, "content": evidence + "\n\n" + current["content"]}
+                # Keep the chronological event sequence after the partial summaries.
+                prefix, marker, query = content.partition("<user_query>")
+                content = prefix + evidence + "\n\n" + marker + query
+            else:
+                content = evidence + "\n\n" + content
+            candidate = {**current, "content": content}
             available = limit - _message_cost((*fixed, candidate))
             if available >= 0:
                 return candidate, available

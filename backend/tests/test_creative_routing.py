@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from character.library import CharacterSettings
+from db.character_chat_history import fingerprint
 from db.database import SQLiteDB
 from inference.generation_request import RetrievalResult, build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
@@ -108,6 +109,41 @@ def long_story(branch):
     for _ in range(7):
         add("story", "窗格的纹理映在墙上。" * 80, "就这么等待。" * 35)
     return repo.snapshot("1", sid)
+
+
+@pytest.mark.parametrize(("earlier", "later", "question"), [
+    ("阿明把黄铜钥匙交给了青竹。", "青竹把黄铜钥匙交给了白鹭。", "黄铜钥匙在谁手里？"),
+    ("白鹭不知道铃铛的秘密。", "白鹭已经知道铃铛的秘密。", "白鹭知道铃铛的秘密吗？"),
+])
+def test_partial_summary_cannot_hide_later_event_in_same_segment(branch, earlier, later, question):
+    _, session = branch
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="好。")
+             for i, line in enumerate([earlier, later] + ["风吹过窗棂，外面有一个人影。" * 42] * 21)]
+    session["state"]["summaries"] = [{
+        "summary": earlier,
+        "sources": [{"turn_id": t["id"], "fingerprint": fingerprint(t)} for t in turns[:6]],
+        "evidence": [{"role": "user", "quote": earlier, "turn_id": "0"}],
+    }]
+    request = prepare_request(session, turns, question)
+    plan = build_generation_request(replace(request, context_window_tokens=8192, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    events = current.split("<dialogue_evidence", 1)[1].split("</dialogue_evidence>", 1)[0]
+    assert events.index(earlier) < events.index(later)
+    assert current.index("</conversation_reference>") < current.index("<dialogue_evidence") < current.index("<user_query>")
+    assert "_distance" not in current
+
+
+def test_compound_story_recall_reserves_each_latest_event_before_earlier_changes(branch):
+    _, session = branch
+    earlier = ["青竹收下了铜镜。", "小舟接过折扇。", "青竹收下了星盘。"]
+    latest = ["青竹把星盘交给了白鹭。", "小舟把折扇交给了秋阳。", "青竹把铜镜交给了云间。"]
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="好。")
+             for i, line in enumerate(earlier + latest + ["窗外传来风声。" * 72] * 16)]
+    request = prepare_request(session, turns, "铜镜在谁手里？折扇在谁手里？星盘在谁手里？")
+    plan = build_generation_request(replace(request, context_window_tokens=8192, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
+    assert [item["quote"] for item in json.loads(block)] == latest
 
 
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
