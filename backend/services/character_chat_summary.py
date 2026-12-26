@@ -207,7 +207,8 @@ _POSSESSION = re.compile(
     r"保管|持有|拿着|归谁|属于|所有者|主人|手里|手中|谁那[儿里]|归.{1,10}所有|"
     r"交给|交到|递给|转交|收下|接过|拿走|带走|归还|还给|丢失|遗失|抢走|放进|放在"
 )
-_KNOWLEDGE = re.compile(r"知道|知情|知晓|得知|听到|听见|听说|看见|目睹|告诉|告知|透露|坦白|保密|瞒着|获悉")
+_WITNESS = re.compile(r"看见|目睹|旁观")
+_KNOWLEDGE = re.compile(rf"知道|知情|知晓|得知|听到|听见|听说|{_WITNESS.pattern}|告诉|告知|透露|坦白|保密|瞒着|获悉")
 
 
 def _story_event_filter(query, terms):
@@ -216,7 +217,8 @@ def _story_event_filter(query, terms):
     if not re.search(r"谁|是否|有没有|吗|哪位|知不知道", query):
         return None
     # “你知道钥匙在谁手里吗” asks for the holder, not the listener's knowledge.
-    intent = re.sub(r"^(?:请问[，, ]*)?[你您](?:知不知道|知道|是否知道)", "", query.strip().casefold())
+    question = re.split(r"[？?]", query, maxsplit=1)[0]
+    intent = re.sub(r"^(?:请问[，, ]*)?[你您](?:知不知道|知道|是否知道)", "", question.strip().casefold())
     event = next((pattern for pattern in (_KNOWLEDGE, _POSSESSION) if pattern.search(intent)), None)
     if not event and _KNOWLEDGE.search(query):
         event = _KNOWLEDGE
@@ -224,6 +226,9 @@ def _story_event_filter(query, terms):
         return None
     topics = terms - {"是否", "有没有", "位置", "哪位", "那儿", "计划", "目前", "已经"}
     topics = {term for term in topics if term in intent and not event.search(term)}
+    if event is _KNOWLEDGE:
+        # “接过车票” and “车票交给” describe an action, not a compound object name.
+        topics = {term for term in topics if term != "回到" and not _POSSESSION.search(term)}
     if not topics:
         return None
     # A shared noun alone (钥匙) cannot establish which object changed hands (黄铜钥匙).
@@ -231,10 +236,15 @@ def _story_event_filter(query, terms):
     if names:
         topics = names
 
+    # Later hearsay does not establish who actually witnessed the event.
+    action_pattern = event
+    if _WITNESS.search(intent):
+        action_pattern = re.compile(rf"{_WITNESS.pattern}|当着[^，。！？]{{1,12}}的面")
+
     def relevant(text, visible=False):
         # A newer mention of the object alone says nothing about custody or knowledge.
         for line in re.findall(r"[^。！？.!?\n]+[。！？.!?]*", text):
-            action = event.search(line)
+            action = action_pattern.search(line)
             if not action or not any(term in line.casefold() for term in topics):
                 continue
             prefix = line[:action.start()]
