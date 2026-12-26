@@ -11,6 +11,7 @@ import { api, ApiRequestError } from '@/lib/api';
 import { ChatTranscript, creativeInputLabels } from '@/components/chat/ChatTranscript';
 import { CreativeSettings } from '@/components/chat/CreativeSettings';
 import { CreativeSummary } from '@/components/chat/CreativeSummary';
+import { CreativeBranchTree } from '@/components/chat/CreativeBranchTree';
 import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
 import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
@@ -630,6 +631,15 @@ function ChatWorkspace() {
     }
   }
 
+  function selectSession(id: string) {
+    void run(async () => {
+      if (!canLeaveCreation() || (!newSession && session?.id === id)) return;
+      cancelRestore();
+      await open(id, { expectedCharacter: characterId });
+      if (session?.id !== id) resetDraft();
+    });
+  }
+
   return <div className="mx-auto max-w-6xl space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold">角色聊天</h1>
@@ -668,14 +678,12 @@ function ChatWorkspace() {
           resetCreation();
           setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
+        {characterId && <CreativeBranchTree key={characterId} characterId={characterId}
+          activeId={newSession ? undefined : session?.id} disabled={busy} onOpen={selectSession}
+          refreshKey={sessions.map(item => item.id).join(',')} />}
         <nav aria-label="会话列表" className="space-y-2">
-          {sessions.map(item => <button key={item.id} disabled={busy} onClick={() => void run(async () => {
-            if (!canLeaveCreation()) return;
-            if (!newSession && session?.id === item.id) return;
-            cancelRestore();
-            await open(item.id);
-            if (session?.id !== item.id) resetDraft();
-          })} className={`w-full rounded-lg border p-3 text-left ${session?.id === item.id && !newSession ? 'bg-muted' : ''}`}>
+          {sessions.map(item => <button key={item.id} disabled={busy} onClick={() => selectSession(item.id)}
+            className={`w-full rounded-lg border p-3 text-left ${session?.id === item.id && !newSession ? 'bg-muted' : ''}`}>
             <span className="block">{item.title}</span>
             <span className="text-xs text-muted-foreground">{item.mode === 'branch' ? '假想分支' : item.mode === 'continuation' ? '延续关系' : '初识'} · 角色版本 {item.character_revision}</span>
           </button>)}

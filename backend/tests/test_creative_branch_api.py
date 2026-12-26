@@ -54,6 +54,48 @@ def creative_api(tmp_path):
         db.close_connection()
 
 
+def test_creative_tree_is_scoped_and_keeps_orphaned_branches(creative_api):
+    client, repo, character = creative_api
+    cid = character["id"]
+    url = f"/api/character-chats/creative-tree?character_id={cid}"
+
+    def fork(parent, **options):
+        turn = repo.commit_turn(parent, "start", "船已靠岸", "旅人下船。", "test")
+        return repo.create("1", cid, "同名", source_session_id=parent["id"], source_turn_id=turn["id"],
+                           source_revision=parent["revision"] + 1, **options)
+
+    other = repo.characters.create("1", CharacterSettings(name="旅人", persona="沉静", greeting="早"))
+    repo.create("1", other["id"], "同名", creative=CONFIG)
+    old_branch = fork(repo.create("1", cid, "普通会话"))
+    from_chat = fork(old_branch, creative=CONFIG)
+    root = repo.create("1", cid, "同名", creative=CONFIG)
+    child = fork(root)
+    grandchild = fork(child)
+    for i in range(101):
+        repo.create("1", cid, f"普通会话{i}")
+    assert root["id"] not in {row["id"] for row in repo.list("1", cid, limit=100)}
+
+    def tree():
+        response = client.get(url)
+        assert response.status_code == 200
+        return {node["id"]: node for node in response.json()["branches"]}
+
+    nodes = tree()
+    assert {key: row["origin"] for key, row in nodes.items()} == {
+        root["id"]: "root", child["id"]: "creative", grandchild["id"]: "creative", from_chat["id"]: "chat",
+    }
+    assert nodes[child["id"]] == dict(id=child["id"], title="同名", source_session_id=root["id"],
+                                      source_turn_id=child["source_turn_id"], origin="creative")
+    repo.delete_sessions("1", [{"id": child["id"], "revision": child["revision"] + 1}])
+    assert tree()[grandchild["id"]] == dict(id=grandchild["id"], title="同名", source_session_id=None,
+                                           source_turn_id=None, origin="missing")
+    assert repo.get("1", grandchild["id"])["baseline"]["history"][-1]["reply"] == "旅人下船。"
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+    assert tree() == {}
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "1", "auth_type": "api_key"}
+    assert client.get(url).status_code == 403
+
+
 def test_creative_settings_require_session_owner_and_current_revision(creative_api):
     client, _, character = creative_api
     root = "/api/character-chats"

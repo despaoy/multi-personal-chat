@@ -101,6 +101,9 @@ DB_PATH = _database_path_from_env()
 # ============================================
 class SQLiteDB:
     """SQLite数据库类 - 实现数据持久化"""
+
+    sql_dialect = "sqlite"
+
     def __init__(self, db_path: Path | str = DB_PATH):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)

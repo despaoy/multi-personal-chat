@@ -1623,6 +1623,40 @@ for (const reason of ['baseline', 'collision', 'unknown-kind']) test(`read-only 
   await click(h.renderer, '取消更新'); await unmount(h.renderer);
 });
 
+test('creative tree loads on demand, groups by parent, and ignores stale navigation data', async () => {
+  const pending = [];
+  const opened = [];
+  const { CreativeBranchTree } = loader({
+    getCreativeBranchTree: (id, signal) => new Promise((resolve, reject) => pending.push({ id, signal, resolve, reject })),
+  })('src/components/chat/CreativeBranchTree.tsx');
+  const tree = refreshKey => React.createElement(CreativeBranchTree, {
+    characterId: 'copy', refreshKey, activeId: 'child', disabled: false, onOpen: id => opened.push(id),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(tree('first')); });
+    assert.equal(pending.length, 0);
+    await act(async () => renderer.root.findByType('details').props.onToggle({ currentTarget: { open: true } }));
+    assert.equal(pending[0].id, 'copy');
+    await act(async () => renderer.update(tree('changed')));
+    assert.equal(pending[0].signal.aborted, true);
+    await act(async () => pending[1].reject(new Error('offline')));
+    assert.match(text(renderer.root), /分支加载失败/);
+    await click(renderer, '刷新分支');
+    await act(async () => pending[2].resolve({ branches: [
+      { id: 'child', title: '北线', origin: 'creative', source_session_id: 'parent' },
+      { id: 'other', title: '山庄', origin: 'chat' },
+      { id: 'parent', title: '渡口', origin: 'missing' },
+      { id: 'loop', title: '故城', origin: 'creative', source_session_id: 'loop' },
+    ] }));
+    await act(async () => pending[0].resolve({ branches: [] }));
+    assert.match(text(renderer.root), /山庄从非创作会话分出渡口来源不可用↳ 北线当前故城/);
+    assert.equal(button(renderer, '北线').props['aria-current'], 'page');
+    await click(renderer, '渡口');
+    assert.deepEqual(opened, ['parent']);
+  } finally { if (renderer) await unmount(renderer); }
+});
+
 test('conflict-free plan requests final preview with explicit empty choices', async () => {
   const value = basePlan(); value.source_merge = { status: 'ready', reason: null, conflicts: [], actions: [{ id: 'a', action: 'keep_local_modification' }], merged_sources: [doc('a')] };
   const h = await panel(harness({ getCharacterSourceUpdate: async () => value }));

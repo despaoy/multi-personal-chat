@@ -2719,6 +2719,8 @@ class SyncPgAdapter:
     确保与现有同步代码（如 SQLite Database 类）兼容。
     """
 
+    sql_dialect = "postgres"
+
     def __init__(
         self,
         pg: PgDatabase,

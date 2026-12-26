@@ -433,6 +433,14 @@ export interface SaveDialoguesRequest {
   scene_stats?: Record<string, number>;
 }
 
+export interface CreativeBranchNode {
+  id: string;
+  title: string;
+  source_session_id: string | null;
+  source_turn_id: string | null;
+  origin: 'root' | 'creative' | 'chat' | 'missing';
+}
+
 /** 角色长期记忆隔离范围（与后端 UserScope 一致） */
 export interface CharacterMemoryScope {
   platform: string;
@@ -520,6 +528,11 @@ class ApiClient {
   listCharacterChats(characterId?: string, offset = 0) {
     const query = characterId ? `&character_id=${encodeURIComponent(characterId)}` : '';
     return this.request<{ sessions: CharacterChatSummary[] }>(`/character-chats?limit=100&offset=${offset}${query}`);
+  }
+
+  getCreativeBranchTree(characterId: string, signal?: AbortSignal) {
+    const query = new URLSearchParams({ character_id: characterId });
+    return this.request<{ branches: CreativeBranchNode[] }>(`/character-chats/creative-tree?${query}`, { signal });
   }
 
   getLibraryCharacter(id: string) {

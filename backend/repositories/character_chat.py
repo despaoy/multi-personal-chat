@@ -116,6 +116,27 @@ class CharacterChatRepository:
             {"owner": owner, "character": character_id, "limit": limit, "offset": offset},
         )
 
+    def creative_tree(self, owner, character_id):
+        """Resolve parents outside the recent-session page without loading snapshots."""
+        marker = {
+            "sqlite": "json_type({alias}.state_json, '$.creative') = 'object'",
+            "postgres": "json_typeof(CAST({alias}.state_json AS JSON) -> 'creative') = 'object'",
+        }[self.database.sql_dialect]
+        rows = self.database.execute_sql(
+            "SELECT s.id,s.title,s.source_session_id,s.source_turn_id, "
+            "CASE WHEN s.source_session_id IS NULL THEN 'root' WHEN p.id IS NULL THEN 'missing' "
+            f"WHEN {marker.format(alias='p')} THEN 'creative' ELSE 'chat' END AS origin "
+            "FROM character_chat_sessions s LEFT JOIN character_chat_sessions p "
+            "ON p.id=s.source_session_id AND p.owner_user_id=s.owner_user_id AND p.character_id=s.character_id "
+            "WHERE s.owner_user_id=:owner AND s.character_id=:character AND s.mode='branch' "
+            f"AND {marker.format(alias='s')} ORDER BY s.updated_at DESC,s.id",
+            {"owner": owner, "character": character_id},
+        )
+        for row in rows:
+            if row["origin"] != "creative":
+                row["source_session_id"] = row["source_turn_id"] = None
+        return rows
+
     def turns(self, owner, session_id):
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)

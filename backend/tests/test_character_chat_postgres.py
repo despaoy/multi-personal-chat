@@ -433,6 +433,21 @@ def test_postgres_concurrent_generation_claim_has_one_winner(database):
     assert repo.commit_turn(current, "fresh", "继续聊天", "好", "test", generation_token=fresh)["active"] == 1
 
 
+def test_postgres_creative_tree(database):
+    repo = CharacterChatRepository(database)
+    owner = uuid.uuid4().hex
+    char = repo.characters.create(owner, CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+    config = dict(mode="novel", sources="off", temperature=0.8, settings=[])
+    parent = repo.create(owner, char["id"], "根", creative=config)
+    turn = repo.commit_turn(parent, "request", "去海边", "好", "test")
+    child = repo.create(owner, char["id"], "分支", source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=turn["id"])
+    nodes = {node["id"]: node for node in repo.creative_tree(owner, char["id"])}
+    assert nodes[parent["id"]]["origin"] == "root"
+    assert nodes[child["id"]]["origin"] == "creative"
+    assert nodes[child["id"]]["source_turn_id"] == turn["id"]
+
+
 def test_postgres_memory_rewind_branch_and_atomic_delete(database):
     repo = CharacterChatRepository(database)
     char = repo.characters.create("branch-owner", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))

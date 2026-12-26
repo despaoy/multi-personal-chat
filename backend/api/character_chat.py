@@ -235,6 +235,15 @@ def list_sessions(
     return {"sessions": repo.list(owner, character_id, limit, offset)}
 
 
+@router.get("/creative-tree")
+def creative_tree(
+    character_id: Annotated[str, Query(min_length=1, max_length=100)],
+    owner=Depends(account),
+    repo=Depends(repository),
+):
+    return {"branches": repo.creative_tree(owner, character_id)}
+
+
 @router.post("", status_code=201)
 def create_session(body: CreateSession, owner=Depends(account), repo=Depends(repository)):
     conflict_detail = None
