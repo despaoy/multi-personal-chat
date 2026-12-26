@@ -38,7 +38,10 @@ class CreativeTask:
 
     def instructions(self):
         if self.kind == "source":
-            return "\n本轮只查证原作。创作设定和分支剧情不能作为原作依据。"
+            return (
+                "\n本轮默认查原作，包括追问原句和上下句。只从本轮检索原文取证，找不到就说明选段无法确认，不用创作对白代答。"
+                "分支剧情和作者指令只用于理解指代，或在明确要求对照时单独说明改写内容。"
+            )
         if self.kind == "discussion":
             return "\n本轮与作者在戏外讨论写法，直接分析和提出选择，不续写正文。讨论中的可能性尚未发生。"
         mode = _CREATIVE_MODES[self.mode]
