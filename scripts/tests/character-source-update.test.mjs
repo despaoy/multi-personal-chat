@@ -997,13 +997,14 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
   const requests = [];
   let revision = 1;
   let conflict = false;
+  let turnId = 'turn';
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
     listCharacterChats: async () => ({ sessions: [session] }),
     getCharacterChat: async () => ({ session: { ...session, revision },
-      turns: [{ id: 'turn', message: '你好', reply: '好久不见' }],
+      turns: [{ id: turnId, message: '你好', reply: '好久不见' }],
       creative_summary: { status: 'ready', pending_turns: 1 } }),
     summarizeCreativeChat: () => held,
     createCharacterChat: async body => {
@@ -1039,6 +1040,8 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
     revision++;
     await act(async () => { rejectSummary(new ErrorClass(409)); });
+    await click(renderer, '刷新会话');
+    assert.equal(renderer.root.findByProps({ id: 'chat-hypothesis' }).props.value, '假如没有下雨');
     conflict = true;
     await submit('保存并进入分支');
     assert.equal(requests[3].source_revision, 1);
@@ -1053,6 +1056,9 @@ test('lost creation receipts reuse the request until a new chat or branch is sta
     await startBranch();
     await submit('保存并进入分支');
     assert.notEqual(requests[6].request_id, requests[5].request_id);
+    turnId = 'replacement';
+    await click(renderer, '刷新会话');
+    assert.equal(renderer.root.findAllByProps({ id: 'chat-hypothesis' }).length, 0);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;

@@ -55,6 +55,11 @@ function describeRelationshipDimensions(dimensions?: CharacterChatRelationshipDi
   return `交流语气：${tone}。聊天中的话题推进：${initiative}。`;
 }
 
+function hasTurn(snapshot: CharacterChatSnapshot, turnId: string) {
+  return snapshot.turns.some(turn => turn.id === turnId)
+    || snapshot.session.baseline.history.some(turn => turn.id === turnId);
+}
+
 function focusTurn(turnId: string) {
   const element = document.getElementById(`turn-${turnId}`);
   if (!element) return;
@@ -255,9 +260,10 @@ function ChatWorkspace() {
     setDimensionDraft({});
   }, []);
 
-  const open = useCallback(async (id: string, { expectedCharacter, signal, previous }: {
+  const open = useCallback(async (id: string, { expectedCharacter, signal, previous, branchPoint }: {
     expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
+    branchPoint?: string;
   } = {}) => {
     const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
       if (!signal?.aborted && error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
@@ -274,14 +280,16 @@ function ChatWorkspace() {
     setSourceExcerpt(undefined);
     setMemoryDraft('');
     setMemoryEditing(undefined);
-    resetCreation();
+    if (!branchPoint || !hasTurn(response, branchPoint)) {
+      resetCreation();
+      setBranchTurn(undefined);
+    }
     setCreation(undefined);
     setCreativeDraft(undefined);
     setReplyDraft(undefined);
     setSource('');
     setNewSession(false);
     setUnopenedSession(undefined);
-    setBranchTurn(undefined);
     return response;
   }, [applySnapshot, dismissMissing, reconcileDraft, resetCreation, resetRelationshipDraft]);
 
@@ -662,7 +670,7 @@ function ChatWorkspace() {
       const parent = await open(branch.source_session_id);
       resetDraft();
       if (branch.source_turn_id) {
-        if ([...parent.turns, ...parent.session.baseline.history].some(turn => turn.id === branch.source_turn_id)) {
+        if (hasTurn(parent, branch.source_turn_id)) {
           setBranchOrigin(branch.source_turn_id);
         } else {
           setError('来源消息已撤回或被替换，已打开来源会话。');
@@ -915,7 +923,10 @@ function ChatWorkspace() {
             <h2 className="text-lg font-medium">{session.title}</h2>
             <p className="text-sm text-muted-foreground">{session.network_policy === 'local_only' ? '仅使用本地模型 · 未配置本地辅助模型时，记忆、关系和摘要需手动管理' : '允许使用已配置的云端模型'}</p>
             {turns.length > 0 && <Button disabled={busy} variant="outline" onClick={() => messageInput.current?.focus()}>跳到输入框</Button>}
-            <Button disabled={busy} variant="outline" onClick={() => void run(async () => { await open(session.id); await refreshSessions(characterId); })}>刷新会话</Button>
+            <Button disabled={busy} variant="outline" onClick={() => void run(async () => {
+              await open(session.id, { branchPoint: branchTurn });
+              await refreshSessions(characterId);
+            })}>刷新会话</Button>
             {session.mode === 'branch' && session.source_turn_id && <Button disabled={busy} variant="outline"
               onClick={() => { if (session.source_turn_id) focusTurn(session.source_turn_id); }}>查看分支起点</Button>}
             {session.mode === 'branch' && session.source_session_id && <Button disabled={busy} variant="outline"
