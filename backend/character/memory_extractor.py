@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -423,12 +423,17 @@ def memory_write_allowed(message: str) -> bool:
     该门禁同时供规则提取器和后台 LLM 使用，保证两条路径遵守同一套
     用户拒绝与敏感信息策略。敏感消息不发送给记忆 LLM。
     """
+    return memory_write_restriction(message) is None
+
+
+def memory_write_restriction(message: str) -> Literal["restricted", "sensitive"] | None:
+    """区分用户限制和单条内容敏感，二者都禁止写入。"""
     from character.memory_authorization import explicit_memory_read_only
 
-    if explicit_memory_read_only(message or ""):
-        return False
     text = (message or "").strip()
-    return bool(text and not _MEMORY_OPTOUT_PATTERN.search(text) and not _SENSITIVE_PATTERN.search(text))
+    if not text or explicit_memory_read_only(message) or _MEMORY_OPTOUT_PATTERN.search(text):
+        return "restricted"
+    return "sensitive" if _SENSITIVE_PATTERN.search(text) else None
 
 
 def memory_evidence_allowed(evidence: str) -> bool:

@@ -3,7 +3,7 @@
 import re
 from itertools import pairwise
 
-from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
+from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
 from inference.creative_task import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -271,8 +271,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     rows = []
     omitted = {}
     for turn, allowed, compacted, index in reversed(indexed):
-        if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
+        if not allowed:
             break
+        restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
+        if "restricted" in restrictions:
+            break
+        # Skip both sides without joining adjacent evidence across the gap.
+        if "sensitive" in restrictions:
+            continue
         if index >= (folded if compacted else primary):
             if event and any(plot_line(turn, role) and event(turn[key], visible=True)
                              for role, key in (("user", "message"), ("assistant", "reply"))):

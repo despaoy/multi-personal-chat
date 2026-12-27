@@ -52,7 +52,7 @@ async def replay(session, rows, *, vectors=False):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("name", "baseline"), [
-    ("island", 30), ("journey", 21), ("daily", 20), ("mystery", 21), ("studio", 43),
+    ("island", 30), ("journey", 26), ("daily", 20), ("mystery", 21), ("studio", 43),
 ])
 async def test_story_retrieval(tmp_path, name, baseline):
     db = SQLiteDB(tmp_path / "story.db")
@@ -81,13 +81,14 @@ async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
     fact = "老医师退休后把药堂交给了长女。"
     rows = [
         ("story", "旧版内容。", "好。"),
-        ("story", "不要记住这件事。", "好。"),
+        ("story", "不要记住这件事。", "这条也含口令。"),
         ("author", "被丢弃的提议。", fact),
+        ("story", "这一轮也不能发送。", "这里有一条口令。"),
         ("story", "墙上的挂钟停了。", "好。"),
     ]
     indexed = [(dict(session_id="s", position=i, input_kind=k, message=m, reply=r), True, False, i)
                for i, (k, m, r) in enumerate(rows)]
-    assert not story_candidates(question, indexed, 4, 0, {}, limit=16)
+    assert not story_candidates(question, indexed, len(rows), 0, {}, limit=16)
 
     class LocalVectors:
         def embed_texts(self, texts):
@@ -95,7 +96,7 @@ async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
             return np.array([[1, 0] if t in (question, fact) else [0, 1] for t in texts])
 
     monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
-    hits = story_candidates(question, indexed, 4, 0, {}, limit=48, semantic=True)
+    hits = story_candidates(question, indexed, len(rows), 0, {}, limit=48, semantic=True)
     assert await select_story(question, hits, None, 8192, True) == [{"role": "assistant", "quote": fact}]
 
     async def check(*, messages, **kwargs):
