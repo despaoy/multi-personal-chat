@@ -124,7 +124,7 @@ async def test_small_roleplay_pool_checks_knowledge_before_returning_quotes(vect
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "夜子"
         calls.append([item["quote"] for item in body["candidates"]])
-        return '["全部","转述",2]' if informed else '["不知"]'
+        return '["全部",["转述",2]]' if informed else '["不知"]'
 
     result = await select_story(question, hits, generate, 8192, vectors, character="夜子")
     assert calls == [[line["quote"] for line in lines]]
@@ -156,7 +156,7 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     async def generate(*, messages, **kwargs):
         pool = json.loads(messages[-1]["content"])["candidates"]
         assert [item["quote"] for item in pool] == [call, hearing]
-        return '["部分","转述",1,"明早六点"]'
+        return '["部分",["转述",1,"明早六点"]]'
 
     reviewed = set()
     result = await select_story(question, hits, generate, 8192, True, character="夜子", reviewed=reviewed)
@@ -252,7 +252,7 @@ async def test_branch_answer_context(tmp_path, line, premise, question, scope, m
             data = json.loads(messages[-1]["content"])
             assert premise in data["branch_hypothesis"]
             candidate = next(item for item in data["candidates"] if item["quote"] == line)
-            return json.dumps([scope] if fact == "-" else [scope, method, candidate["id"], fact])
+            return json.dumps([scope] if fact == "-" else [scope, [method, candidate["id"], fact]])
 
         result = await generate_character_response(request, generate)
         content = "\n".join(m["content"] for m in result.plan.messages)
@@ -261,5 +261,37 @@ async def test_branch_answer_context(tmp_path, line, premise, question, scope, m
             assert f'"获知方式": "{method}"' in content
         assert fact == "-" or fact in content
         assert other == "-" or other not in content
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope", cases("mixed"))
+async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b, hidden, scope):
+    """Check projection independently of model quality, including reversed reader order."""
+    db = SQLiteDB(tmp_path / "mixed.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("1", CharacterSettings(name="夜子", persona="沉着", greeting="你好。"))
+        session = repo.create("1", char["id"], "往事", creative=dict(
+            mode="roleplay", sources="explicit", temperature=0.8, settings=[],
+        ))
+        other = "亲历" if method == "转述" else "转述"
+        turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
+                 for i, line in enumerate((early, "雨停了。", late))]
+        request = prepare_request(session, turns, question, complete_path=True)
+
+        async def generate(*, messages, stream=True, **kwargs):
+            if stream:
+                return "嗯。"
+            data = json.loads(messages[-1]["content"])
+            ids = {item["quote"]: item["id"] for item in data["candidates"]}
+            return json.dumps([scope, [other, ids[late], b], [method, ids[early], a]], ensure_ascii=False)
+
+        result = await generate_character_response(request, generate)
+        text = "\n".join(m["content"] for m in result.plan.messages)
+        block = text.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
+        assert [(q["quote"], q["获知方式"]) for q in json.loads(block)] == [(a, method), (b, other)]
+        assert hidden == "-" or hidden not in text
     finally:
         db.close_connection()

@@ -21,9 +21,9 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。以问题所指时点为界。选此前最后传到本人的版本，已收到的更正取代旧说法，之后才收到的更正不算。只输出一个 JSON 数组。
-按问题逐项判断知情范围（全部或部分），再判断获知方式（亲眼所见、亲手所做为亲历，别人告知为转述）。追踪多次传话是否已到本人，不能把答应转告当成已告知。
-返回 [知情范围,获知方式,候选编号,原文短摘]。只复制 quote 中直接作答的最短连续原文，保留条件和否定，禁止拼接、改写或补成整句。例如问人名就只摘姓名，如 ["部分","转述",2,"小林"]。
-仅当问题全部可答且整句均可见时才能省略摘录，如 ["全部","亲历",2] 或 ["全部","转述",1,3]，最多 {MAX_RECOVERED_QUOTES} 个编号。
+先判断所问各项是否都知道。每个已知事实单独标明获知方式：亲眼所见、亲手所做为亲历，别人告知为转述。追踪传话是否到本人。
+返回 [知情范围,[获知方式,编号,短摘],...]，最多 {MAX_RECOVERED_QUOTES} 条。如 ["全部",["亲历",1,"南门"],["转述",3,"午后"]]。有未获知的项时只列已知项，如 ["部分",["转述",2,"小林"]]。
+只复制对应 quote 中直接作答的最短连续原文，保留条件和否定，不改写。全部可答且整句均可见时可省略短摘。
 明确未获知用 ["不知"]，是否收到无法确认用 ["不明"]。仅当无需剧情事实、可自由创作时返回 []。不可单独返回编号。"""
 
 
@@ -80,33 +80,44 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  branch_hypothesis=branch_hypothesis)
 
 
+def _known_facts(scope, facts, candidates):
+    if scope in ("不知", "不明") and not facts:
+        return [{"知情范围": scope}]
+    if scope not in ("全部", "部分") or not 1 <= len(facts) <= MAX_RECOVERED_QUOTES:
+        raise ValueError("Invalid knowledge scope")
+
+    selected = {}
+    for fact in facts:
+        if not isinstance(fact, list) or len(fact) not in (2, 3):
+            raise ValueError("Invalid story fact")
+        method, i, *excerpt = fact
+        if method not in ("亲历", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
+            raise ValueError("Invalid fact source")
+        candidate = candidates[i - 1]
+        original = candidate["quote"]
+        if not excerpt and scope == "部分":
+            raise ValueError("Partial knowledge requires an excerpt")
+        span = excerpt[0] if excerpt else original
+        if not isinstance(span, str) or not span.strip() or span not in original:
+            raise ValueError("Invalid story excerpt")
+        key = (i, original.index(span))
+        if key in selected:
+            raise ValueError("Duplicate story fact")
+        selected[key] = {**candidate, "quote": span, "知情范围": scope, "获知方式": method}
+    return [selected[key] for key in sorted(selected)]
+
+
 def _selected(items, candidates, character):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
-    perspective = {}
     if character:
-        scope, *items = items
-        if scope in ("不知", "不明") and not items:
-            return [{"知情范围": scope}]
-        if scope not in ("全部", "部分") or len(items) < 2 or items[0] not in ("亲历", "转述"):
-            raise ValueError("Invalid character perspective")
-        method, *items = items
-        perspective = {"知情范围": scope, "获知方式": method}
-        if len(items) == 2 and isinstance(items[1], str):
-            i, span = items
-            if (type(i) is int and 1 <= i <= len(candidates)
-                    and span.strip() and span in candidates[i - 1]["quote"]):
-                return [{**candidates[i - 1], "quote": span, **perspective}]
-            raise ValueError("Invalid story excerpt")
-        if scope == "部分":
-            raise ValueError("Partial knowledge requires an excerpt")
+        return _known_facts(items[0], items[1:], candidates)
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")
-    quotes = [candidates[i - 1] for i in sorted(items)]
-    return [{**q, **perspective} for q in quotes] if perspective else quotes
+    return [candidates[i - 1] for i in sorted(items)]
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis=""):
@@ -125,7 +136,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         {"role": "system", "content": instruction},
         {"role": "user", "content": json.dumps(body, ensure_ascii=False)},
     ]
-    max_tokens = 32
+    max_tokens = 32 * MAX_RECOVERED_QUOTES if character else 32
     try:
         if not ReviewContextBudget(window).fits(messages, max_tokens):
             raise ValueError("Story selection exceeds the context budget")
