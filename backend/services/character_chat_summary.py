@@ -95,7 +95,8 @@ def _folded_quotes(folded_sources):
                 yield {"turn_id": turn_id, "role": role, "quote": quote}
 
 
-def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None, stages=None):
+def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None, stages=None,
+                         creative=False):
     """Keep original quotes useful for this turn and keep provenance IDs server-side."""
     if not summaries:
         return []
@@ -122,9 +123,14 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
                     evidence.append(item)
                     seen.add(key)
         order = sorted(range(len(evidence)), key=lambda index: relevance(evidence[index]), reverse=True)
+        chosen = [evidence[i] for i in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT])]
+        if creative:
+            # The writer can cite events out of order. Sources follow the active story path.
+            positions = {src["turn_id"]: i for i, src in enumerate(summary.get("sources", ()))}
+            if all(item.get("turn_id") in positions for item in chosen):
+                chosen.sort(key=lambda item: (positions[item["turn_id"]], item["role"] == "assistant"))
         quotes = []
-        for index in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT]):
-            item = evidence[index]
+        for item in chosen:
             quote = {"role": item["role"], "quote": item["quote"]}
             if stages and item.get("turn_id") in stages:
                 quote["阶段"] = stages[item["turn_id"]]

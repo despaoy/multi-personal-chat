@@ -746,6 +746,23 @@ def test_summary_prompt_keeps_relevant_quotes_without_storage_metadata():
     assert len(stored["evidence"]) == 4
 
 
+@pytest.mark.parametrize("earlier,later,known", [
+    ("b", "a", True), ("b", "b", True), ("b", "unknown", False),
+])
+def test_creative_quotes_follow_known_story_order(earlier, later, known):
+    before = {"role": "user", "quote": "夜子还不知道去向。"}
+    after = {"role": "assistant", "quote": "白鹭把去向告诉了夜子。"}
+    segment = {
+        "summary": "夜子得知去向。",
+        "sources": [{"turn_id": "b"}, {"turn_id": "a"}],
+        "evidence": [dict(after, turn_id=later), dict(before, turn_id=earlier)],
+    }
+    question = "夜子知道去向吗？"
+    evidence = summaries_for_prompt([segment], question, creative=True)[0]["evidence"]
+    assert evidence == ([before, after] if known else [after, before])
+    assert summaries_for_prompt([segment], question)[0]["evidence"] == [after, before]
+
+
 def test_two_summary_segments_restore_only_the_retained_checkpoint(conversation):
     db, repo, original, _ = conversation
     session = repo.create("1", original["character_id"], "跨段回退")
