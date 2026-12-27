@@ -104,7 +104,7 @@ async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
         assert [item["quote"] for item in pool] == [fact]
         return '["不明"]'
 
-    assert await select_story(question, hits, check, 8192, True, character="妃") == [{"知情范围": "不明"}]
+    assert await select_story(question, hits, check, 8192, True, character="妃") == [{"知情范围": "不明", "事实状态": "未知"}]
 
 
 @pytest.mark.asyncio
@@ -124,11 +124,13 @@ async def test_small_roleplay_pool_checks_knowledge_before_returning_quotes(vect
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "夜子"
         calls.append([item["quote"] for item in body["candidates"]])
-        return '["全部",["转述",2]]' if informed else '["不知"]'
+        return '["全部",["转述","成立",2]]' if informed else '["不知"]'
 
     result = await select_story(question, hits, generate, 8192, vectors, character="夜子")
     assert calls == [[line["quote"] for line in lines]]
-    assert result == ([{**report, "知情范围": "全部", "获知方式": "转述"}] if informed else [{"知情范围": "不知"}])
+    expected = ({**report, "知情范围": "全部", "获知方式": "转述", "事实状态": "成立"} if informed
+                else {"知情范围": "不知", "事实状态": "未知"})
+    assert result == [expected]
     assert await select_story(question, hits, None, 8192, vectors) == (lines if vectors else None)
 
 
@@ -156,12 +158,12 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     async def generate(*, messages, **kwargs):
         pool = json.loads(messages[-1]["content"])["candidates"]
         assert [item["quote"] for item in pool] == [call, hearing]
-        return '["部分",["转述",1,"明早六点"]]'
+        return '["部分",["转述","成立",1,"明早六点"]]'
 
     reviewed = set()
     result = await select_story(question, hits, generate, 8192, True, character="夜子", reviewed=reviewed)
     assert reviewed == {(1, "user", 0), (1, "assistant", 0)}
-    assert result == [{"role": "user", "quote": "明早六点", "知情范围": "部分", "获知方式": "转述"}]
+    assert result == [{"role": "user", "quote": "明早六点", "知情范围": "部分", "获知方式": "转述", "事实状态": "成立"}]
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
 
@@ -224,16 +226,20 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
         assert end not in {item["quote"] for _, item in hits}
 
 
+def _answer_cases():
+    for name in ("perspective", "knowledge", "grounding"):
+        for i, row in enumerate(cases(name), 1):
+            if name == "grounding":
+                row.insert(1, None)
+            yield pytest.param(*row, "未知" if row[5] == "-" else "成立", id=f"{name}-{i}")
+    for i, (line, question, status, fact) in enumerate(cases("polarity"), 1):
+        scope, method = ("不明", "未知") if status == "未知" else ("全部", "亲历")
+        yield pytest.param(line, None, question, scope, method, fact, "-", status, id=f"polarity-{i}")
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("line", "premise", "question", "scope", "method", "fact", "other"),
-    [pytest.param(*row, id=f"{name}-{i}") for name in ("perspective", "knowledge")
-     for i, row in enumerate(cases(name), 1)] + [
-        pytest.param(line, None, *expected, id=f"grounding-{i}")
-        for i, (line, *expected) in enumerate(cases("grounding"), 1)
-    ],
-)
-async def test_roleplay_answer_context(tmp_path, line, premise, question, scope, method, fact, other):
+@pytest.mark.parametrize("line,premise,question,scope,method,fact,other,status", list(_answer_cases()))
+async def test_roleplay_answer_context(tmp_path, line, premise, question, scope, method, fact, other, status):
     """Replay a correct reader decision and inspect what actually reaches the speaking role."""
     db = SQLiteDB(tmp_path / "perspective.db")
     try:
@@ -257,11 +263,12 @@ async def test_roleplay_answer_context(tmp_path, line, premise, question, scope,
             if premise:
                 assert premise in data["branch_hypothesis"]
             candidate = next(item for item in data["candidates"] if item["quote"] == line)
-            return json.dumps([scope] if fact == "-" else [scope, [method, candidate["id"], fact]])
+            return json.dumps([scope] if fact == "-" else [scope, [method, status, candidate["id"], fact]])
 
         result = await generate_character_response(request, generate)
         content = "\n".join(m["content"] for m in result.plan.messages)
         assert f'"知情范围": "{scope}"' in content
+        assert f'"事实状态": "{status}"' in content
         if method != "未知":
             assert f'"获知方式": "{method}"' in content
         assert fact == "-" or fact in content
@@ -301,7 +308,7 @@ async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b
                 return "嗯。"
             data = json.loads(messages[-1]["content"])
             ids = {item["quote"]: item["id"] for item in data["candidates"]}
-            return json.dumps([scope, [other, ids[late], b], [method, ids[early], a]], ensure_ascii=False)
+            return json.dumps([scope, [other, "成立", ids[late], b], [method, "成立", ids[early], a]], ensure_ascii=False)
 
         result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
         text = "\n".join(m["content"] for m in result.plan.messages)

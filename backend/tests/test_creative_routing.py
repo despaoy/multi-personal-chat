@@ -678,7 +678,7 @@ async def test_full_roleplay_projects_knowledge_before_answer(long_story, label)
         if not stream:
             body = json.loads(messages[-1]["content"])
             assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
-            return {"部分": '["部分",["转述",1,"星河剧院"]]', "转述": '["全部",["转述",1]]', "不知": '["不知"]', "续写": '[]'}[label]
+            return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1]]', "不知": '["不知"]', "续写": '[]'}[label]
         text = "".join(m["content"] for m in messages)
         assert "蓝伞" in text
         assert ("西门" in text) == (label == "续写")
@@ -712,7 +712,7 @@ async def test_hidden_story_detail_cannot_return_through_summary_or_history(long
         if not stream:
             entries = json.loads(messages[-1]["content"])["candidates"]
             i = next(e["id"] for e in entries if secret in e["quote"])
-            return json.dumps([label, ["转述", i, "六点"]] if label == "部分" else [label])
+            return json.dumps([label, ["转述", "成立", i, "六点"]] if label == "部分" else [label])
         text = "".join(m["content"] for m in messages)
         assert secret not in text
         assert ("六点" in text) == (label == "部分")
@@ -737,7 +737,7 @@ async def test_roleplay_keeps_the_disclosure_even_without_word_overlap(long_stor
         if not stream:
             items = json.loads(messages[-1]["content"])["candidates"]
             assert [q["quote"] for q in items] == [turns[0]["message"], turns[0]["reply"]]
-            return '["全部",["转述",2]]'
+            return '["全部",["转述","成立",2]]'
         text = "".join(m["content"] for m in messages)
         assert "红披风" in text and "道歉" not in text
         return "你发短信说选了红披风。"
@@ -764,7 +764,7 @@ async def test_roleplay_correction_across_history_cut(long_story, window, inform
         if not stream:
             pool = json.loads(messages[-1]["content"])["candidates"]
             assert [q["quote"] for q in pool] == [old, new]
-            return json.dumps(["全部", ["转述", 2 if informed else 1]])
+            return json.dumps(["全部", ["转述", "成立", 2 if informed else 1]])
         content = "".join(m["content"] for m in messages)
         assert ("南门" in content) == informed
         assert ("北门" in content) != informed
@@ -793,7 +793,7 @@ async def test_root_opening_informs_perspective_before_history_is_filtered(branc
             data = json.loads(messages[-1]["content"])
             assert premise in data["branch_hypothesis"]
             assert "白鹭" in data["candidates"][0]["quote"]
-            return '["全部",["亲历",1]]' if present else '["不知"]'
+            return '["全部",["亲历","成立",1]]' if present else '["不知"]'
         assert ("白鹭" in str(messages)) == present
         return "好。"
 
@@ -828,7 +828,7 @@ async def test_sibling_branches_review_their_own_disclosure(branch, padding):
                 assert "【剧情阶段2】" + premise in data["branch_hypothesis"]
                 assert data["candidates"][0]["阶段"] == "剧情阶段1"
                 assert data["candidates"][0]["quote"] == handoff
-                return '["全部",["转述",1]]' if informed else '["不知"]'
+                return '["全部",["转述","成立",1]]' if informed else '["不知"]'
             assert (handoff in str(messages)) == bool(informed)
             return "好。"
 
@@ -867,8 +867,8 @@ def test_known_story_excerpt_must_match_its_cited_line(label):
 
     candidate = {"role": "assistant", "quote": "阿洛说周六加演《桃花渡》。", "阶段": "剧情阶段2"}
     span = "周六加演《桃花渡》"
-    assert _selected(["全部", [label, 1, span]], [candidate], "妃") == [
-        {**candidate, "quote": span, "知情范围": "全部", "获知方式": label}
+    assert _selected(["全部", [label, "成立", 1, span]], [candidate], "妃") == [
+        {**candidate, "quote": span, "知情范围": "全部", "获知方式": label, "事实状态": "成立"}
     ]
 
 
@@ -886,7 +886,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "妃"
         assert [item["quote"] for item in body["candidates"]] == lines
-        return '["全部",["转述",2]]'
+        return '["全部",["转述","成立",2]]'
 
     result = await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
     current = result.plan.messages[-1]["content"]
@@ -895,13 +895,28 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
     assert [(q["quote"], q["获知方式"]) for q in json.loads(block)] == [(lines[1], "转述")]
 
 
+def test_inconclusive_evidence_is_checked_but_never_shown():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "夜子答应送信。"}, {"quote": "夜子收到了邮票。"}]
+    promise = ["亲历", "不明", 1, "答应送信"]
+    received = ["亲历", "成立", 2, "收到了邮票"]
+    for scope in ("部分", "不知", "不明"):
+        assert _selected([scope, promise], lines, "夜子") == [{"知情范围": "不明", "事实状态": "未知"}]
+    assert _selected(["部分", promise, received], lines, "夜子") == [
+        {"quote": "收到了邮票", "知情范围": "部分", "获知方式": "亲历", "事实状态": "成立"}
+    ]
+
+
 @pytest.mark.parametrize("decision", [
-    '["全部",["亲历",1],["转述",1]]', '["部分",["亲历",1,"在场"],["转述",1]]',
-    '["全部",["亲历",1],["转述",2]]', '["全部",["亲历",1],["转述",1],["亲历",1],["转述",1]]',
-    '["部分",["转述",1,1]]', '["部分",["猜测",1,"在场"]]', '["不知","亲历",1]', '["全部",1]',
-    '["全部",["亲历",1,"编造的细节"]]', '["全部",["转述",2,"我在场。"]]',
-    '[1]', '["全部",["亲历",true]]', '["猜测",1]', '["不明",1]', '["全部",["转述",1,1]]', '["部分",["转述",1,"伪造"]]',
-    '["部分",["转述",1,""]]', '["部分",["转述",1]]', '["部分",["转述",1,"在场","原因"]]', '["部分",["转述",2,"在场"]]',
+    '["部分",["亲历","不明",1,"捏造"]]', '["全部",["亲历","不明",1,"在场"]]',
+    '["全部",["亲历","未知",1,"在场"]]', '["部分",["转述","猜测",1,"在场"]]', '["不明",["亲历","否定",1]]',
+    '["全部",["亲历","成立",1],["转述","成立",1]]', '["部分",["亲历","成立",1,"在场"],["转述","成立",1]]',
+    '["全部",["亲历","成立",1],["转述","成立",2]]', '["全部",["亲历","成立",1],["转述","成立",1],["亲历","成立",1],["转述","成立",1]]',
+    '["部分",["转述","成立",1,1]]', '["部分",["猜测","成立",1,"在场"]]', '["不知","亲历",1]', '["全部",1]',
+    '["全部",["亲历","成立",1,"编造的细节"]]', '["全部",["转述","成立",2,"我在场。"]]',
+    '[1]', '["全部",["亲历","成立",true]]', '["猜测","成立",1]', '["不明",1]', '["全部",["转述","成立",1,1]]', '["部分",["转述","成立",1,"伪造"]]',
+    '["部分",["转述","成立",1,""]]', '["部分",["转述","成立",1]]', '["部分",["转述","成立",1,"在场","原因"]]', '["部分",["转述","成立",2,"在场"]]',
 ])
 @pytest.mark.asyncio
 async def test_reader_rejects_invalid_perspective(decision):

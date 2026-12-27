@@ -46,7 +46,7 @@ class CreativeTask:
         if scope == "部分":
             return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
         if scope in ("不知", "不明"):
-            return "\n这次没有可确认的答案。用一句简短的角色台词表达不确定，到此为止，不解释原因。"
+            return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         return ""
 
     def instructions(self, *, perspective=False):
@@ -63,7 +63,7 @@ class CreativeTask:
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
                 "\n用角色自己的话回答玩家，只说台词。让性格体现在措辞里，别靠补写经历来表现。"
-                "只转达 dialogue_evidence 支持的事实。玩家的猜测不是事实，肯定和否定都需要依据。"
+                "按 dialogue_evidence 中的事实状态回答事情本身。否定就明确说没发生，未知只表示无法确认，别顺着问法猜。"
                 "问到来源才说各项是怎么知道的。说不准的就自然留白，不提记录、标签或剧情。"
             )
         mode = _CREATIVE_MODES[self.mode]
