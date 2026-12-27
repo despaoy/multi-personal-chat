@@ -895,6 +895,30 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
     assert [(q["quote"], q["获知方式"]) for q in json.loads(block)] == [(lines[1], "转述")]
 
 
+@pytest.mark.parametrize("relay", [
+    ["转述", "成立", 2, "周五", "编造"],
+    ["转述", "成立", 1, "日期", "老师"],
+    ["转述", "成立", 2, "比赛", "班长"],
+    ["转述", "成立", True, "周五", "老师"],
+    ["亲历", "成立", 2, "周五", "班长"],
+    ["转述", "不明", 2, "周五", "班长"],
+])
+def test_invalid_relay_rejects_the_selection(relay):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "老师说周五比赛。"}, {"quote": "班长告诉了夜子比赛日期。"}]
+    with pytest.raises(ValueError):
+        _selected(["部分", relay], lines, "夜子")
+
+
+def test_relay_sources_share_the_original_quote_limit():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": s} for s in ("周五", "北门", "班长转告时间", "老师转告地点")]
+    with pytest.raises(ValueError):
+        _selected(["全部", ["转述", "成立", 3, "周五", "班长"], ["转述", "成立", 4, "北门", "老师"]], lines, "夜子")
+
+
 def test_inconclusive_evidence_is_checked_but_never_shown():
     from services.character_chat_selection import _selected
 

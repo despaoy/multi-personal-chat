@@ -300,38 +300,65 @@ def _mixed_cases():
         )
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope,status,trimmed", list(_mixed_cases()))
-async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b, hidden, scope, status, trimmed):
-    """Check projection independently of model quality, including reversed reader order."""
+@pytest.fixture
+def story_session(tmp_path):
     db = SQLiteDB(tmp_path / "mixed.db")
     try:
         repo = CharacterChatRepository(db)
         char = repo.characters.create("1", CharacterSettings(name="夜子", persona="沉着", greeting="你好。"))
-        session = repo.create("1", char["id"], "往事", creative=dict(
+        yield repo.create("1", char["id"], "往事", creative=dict(
             mode="roleplay", sources="explicit", temperature=0.8, settings=[],
         ))
-        other = "亲历" if method == "转述" else "转述"
-        turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
-                 for i, line in enumerate((early, "雨停了。", late))]
-        # Exercise the same projection when the original exchange falls outside the window.
-        if trimmed:
-            turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story",
-                              message="树影缓慢移动。" * 90, reply="走廊很安静。" * 60) for i in range(3, 15))
-        request = prepare_request(session, turns, question, complete_path=True)
-
-        async def generate(*, messages, stream=True, **kwargs):
-            if stream:
-                return "嗯。"
-            data = json.loads(messages[-1]["content"])
-            ids = {item["quote"]: item["id"] for item in data["candidates"]}
-            return json.dumps([scope, [other, status, ids[late], b], [method, "成立", ids[early], a]])
-
-        result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
-        text = "\n".join(m["content"] for m in result.plan.messages)
-        assert [(q["quote"], q["获知方式"], q["事实状态"], q["知情范围"]) for q in _answer_evidence(result)] == [
-            (a, method, "成立", scope), (b, other, status, scope),
-        ]
-        assert hidden == "-" or hidden not in text
     finally:
         db.close_connection()
+
+
+async def _review_exchange(session, early, late, question, trimmed, decision):
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
+             for i, line in enumerate((early, "雨停了。", late))]
+    # Exercise the same projection when the original exchange falls outside the window.
+    if trimmed:
+        turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story",
+                          message="树影缓慢移动。" * 90, reply="走廊很安静。" * 60) for i in range(3, 15))
+    request = prepare_request(session, turns, question, complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        data = json.loads(messages[-1]["content"])
+        ids = {item["quote"]: item["id"] for item in data["candidates"]}
+        return json.dumps(decision(ids))
+
+    result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+    text = "\n".join(m["content"] for m in result.plan.messages)
+    return _answer_evidence(result), text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope,status,trimmed", list(_mixed_cases()))
+async def test_mixed_story_sources(story_session, early, late, question, a, method, b, hidden, scope, status, trimmed):
+    """Check projection independently of model quality, including reversed reader order."""
+    other = "亲历" if method == "转述" else "转述"
+
+    def decision(ids):
+        return [scope, [other, status, ids[late], b], [method, "成立", ids[early], a]]
+
+    evidence, text = await _review_exchange(story_session, early, late, question, trimmed, decision)
+    assert [(q["quote"], q["获知方式"], q["事实状态"], q["知情范围"]) for q in evidence] == [
+        (a, method, "成立", scope), (b, other, status, scope),
+    ]
+    assert hidden == "-" or hidden not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [False, True])
+@pytest.mark.parametrize("early,late,question,value,speaker,hidden", cases("relay"))
+async def test_relay_projects_only_answer_and_speaker(story_session, early, late, question, value, speaker, hidden, trimmed):
+    def decision(ids):
+        return ["全部", ["转述", "成立", ids[late], value, speaker]]
+
+    evidence, text = await _review_exchange(story_session, early, late, question, trimmed, decision)
+    (item,) = evidence
+    assert (item["quote"], item["传话人"], item["获知方式"]) == (value, speaker, "转述")
+    assert early not in text and late not in text
+    assert hidden == "-" or hidden not in text
