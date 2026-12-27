@@ -95,8 +95,26 @@ def _folded_quotes(folded_sources):
                 yield {"turn_id": turn_id, "role": role, "quote": quote}
 
 
+def _story_order(quotes, story):
+    """A repeated phrase is ambiguous only within its own message."""
+    def source(item):
+        return story[item["turn_id"]][0], item["role"] == "assistant"
+
+    if any(item.get("turn_id") not in story for item in quotes):
+        return quotes
+    if len({source(item) for item in quotes}) > 1:
+        return sorted(quotes, key=source)
+
+    first = quotes[0]
+    turn = story[first["turn_id"]][1]
+    text = turn["reply" if first["role"] == "assistant" else "message"]
+    if any(item["quote"] not in text or text.find(item["quote"]) != text.rfind(item["quote"]) for item in quotes):
+        return quotes
+    return sorted(quotes, key=lambda item: text.index(item["quote"]))
+
+
 def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None, stages=None,
-                         creative=False):
+                         story_turns=()):
     """Keep original quotes useful for this turn and keep provenance IDs server-side."""
     if not summaries:
         return []
@@ -111,6 +129,7 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
     matches = []
     if folded_sources:
         matches = nlargest(_PROMPT_QUOTES_PER_SEGMENT, _folded_quotes(folded_sources), key=relevance)
+    story = {turn["id"]: (i, turn) for i, turn in enumerate(story_turns)}
     selected = []
     for summary in summaries:
         evidence = list(summary.get("evidence", []))
@@ -124,11 +143,8 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
                     seen.add(key)
         order = sorted(range(len(evidence)), key=lambda index: relevance(evidence[index]), reverse=True)
         chosen = [evidence[i] for i in sorted(order[:_PROMPT_QUOTES_PER_SEGMENT])]
-        if creative:
-            # The writer can cite events out of order. Sources follow the active story path.
-            positions = {src["turn_id"]: i for i, src in enumerate(summary.get("sources", ()))}
-            if all(item.get("turn_id") in positions for item in chosen):
-                chosen.sort(key=lambda item: (positions[item["turn_id"]], item["role"] == "assistant"))
+        if story and len(chosen) > 1:
+            chosen = _story_order(chosen, story)
         quotes = []
         for item in chosen:
             quote = {"role": item["role"], "quote": item["quote"]}

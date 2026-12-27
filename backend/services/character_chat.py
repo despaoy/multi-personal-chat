@@ -404,7 +404,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         revisions.update({turn["id"]: revision for turn in turns})
         persona += "\n摘要标明来源设定版本。跨版本的摘要里，按引文各自的版本区分当时和现在。"
     prompt_summaries = summaries_for_prompt(summaries, message, folded_sources, dates=dates, revisions=revisions,
-                                            stages=stages, creative=prose)
+                                            stages=stages, story_turns=retained if prose else ())
     if (non_restorable or edits) and not starts:
         openings = ()
     if prose and premise:

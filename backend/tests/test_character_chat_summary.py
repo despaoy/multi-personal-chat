@@ -758,9 +758,21 @@ def test_creative_quotes_follow_known_story_order(earlier, later, known):
         "evidence": [dict(after, turn_id=later), dict(before, turn_id=earlier)],
     }
     question = "夜子知道去向吗？"
-    evidence = summaries_for_prompt([segment], question, creative=True)[0]["evidence"]
+    story = [dict(id=i, message=before["quote"], reply=after["quote"]) for i in ("b", "a")]
+    evidence = summaries_for_prompt([segment], question, story_turns=story)[0]["evidence"]
     assert evidence == ([before, after] if known else [after, before])
     assert summaries_for_prompt([segment], question)[0]["evidence"] == [after, before]
+
+
+@pytest.mark.parametrize("repeated", [False, True])
+def test_story_quotes_in_one_reply_need_unique_positions(repeated):
+    before = {"role": "assistant", "quote": "她还不知道。"}
+    after = {"role": "assistant", "quote": "后来她听到了消息。"}
+    reply = before["quote"] + after["quote"] + (before["quote"] if repeated else "")
+    segment = {"summary": "消息传到。", "evidence": [dict(after, turn_id="a"), dict(before, turn_id="a")]}
+    story = [{"id": "a", "reply": reply}]
+    result = summaries_for_prompt([segment], "她知道消息吗？", story_turns=story)
+    assert result[0]["evidence"] == ([after, before] if repeated else [before, after])
 
 
 def test_two_summary_segments_restore_only_the_retained_checkpoint(conversation):
