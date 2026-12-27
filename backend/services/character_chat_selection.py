@@ -21,9 +21,9 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。按问题所指的时间核对人物当时得知的版本。更正传到本人后才更新，不改写早先听到的说法。只输出一个 JSON 数组。
-先按时间追踪消息传递到谁，哪怕经多人转告。亲眼所见、亲手所做用“亲历”，听别人说用“转述”，只知道问题的一部分用“部分”。
-返回 [获知方式,候选编号,所问事实]，如 ["转述",2,"值班到周五"]。事实必须从该编号 quote 逐字连续摘取，只保留所问时点已知的答案，保留条件和否定。
-需要完整原句且全部知晓时可返回 ["亲历",2] 或 ["转述",1,3]，最多 {MAX_RECOVERED_QUOTES} 个编号。
+按问题逐项判断知情范围（全部或部分），再判断获知方式（亲眼所见、亲手所做为亲历，别人告知为转述）。追踪多次传话是否已到本人，不能把答应转告当成已告知。
+返回 [知情范围,获知方式,候选编号,原文短摘]。只复制 quote 中直接作答的最短连续原文，保留条件和否定，禁止拼接、改写或补成整句。例如问人名就只摘姓名，如 ["部分","转述",2,"小林"]。
+仅当问题全部可答且整句均可见时才能省略摘录，如 ["全部","亲历",2] 或 ["全部","转述",1,3]，最多 {MAX_RECOVERED_QUOTES} 个编号。
 人物明确不知用 ["不知"]，证据不足用 ["不明"]。仅当无需剧情事实、可自由创作时返回 []。不可单独返回编号。"""
 
 
@@ -85,23 +85,28 @@ def _selected(items, candidates, character):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
-    label = None
+    perspective = {}
     if character:
-        label, *items = items
-        if label in ("不知", "不明") and not items:
-            return [{"角色视角": label}]
-        if label in ("亲历", "转述", "部分") and len(items) == 2:
-            i, span = items
-            if (type(i) is int and 1 <= i <= len(candidates) and isinstance(span, str)
-                    and span.strip() and span in candidates[i - 1]["quote"]):
-                return [{**candidates[i - 1], "quote": span, "角色视角": label}]
-        if label not in ("亲历", "转述") or not items:
+        scope, *items = items
+        if scope in ("不知", "不明") and not items:
+            return [{"知情范围": scope}]
+        if scope not in ("全部", "部分") or len(items) < 2 or items[0] not in ("亲历", "转述"):
             raise ValueError("Invalid character perspective")
+        method, *items = items
+        perspective = {"知情范围": scope, "获知方式": method}
+        if len(items) == 2 and isinstance(items[1], str):
+            i, span = items
+            if (type(i) is int and 1 <= i <= len(candidates)
+                    and span.strip() and span in candidates[i - 1]["quote"]):
+                return [{**candidates[i - 1], "quote": span, **perspective}]
+            raise ValueError("Invalid story excerpt")
+        if scope == "部分":
+            raise ValueError("Partial knowledge requires an excerpt")
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")
     quotes = [candidates[i - 1] for i in sorted(items)]
-    return [{**q, "角色视角": label} for q in quotes] if label else quotes
+    return [{**q, **perspective} for q in quotes] if perspective else quotes
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis=""):

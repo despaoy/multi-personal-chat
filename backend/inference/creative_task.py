@@ -55,7 +55,7 @@ class CreativeTask:
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
                 "\n本轮用角色第一人称直接回答玩家的回忆问题。dialogue_evidence 是按问题所指时点筛出的角色已知内容，区分具体答案与获知经过。"
-                "第一句直接说出所问的事实，问到来源再说明。只知部分就答那部分，不知或不明就向玩家求证。"
+                "先答具体事实，问到来源再按获知方式说明。知情范围为部分时答出已知项，明确哪些不知道。不知或不明就向玩家求证。"
                 "只写角色说的话，不把转述说成亲历，不续写、不推理补全。"
             )
         mode = _CREATIVE_MODES[self.mode]

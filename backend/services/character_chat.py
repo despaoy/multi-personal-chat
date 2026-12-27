@@ -548,7 +548,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=reviewed,
                                             branch_hypothesis=premise if character else "")
-                if not quotes or "角色视角" not in quotes[0]:
+                if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.
