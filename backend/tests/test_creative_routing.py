@@ -775,6 +775,33 @@ async def test_roleplay_correction_across_history_cut(long_story, window, inform
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("present", [False, True])
+async def test_root_opening_informs_perspective_before_history_is_filtered(branch, present):
+    repo, template = branch
+    premise = "妃全程目睹交接。" if present else "妃不在场，也没人告诉她交接结果。"
+    root = repo.create("1", template["character_id"], "柜台", hypothesis=premise,
+                       creative=dict(mode="roleplay", sources="explicit", temperature=0.8, settings=[]))
+    repo.commit_turn(root, "first", "我在柜台把钥匙交给白鹭。", "窗外下起雨。", "fixture")
+    session, turns = repo.snapshot("1", root["id"])
+    request = prepare_request(session, turns, "妃，钥匙交给谁了？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert premise not in messages[0]["content"]
+        if not stream:
+            data = json.loads(messages[-1]["content"])
+            assert premise in data["branch_hypothesis"]
+            assert "白鹭" in data["candidates"][0]["quote"]
+            return '["亲历",1]' if present else '["不知"]'
+        assert ("白鹭" in str(messages)) == present
+        return "好。"
+
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("padding", [0, 8])
 async def test_sibling_branches_review_their_own_disclosure(branch, padding):
     repo, template = branch
