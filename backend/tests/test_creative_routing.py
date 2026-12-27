@@ -659,6 +659,38 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("label", ["部分", "转述", "不知", "续写"])
+async def test_full_roleplay_projects_knowledge_before_answer(long_story, label):
+    session, original = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns = [original[0], original[-1]]
+    turns[0].update(message="我告诉妃今晚排练改到星河剧院。", reply="妃听见剧院名就挂了，没听见我说西门集合。")
+    turns[1].update(message="今天吃了面。", reply="她还带着一把蓝伞。")
+    session["state"]["summaries"] = [{
+        "sources": [{"turn_id": turns[0]["id"], "fingerprint": fingerprint(turns[0])}],
+        "summary": "排练在西门集合。", "evidence": [],
+    }]
+    request = prepare_request(session, turns, "今晚排练怎么走？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            body = json.loads(messages[-1]["content"])
+            assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
+            return {"部分": '["部分",1,"星河剧院"]', "转述": '["转述",1]', "不知": '["不知"]', "续写": '[]'}[label]
+        text = "".join(m["content"] for m in messages)
+        assert "蓝伞" in text
+        assert ("西门" in text) == (label == "续写")
+        assert ("星河剧院" in text) == (label != "不知")
+        return "好。"
+
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+    assert "西门" in turns[0]["reply"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("label", ["不知", "不明", "部分"])
 async def test_hidden_story_detail_cannot_return_through_summary_or_history(long_story, label):
     session, turns = long_story
@@ -688,6 +720,29 @@ async def test_hidden_story_detail_cannot_return_through_summary_or_history(long
         return "我没听清。"
 
     await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("window", [4800, 32768])
+async def test_roleplay_keeps_the_disclosure_even_without_word_overlap(long_story, window):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0].update(message="挑戏服时我打算穿它去道歉。", reply="妃收到我的短信，得知我选了红披风。")
+    request = prepare_request(session, turns, "挑了哪件戏服？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            items = json.loads(messages[-1]["content"])["candidates"]
+            assert [q["quote"] for q in items] == [turns[0]["message"], turns[0]["reply"]]
+            return '["转述",2]'
+        text = "".join(m["content"] for m in messages)
+        assert "红披风" in text and "道歉" not in text
+        return "你发短信说选了红披风。"
+
+    await generate_character_response(replace(request, context_window_tokens=window, max_tokens=512), generate)
     assert calls == [False, True]
 
 
@@ -741,7 +796,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
 
 
 @pytest.mark.parametrize("decision", [
-    '["亲历",true]', '["猜测",1]', '["不明",1]', '["转述",1,1]', '["部分",1,"伪造"]',
+    '[1]', '["亲历",true]', '["猜测",1]', '["不明",1]', '["转述",1,1]', '["部分",1,"伪造"]',
     '["部分",1,""]', '["部分",1]', '["部分",1,"在场","原因"]', '["部分",2,"在场"]',
 ])
 @pytest.mark.asyncio

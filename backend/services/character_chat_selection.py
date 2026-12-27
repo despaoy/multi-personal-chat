@@ -21,12 +21,12 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。综合全部候选，判断该人物最终实际获知了什么。只输出一个 JSON 数组。
-向人物核对往事时，给出一个总体判断。人物全知晓时选能证明来源的原句，如 ["亲历",2] 或 ["转述",4]，最多 {MAX_RECOVERED_QUOTES} 个编号。
-若只知一部分或原句夹有秘密，只提供人物确知的一段连续原文，保留否定和条件，如 ["部分",3,"值班到周五"]。数组严格三项，不附原因。切勿把说过的全部当成听到的。
-人物明确不知用 ["不知"]，证据不足用 ["不明"]。续写或其他任务只返回编号数组，如 [2,5]。"""
+只要回答依赖剧情事实（包括接下来的安排），就必须按人物所知回答。人物全知晓时选能证明来源的原句，如 ["亲历",2] 或 ["转述",4]，最多 {MAX_RECOVERED_QUOTES} 个编号。
+若只知一部分或原句夹有秘密，从所有候选中选最能直接回答问题的具体已知细节，逐字摘一段连续原文，保留否定和条件，如 ["部分",3,"值班到周五"]。数组严格三项，不附原因。切勿把说过的全部当成听到的。
+人物明确不知用 ["不知"]，证据不足用 ["不明"]。仅当无需剧情事实、可自由创作时返回 []。不可单独返回编号。"""
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False):
+def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -53,6 +53,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False):
         turn, item = hit
         return turn["position"], item["role"] == "assistant", turn["sequence"]
 
+    if reviewed is not None:
+        reviewed.update((loc["position"], item["role"], loc["sequence"]) for loc, item in hits)
     return [item for _, item in sorted(hits, key=chronology)]
 
 
@@ -60,7 +62,9 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
     if not hits:
         return None
     try:
-        candidates = await asyncio.to_thread(_shortlist, question, hits, vectors, roleplay=bool(character))
+        candidates = await asyncio.to_thread(
+            _shortlist, question, hits, vectors, roleplay=bool(character), reviewed=reviewed,
+        )
     except Exception as exc:
         raise StorySelectionError() from exc
     # Even a single matching line may contain information the character never learned.
@@ -71,10 +75,6 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
             return candidates if vectors else None
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
-    if reviewed is not None:
-        # Identical text can occur at different points in the story.
-        sent = {id(item) for item in candidates}
-        reviewed.update((loc["position"], item["role"], loc["sequence"]) for loc, item in hits if id(item) in sent)
     return await select_evidence(question, candidates, generate, window, character=character)
 
 
@@ -84,7 +84,7 @@ def _selected(items, candidates, character):
     if not items:
         return []
     label = None
-    if character and isinstance(items[0], str):
+    if character:
         label, *items = items
         if label in ("不知", "不明") and not items:
             return [{"角色视角": label}]

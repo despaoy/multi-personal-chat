@@ -26,6 +26,7 @@ from inference.generation_request import (
     StoryView,
     generate_character_response,
 )
+from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from infra.environment import read_bool, read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository, initial_state
@@ -44,6 +45,7 @@ from services.character_chat_policy import (
 from services.character_chat_recall import (
     STORY_READER_LIMIT,
     paired_evidence,
+    quote_spans,
     requests_original_words,
     story_candidates,
     trimmed_dialogue_quotes,
@@ -174,6 +176,31 @@ _SETTING_LABELS = {
     "world": "世界观", "character": "人物卡", "relationship": "人物关系", "background": "背景",
     "outline": "大纲", "constraint": "创作约束", "custom": "其他设定",
 }
+
+
+def _visible_story_history(history, turns, reviewed):
+    """Replace only reviewed spans. Their authorized view travels in the evidence block."""
+    visible = list(history)
+    hidden = {}
+    for position, role, sequence in reviewed:
+        hidden.setdefault((position, role), set()).add(sequence)
+    for index, turn in enumerate(turns):
+        for offset, field in enumerate(("message", "reply")):
+            i = 2 * index + offset
+            item = history[i]
+            skip = hidden.get((turn["position"], item["role"]))
+            if not skip:
+                continue
+            original = turn[field]
+            content = item["content"]
+            if not content.endswith(original):
+                raise StorySelectionError()
+            prefix = len(content) - len(original)
+            for seq, (start, end) in reversed(list(enumerate(quote_spans(original)))):
+                if seq in skip:
+                    content = content[:prefix + start] + "…" + content[prefix + end:]
+            visible[i] = {**item, "content": content}
+    return visible
 
 
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
@@ -483,36 +510,59 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
         choose_story = complete_path and prose and input_kind == "story" and not scene_question
+        character = task.character if choose_story and task.mode == "roleplay" else None
 
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
+            full = character and not primary and not folded
+            if full:
+                primary = folded = len(indexed)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
-            return story_candidates(message, indexed, primary, folded, dates, limit=limit, semantic=story_vectors)
+            hits = story_candidates(message, indexed, primary, folded, dates, limit=limit,
+                                    semantic=story_vectors or bool(character))
+            if not character or story_vectors:
+                return hits
+            # Supply both sides of a matched exchange, even without an encoder.
+            direct = [hit for hit in hits if not hit[0].get("semantic_only")]
+            if full and not direct:
+                return hits
+            if not full and len(direct) > MAX_RECOVERED_QUOTES:
+                return direct
+            anchors = {loc["position"] for loc, _ in direct}
+            return [hit for hit in hits if hit[0]["position"] in anchors]
 
         def recover(primary, folded):
             quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
-            if choose_story and len(quotes) < 2:
+            if choose_story and (primary or folded) and len(quotes) < 2:
                 direct = [hit for hit in candidates(primary, folded) if not hit[0].get("semantic_only")]
                 return paired_evidence(direct, quotes)
             return quotes
 
         async def select(primary, folded, generate, window):
+            full = not primary and not folded
+            if full and not choose_story:
+                return None
             if choose_story:
                 hits = await asyncio.to_thread(candidates, primary, folded)
-                character = task.character if task.mode == "roleplay" else None
-                quotes = await select_story(message, hits, generate, window, story_vectors, character=character)
+                reviewed = set()
+                quotes = await select_story(message, hits, generate, window, story_vectors,
+                                            character=character, reviewed=reviewed)
                 if not quotes or "角色视角" not in quotes[0]:
-                    return quotes
+                    return None if full else quotes
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.
-                positions = {location["position"] for location, _ in hits}
+                positions = {pos for pos, _, _ in reviewed}
                 omitted = {t["id"] for t, *_ in indexed if t["position"] in positions}
                 sections = [prompt_summaries[i] for i in selected_indices
                             if not any(s["turn_id"] in omitted for s in summaries[i]["sources"])]
-                visible = request.history[2 * primary:]
-                if folded < len(request.folded_turn_offsets):
+                if full:
+                    originals = [t for t, *_ in indexed if t["id"] not in non_restorable]
+                    visible = _visible_story_history(request.complete_history or request.history, originals, reviewed)
+                elif folded < len(request.folded_turn_offsets):
                     cut = {j for offset in request.folded_turn_offsets[:folded] for j in (offset, offset + 1)}
                     visible = [m for j, m in enumerate(request.complete_history) if j not in cut]
+                else:
+                    visible = request.history[2 * primary:]
                 return StoryView(quotes, visible, reference_context(sections))
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None

@@ -465,6 +465,10 @@ def build_generation_request(request: GenerationRequest) -> GenerationPlan:
 
 def _build_dialogue_plan(request: GenerationRequest) -> GenerationPlan:
     plan = _plan_dialogue(request)
+    task = request.creative_task
+    if (task and task.kind == "story" and task.mode == "roleplay" and not plan.select_quote
+            and request.select_trimmed_dialogue and plan.history_policy == "conversation"):
+        plan = replace(plan, select_quote=partial(request.select_trimmed_dialogue, 0, 0))
     if request.branch_openings and plan.should_generate and plan.history_policy == "conversation":
         return _place_branch_openings(request, plan)
     if request.focus_long_dialogue and plan.should_generate and plan.history_policy == "conversation":

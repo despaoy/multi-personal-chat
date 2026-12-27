@@ -9,14 +9,19 @@ from inference.creative_task import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 
-def quote_lines(original):
-    """Split outside quotations and return verbatim spans, skipping unbalanced input."""
+def quote_spans(original):
+    """Share exact sentence boundaries between retrieval and perspective filtering."""
     try:
         masked, _ = masked_quotes(original)
     except ValueError:
         return
     for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
-        yield original[match.start():match.end()].strip()
+        yield match.span()
+
+
+def quote_lines(original):
+    for start, end in quote_spans(original):
+        yield original[start:end].strip()
 
 
 def requests_original_words(message):
