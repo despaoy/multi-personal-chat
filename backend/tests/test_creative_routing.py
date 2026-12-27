@@ -898,7 +898,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
 @pytest.mark.parametrize("relay", [
     ["转述", "成立", 2, "周五", "编造"],
     ["转述", "成立", 1, "日期", "老师"],
-    ["转述", "成立", 2, "比赛", "班长"],
+    ["转述", "成立", 3, "周五", "老师"],
     ["转述", "成立", True, "周五", "老师"],
     ["亲历", "成立", 2, "周五", "班长"],
     ["转述", "不明", 2, "周五", "班长"],
@@ -906,9 +906,21 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
 def test_invalid_relay_rejects_the_selection(relay):
     from services.character_chat_selection import _selected
 
-    lines = [{"quote": "老师说周五比赛。"}, {"quote": "班长告诉了夜子比赛日期。"}]
+    lines = [{"quote": s} for s in ("老师说周五比赛。", "班长告诉了夜子周五比赛。", "老师转告了日期。")]
     with pytest.raises(ValueError):
         _selected(["部分", relay], lines, "夜子")
+
+
+@pytest.mark.parametrize("late,expected", [
+    ("班长说周五比赛。", {"阶段": "剧情阶段1"}),
+    ("班长转告了比赛日期。", {"阶段": "剧情阶段0", "获知阶段": "剧情阶段1"}),
+])
+def test_relay_distinguishes_original_event_and_receipt(late, expected):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "老师说周五比赛。", "阶段": "剧情阶段0"}, {"quote": late, "阶段": "剧情阶段1"}]
+    (fact,) = _selected(["全部", ["转述", "成立", 2, "周五", "班长"]], lines, "夜子")
+    assert {k: v for k, v in fact.items() if k.endswith("阶段")} == expected
 
 
 def test_relay_sources_share_the_original_quote_limit():

@@ -306,16 +306,23 @@ def story_session(tmp_path):
     try:
         repo = CharacterChatRepository(db)
         char = repo.characters.create("1", CharacterSettings(name="夜子", persona="沉着", greeting="你好。"))
-        yield repo.create("1", char["id"], "往事", creative=dict(
+        yield repo, repo.create("1", char["id"], "往事", creative=dict(
             mode="roleplay", sources="explicit", temperature=0.8, settings=[],
         ))
     finally:
         db.close_connection()
 
 
-async def _review_exchange(session, early, late, question, trimmed, decision):
-    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
-             for i, line in enumerate((early, "雨停了。", late))]
+async def _review_exchange(story_session, early, late, question, trimmed, decision, premise="-"):
+    repo, session = story_session
+    repo.commit_turn(session, "first", early, "嗯。", "fixture", input_kind="story")
+    session, turns = repo.snapshot("1", session["id"])
+    if premise != "-":
+        child = repo.create("1", session["character_id"], "岔路", hypothesis=premise, source_session_id=session["id"],
+                            source_revision=session["revision"], source_turn_id=turns[-1]["id"])
+        session, turns = repo.snapshot("1", child["id"])
+    turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
+                 for i, line in enumerate(("雨停了。", late), 1))
     # Exercise the same projection when the original exchange falls outside the window.
     if trimmed:
         turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story",
@@ -352,13 +359,22 @@ async def test_mixed_story_sources(story_session, early, late, question, a, meth
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("trimmed", [False, True])
-@pytest.mark.parametrize("early,late,question,value,speaker,hidden", cases("relay"))
-async def test_relay_projects_only_answer_and_speaker(story_session, early, late, question, value, speaker, hidden, trimmed):
+@pytest.mark.parametrize("early,late,question,value,speaker,hidden,premise", [
+    *[row + ["-"] for row in cases("relay")], *cases("conflicts"),
+])
+async def test_relay_projects_only_answer_and_speaker(
+    story_session, early, late, question, value, speaker, hidden, premise, trimmed,
+):
     def decision(ids):
-        return ["全部", ["转述", "成立", ids[late], value, speaker]]
+        source = late if speaker in late else early
+        return ["全部", ["转述", "成立", ids[source], value, speaker]]
 
-    evidence, text = await _review_exchange(story_session, early, late, question, trimmed, decision)
+    evidence, text = await _review_exchange(story_session, early, late, question, trimmed, decision, premise)
     (item,) = evidence
     assert (item["quote"], item["传话人"], item["获知方式"]) == (value, speaker, "转述")
+    if premise != "-":
+        assert item["阶段"] == ("剧情阶段1" if value in late else "剧情阶段0")
+        if speaker in late and value not in late:
+            assert item["获知阶段"] == "剧情阶段1"
     assert early not in text and late not in text
     assert hidden == "-" or hidden not in text

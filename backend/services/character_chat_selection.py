@@ -23,7 +23,7 @@ _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECO
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。以问题所指时点为界。选此前最后传到本人的版本，已收到的更正取代旧说法，之后才收到的更正不算。只输出一个 JSON 数组。
 逐项判断事件本身，不随问句正反改变。原文明确发生用“成立”，明确没发生用“否定”。只有准备、承诺或旁人描述，不能证明本人做过或没做过。亲眼所见或亲身经历用“亲历”，别人告知用“转述”，核对传话是否到本人。
 返回 [知情范围,[获知方式,事实状态,编号,答案值],...]，最多 {MAX_RECOVERED_QUOTES} 条。只列已知项，有缺项用“部分”。答案值从 quote 逐字连续摘取，保留条件和否定。
-亲历用事实编号。转述用最后告知本人的编号并在答案值后附传话人称呼，称呼须来自该句。答案值须能在该句或更早的候选中唯一定位，摘具体内容而非传话动作。传话人不明则仅用事实编号和答案值。
+亲历用事实编号。转述用最后告知本人的编号并在答案值后附传话人称呼，称呼须来自该句。从该句摘具体答案；该句只写传话动作时，才从更早的候选中唯一定位答案。传话人不明则仅用事实编号和答案值。
 例：1「老师通知班长比赛改到周五」2「班长把新日期告诉小安」3「小安没有参赛」，问小安比赛日期和是否参赛，返回 ["全部",["转述","成立",2,"周五","班长"],["亲历","否定",3,"没有参赛"]]。
 未能证明结果的线索标为“不明”，不算已知事实。没有可确认的事实时只返回 ["不知"]（明确未获知）或 ["不明"]（证据不足），不附原句。仅当无需剧情事实、可自由创作时返回 []。"""
 
@@ -82,8 +82,10 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
 
 
 def _relay_origin(candidates, source, span):
-    """Resolve a transmitted fact only when one reviewed line supports the excerpt."""
-    matches = [i for i, item in enumerate(candidates[:source], 1) if span in item["quote"]]
+    """Prefer direct evidence at delivery. Only resolve indirect references backwards."""
+    if span in candidates[source - 1]["quote"]:
+        return source
+    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if span in item["quote"]]
     if len(matches) != 1:
         raise ValueError("Expected a unique relay fact")
     return matches[0]
@@ -122,7 +124,11 @@ def _known_facts(scope, facts, candidates):
                     or not speaker.strip() or speaker not in original):
                 raise ValueError("Invalid story relay")
             relay["传话人"] = speaker
+            received = candidates[i - 1].get("阶段")
             i = _relay_origin(candidates, i, span)
+            origin = candidates[i - 1].get("阶段")
+            if received and origin and received != origin:
+                relay["获知阶段"] = received
             sources.add(i)
         candidate = candidates[i - 1]
         key = (i, candidate["quote"].index(span))
