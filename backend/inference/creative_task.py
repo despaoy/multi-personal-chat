@@ -41,7 +41,7 @@ class CreativeTask:
         label = f"【玩家与{self.character}的场景】" if self.mode == "roleplay" else "【剧情输入】"
         return _HISTORY_LABELS.get(self.kind, label) + message
 
-    def instructions(self):
+    def instructions(self, *, perspective=False):
         if self.kind == "source":
             return (
                 "\n本轮默认查原作，包括追问原句和上下句。只从本轮检索原文取证，找不到就说明选段无法确认，不用创作对白代答。"
@@ -51,6 +51,12 @@ class CreativeTask:
             return (
                 "\n本轮与作者在戏外讨论写法，可以分析读者已知而人物不知的秘密，区分各人何时得知、依据何在。"
                 "讨论中的可能性尚未发生，不代入角色或续写正文。"
+            )
+        if perspective and self.mode == "roleplay" and self.kind == "story":
+            return (
+                "\n本轮用角色第一人称直接回答玩家的回忆问题。先核对 dialogue_evidence 中每句的角色视角及后续变化。"
+                "亲历说所见，转述说谁告诉了你，部分只答确实获知的内容。不知或不明就向玩家求证。"
+                "只写角色说的话，保留原文的获知方式，不续写、不推理补全。"
             )
         mode = _CREATIVE_MODES[self.mode]
         if self.kind == "author":

@@ -495,7 +495,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         async def select(primary, folded, generate, window):
             if choose_story:
                 hits = await asyncio.to_thread(candidates, primary, folded)
-                return await select_story(message, hits, generate, window, story_vectors)
+                character = task.character if task.mode == "roleplay" else None
+                return await select_story(message, hits, generate, window, story_vectors, character=character)
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
             # Only the contiguous direct parent can establish the location before this fork.

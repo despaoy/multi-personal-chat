@@ -659,6 +659,41 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 
 @pytest.mark.asyncio
+async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    lines = ["花市当天妃不在场。", "我后来把花市的经过告诉了妃。", "花市关门了。", "花市外下起雨。"]
+    turns[0]["message"] = "".join(lines)
+    request = prepare_request(session, turns, "你怎么知道花市的事？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "你后来告诉我的。"
+        body = json.loads(messages[-1]["content"])
+        assert body["character"] == "妃"
+        assert [item["quote"] for item in body["candidates"]] == lines
+        return '[[2,"转述"],[1,"不知"]]'
+
+    result = await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
+    current = result.plan.messages[-1]["content"]
+    block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
+    assert "转述说谁告诉了你" in result.plan.messages[0]["content"]
+    assert [(q["quote"], q["角色视角"]) for q in json.loads(block)] == [(lines[0], "不知"), (lines[1], "转述")]
+
+
+@pytest.mark.parametrize("decision", ['[[true,"亲历"]]', '[[1,"猜测"]]', '[[1,"不明"],1]', '[[1,"不知"],[1,"转述"]]'])
+@pytest.mark.asyncio
+async def test_reader_rejects_invalid_perspective(decision):
+    from services.character_chat_selection import StorySelectionError, select_evidence
+
+    async def generate(**kwargs):
+        return decision
+
+    with pytest.raises(StorySelectionError):
+        await select_evidence("谁知道？", [{"quote": "我在场。"}], generate, 8192, character="妃")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("decision", ["[4,2]", "[]", "[true]", "[1,1]", "[5]", "fits", "few"])
 async def test_story_selection_is_bounded_and_authoritative(long_story, decision):
     from services.character_chat_selection import StorySelectionError

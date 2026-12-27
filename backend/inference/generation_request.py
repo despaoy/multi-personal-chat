@@ -369,7 +369,8 @@ def _system_prompt(request: GenerationRequest) -> str:
     # 3.3.0 起改由 build_grounded_user_message 放入用户消息的
     # <speaker_label> 不可信参考区。
     if request.creative_prose:
-        return prompt + STORY_POLICY + request.creative_task.instructions()
+        perspective = bool(request.selected_quotes and "角色视角" in request.selected_quotes[0])
+        return prompt + STORY_POLICY + request.creative_task.instructions(perspective=perspective)
     if context is not None and context.branch_context:
         prompt += (
             "\n当前处于反事实分支。人物画像与原作引用描述原作背景；当前分支显式改变的事实仅在本分支成立。"
@@ -626,7 +627,8 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                     "\n请根据标注 scene 的原话核对两人的位置。开场地点和物品所在地点不能代替两人后来实际抵达的地点。"
                     "只有之后已发生的移动或更正能再次改变位置。"
                 )
-            if events or scene:
+            perspective = "角色视角" in selected[0]
+            if events or scene or perspective:
                 # Show plot changes after the opening premise and partial summaries.
                 prefix, marker, query = content.partition("<user_query>")
                 content = prefix + evidence + "\n\n" + marker + query
