@@ -266,7 +266,10 @@ async def test_branch_answer_context(tmp_path, line, premise, question, scope, m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope", cases("mixed"))
+@pytest.mark.parametrize(
+    "early,late,question,a,method,b,hidden,scope",
+    [pytest.param(*row, id=f"mixed-{i}") for i, row in enumerate(cases("mixed"), 1)],
+)
 async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b, hidden, scope):
     """Check projection independently of model quality, including reversed reader order."""
     db = SQLiteDB(tmp_path / "mixed.db")
@@ -279,6 +282,10 @@ async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b
         other = "亲历" if method == "转述" else "转述"
         turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
                  for i, line in enumerate((early, "雨停了。", late))]
+        # Exercise the same projection when the original exchange falls outside the window.
+        if scope == "部分":
+            turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story",
+                              message="树影缓慢移动。" * 90, reply="走廊很安静。" * 60) for i in range(3, 15))
         request = prepare_request(session, turns, question, complete_path=True)
 
         async def generate(*, messages, stream=True, **kwargs):
@@ -288,7 +295,7 @@ async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b
             ids = {item["quote"]: item["id"] for item in data["candidates"]}
             return json.dumps([scope, [other, ids[late], b], [method, ids[early], a]], ensure_ascii=False)
 
-        result = await generate_character_response(request, generate)
+        result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
         text = "\n".join(m["content"] for m in result.plan.messages)
         block = text.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
         assert [(q["quote"], q["获知方式"]) for q in json.loads(block)] == [(a, method), (b, other)]

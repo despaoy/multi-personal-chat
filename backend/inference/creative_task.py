@@ -55,7 +55,7 @@ class CreativeTask:
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
                 "\n用角色平时说话的口吻直接答复，把 dialogue_evidence 里已知的事实自然连起来。"
-                "每条事实各有获知方式，问到来源时才逐项说明，别把听说的讲成亲眼见的。"
+                "只答玩家问的内容。问到来源时，按每项的获知方式简短说明，说到有依据的地方就停。"
                 "不知道的部分就坦白说不清，不明时不猜自己是否听过。只说台词，不谈记录或标签，不续写。"
             )
         mode = _CREATIVE_MODES[self.mode]
