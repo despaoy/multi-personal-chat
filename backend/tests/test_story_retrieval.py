@@ -222,3 +222,39 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
         assert [item["quote"] for _, item in hits[:3]] == [head, bridge, end]
     else:
         assert end not in {item["quote"] for _, item in hits}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "premise", "question", "view", "fact", "other"), cases("perspective"),
+                         ids=range(1, len(cases("perspective")) + 1))
+async def test_branch_answer_context(tmp_path, line, premise, question, view, fact, other):
+    """Replay a correct reader decision and inspect what actually reaches the speaking role."""
+    db = SQLiteDB(tmp_path / "perspective.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("1", CharacterSettings(name="夜子", persona="沉着", greeting="你好。"))
+        parent = repo.create("1", char["id"], "故事", hypothesis="故事开始。", creative=dict(
+            mode="roleplay", sources="explicit", temperature=0.8, settings=[],
+        ))
+        repo.commit_turn(parent, "first", line, "嗯。", "fixture", input_kind="story")
+        parent, path = repo.snapshot("1", parent["id"])
+        child = repo.create("1", char["id"], "岔路", hypothesis=premise, source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=path[-1]["id"])
+        session, turns = repo.snapshot("1", child["id"])
+        request = prepare_request(session, turns, question, complete_path=True)
+
+        async def generate(*, messages, stream=True, **kwargs):
+            if stream:
+                return "嗯。"
+            data = json.loads(messages[-1]["content"])
+            assert premise in data["branch_hypothesis"]
+            candidate = next(item for item in data["candidates"] if item["quote"] == line)
+            return json.dumps([view] if fact == "-" else [view, candidate["id"], fact])
+
+        result = await generate_character_response(request, generate)
+        content = "\n".join(m["content"] for m in result.plan.messages)
+        assert view in content
+        assert fact == "-" or fact in content
+        assert other == "-" or other not in content
+    finally:
+        db.close_connection()
