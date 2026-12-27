@@ -228,9 +228,12 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
 @pytest.mark.parametrize(
     ("line", "premise", "question", "scope", "method", "fact", "other"),
     [pytest.param(*row, id=f"{name}-{i}") for name in ("perspective", "knowledge")
-     for i, row in enumerate(cases(name), 1)],
+     for i, row in enumerate(cases(name), 1)] + [
+        pytest.param(line, None, *expected, id=f"grounding-{i}")
+        for i, (line, *expected) in enumerate(cases("grounding"), 1)
+    ],
 )
-async def test_branch_answer_context(tmp_path, line, premise, question, scope, method, fact, other):
+async def test_roleplay_answer_context(tmp_path, line, premise, question, scope, method, fact, other):
     """Replay a correct reader decision and inspect what actually reaches the speaking role."""
     db = SQLiteDB(tmp_path / "perspective.db")
     try:
@@ -240,17 +243,19 @@ async def test_branch_answer_context(tmp_path, line, premise, question, scope, m
             mode="roleplay", sources="explicit", temperature=0.8, settings=[],
         ))
         repo.commit_turn(parent, "first", line, "嗯。", "fixture", input_kind="story")
-        parent, path = repo.snapshot("1", parent["id"])
-        child = repo.create("1", char["id"], "岔路", hypothesis=premise, source_session_id=parent["id"],
-                            source_revision=parent["revision"], source_turn_id=path[-1]["id"])
-        session, turns = repo.snapshot("1", child["id"])
+        session, turns = repo.snapshot("1", parent["id"])
+        if premise:
+            child = repo.create("1", char["id"], "岔路", hypothesis=premise, source_session_id=session["id"],
+                                source_revision=session["revision"], source_turn_id=turns[-1]["id"])
+            session, turns = repo.snapshot("1", child["id"])
         request = prepare_request(session, turns, question, complete_path=True)
 
         async def generate(*, messages, stream=True, **kwargs):
             if stream:
                 return "嗯。"
             data = json.loads(messages[-1]["content"])
-            assert premise in data["branch_hypothesis"]
+            if premise:
+                assert premise in data["branch_hypothesis"]
             candidate = next(item for item in data["candidates"] if item["quote"] == line)
             return json.dumps([scope] if fact == "-" else [scope, [method, candidate["id"], fact]])
 
@@ -260,7 +265,10 @@ async def test_branch_answer_context(tmp_path, line, premise, question, scope, m
         if method != "未知":
             assert f'"获知方式": "{method}"' in content
         assert fact == "-" or fact in content
-        assert other == "-" or other not in content
+        if fact == "-":
+            assert line not in content
+        # A leading question may contain the unsupported claim. It must not become evidence.
+        assert other == "-" or other not in content.rpartition("<user_query>")[0]
     finally:
         db.close_connection()
 

@@ -251,7 +251,7 @@ STORY_READER_LIMIT = 16
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
-    if not (primary or folded) or not re.search(r"[?？]|什么|谁|哪里|怎么|是否|哪[个天里]", question):
+    if not (primary or folded) or not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question):
         return []
     try:
         masked_quotes(question)
