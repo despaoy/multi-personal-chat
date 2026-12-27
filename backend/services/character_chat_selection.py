@@ -21,10 +21,11 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。以问题所指时点为界。选此前最后传到本人的版本，已收到的更正取代旧说法，之后才收到的更正不算。只输出一个 JSON 数组。
-逐项判断事件本身，不随问句正反改变。原文明确发生用“成立”，明确没发生用“否定”。只有准备、承诺或旁人描述，不能证明本人做过或没做过。亲眼所见或亲身经历用“亲历”，别人告知用“转述”，核对传话是否到本人。
-返回 [知情范围,[获知方式,事实状态,编号,答案值],...]，最多 {MAX_RECOVERED_QUOTES} 条。只列已知项，有缺项用“部分”。答案值从 quote 逐字连续摘取，保留条件和否定。
-亲历用事实编号。转述用最后告知本人的编号并在答案值后附传话人称呼，称呼须来自该句。从该句摘具体答案；该句只写传话动作时，才从更早的候选中唯一定位答案。传话人不明则仅用事实编号和答案值。
-例：1「老师通知班长比赛改到周五」2「班长把新日期告诉小安」3「小安没有参赛」，问小安比赛日期和是否参赛，返回 ["全部",["转述","成立",2,"周五","班长"],["亲历","否定",3,"没有参赛"]]。
+逐项判断事件本身，不随问句正反改变。原文明确发生用“成立”，明确没发生用“否定”。只有准备、承诺或旁人描述，不能证明本人做过或没做过。亲眼看别人做用“目睹”，本人经历用“亲历”，别人告知用“转述”，核对传话是否到本人。
+首项是字符串，缺项用“部分”。都能答时按问题选：明确追问谁做的或怎样得知用“含来源”，其余用“仅结果”。之后每项为 [获知方式,事实状态,编号,答案值]，最多 {MAX_RECOVERED_QUOTES} 条已知事实。
+答案值从 quote 逐字连续短摘，保留条件和否定。仅结果保留对象和结果；问谁做的保留施事和动作；若问传递方式，在传话人后另附该句中逐字摘出的渠道，如 ["转述","成立",1,"八点","小齐","发电报"]。
+目睹和亲历用事实编号。转述用最后告知本人的编号并在答案值后附传话人称呼，称呼须来自该句。从该句摘具体答案；该句只写传话动作时，才从更早的候选中唯一定位答案。传话人不明则仅用事实编号和答案值。
+例：1「老师通知班长比赛改到周五」2「班长把新日期告诉小安」3「小安看到老师把赛场改到南馆」，问小安比赛日期和地点，返回 ["仅结果",["转述","成立",2,"周五","班长"],["目睹","成立",3,"赛场改到南馆"]]。
 未能证明结果的线索标为“不明”，不算已知事实。没有可确认的事实时只返回 ["不知"]（明确未获知）或 ["不明"]（证据不足），不附原句。仅当无需剧情事实、可自由创作时返回 []。"""
 
 
@@ -92,6 +93,10 @@ def _relay_origin(candidates, source, span):
 
 
 def _known_facts(scope, facts, candidates):
+    allow_full_line = scope == "全部"  # Legacy reader format.
+    results_only = scope == "仅结果"
+    if results_only or scope == "含来源":
+        scope = "全部"
     if scope in ("不知", "不明") and not facts:
         return [{"知情范围": scope, "事实状态": "未知"}]
     if scope not in ("全部", "部分", "不知", "不明") or not 1 <= len(facts) <= MAX_RECOVERED_QUOTES:
@@ -103,27 +108,28 @@ def _known_facts(scope, facts, candidates):
         # Some readers mark an unanswered subquestion explicitly. It contributes no evidence.
         if scope == "部分" and fact in (["不知"], ["不明"]):
             continue
-        if not isinstance(fact, list) or len(fact) not in (3, 4, 5):
+        if not isinstance(fact, list) or len(fact) not in (3, 4, 5, 6):
             raise ValueError("Invalid story fact")
         method, status, i, *excerpt = fact
         if status not in ("成立", "否定", "不明"):
             raise ValueError("Invalid fact status")
-        if method not in ("亲历", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
+        if method not in ("亲历", "目睹", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
             raise ValueError("Invalid fact source")
-        if not excerpt and scope != "全部":
-            raise ValueError("Partial knowledge requires an excerpt")
+        if not excerpt and (not allow_full_line or method == "目睹"):
+            raise ValueError("Explicit story excerpt required")
         original = candidates[i - 1]["quote"]
         span = excerpt[0] if excerpt else original
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
         sources.add(i)
         relay = {}
-        if len(excerpt) == 2:
-            speaker = excerpt[1]
-            if (method != "转述" or status == "不明" or not isinstance(speaker, str)
-                    or not speaker.strip() or speaker not in original):
+        if len(excerpt) >= 2:
+            if method != "转述" or status == "不明":
                 raise ValueError("Invalid story relay")
-            relay["传话人"] = speaker
+            for field, value in zip(("传话人", "传递方式"), excerpt[1:], strict=False):
+                if not isinstance(value, str) or not value.strip() or value not in original:
+                    raise ValueError("Invalid relay excerpt")
+                relay[field] = value
             received = candidates[i - 1].get("阶段")
             i = _relay_origin(candidates, i, span)
             origin = candidates[i - 1].get("阶段")
@@ -134,7 +140,11 @@ def _known_facts(scope, facts, candidates):
         key = (i, candidate["quote"].index(span))
         if key in selected:
             raise ValueError("Duplicate story fact")
-        selected[key] = {**candidate, "quote": span, "知情范围": scope, "获知方式": method, "事实状态": status, **relay}
+        # Verify the delivery path even when the answer only needs the result.
+        item = {**candidate, "quote": span, "知情范围": scope, "事实状态": status}
+        if not results_only:
+            item.update({"获知方式": method, **relay})
+        selected[key] = item
     if len(sources) > MAX_RECOVERED_QUOTES:
         raise ValueError("Too many story sources")
     if not selected:

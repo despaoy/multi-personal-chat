@@ -414,3 +414,31 @@ async def test_serial_story_candidates(story_session):
         result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
         assert {item["quote"] for item in _answer_evidence(result)} == set(answers), question
         assert all(hidden not in m["content"] for m in result.plan.messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early,late,question,a,b,hidden,first,second", cases("agency"))
+async def test_roleplay_answer_focus(story_session, early, late, question, a, b, hidden, first, second):
+    # Replay annotated reader decisions, independently of the reader model.
+    results_only = first == "-"
+
+    def fact(source, value, detail):
+        if results_only:
+            return ["目睹", "成立", source, value] if detail == "-" else ["转述", "成立", source, value, detail]
+        if detail in ("亲历", "目睹"):
+            return [detail, "成立", source, value]
+        speaker, channel = detail.split("/")
+        return ["转述", "成立", source, value, speaker, channel]
+
+    def decision(ids):
+        return ["仅结果" if results_only else "含来源", fact(ids[early], a, first), fact(ids[late], b, second)]
+
+    evidence, text = await _review_exchange(story_session, early, late, question, False, decision)
+    assert [item["quote"] for item in evidence] == [a, b]
+    assert hidden == "-" or hidden not in text
+    if results_only:
+        assert all("获知方式" not in item and "传话人" not in item for item in evidence)
+    elif "/" in first:
+        assert [item["传递方式"] for item in evidence] == [first.split("/")[1], second.split("/")[1]]
+    else:
+        assert [item["获知方式"] for item in evidence] == [first, second]

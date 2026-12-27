@@ -42,11 +42,14 @@ class CreativeTask:
         return _HISTORY_LABELS.get(self.kind, label) + message
 
     @staticmethod
-    def answer_boundary(scope):
+    def answer_boundary(evidence):
+        scope = evidence[0]["知情范围"]
         if scope == "部分":
             return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
+        if "获知方式" not in evidence[0]:
+            return "\n用一句自然的台词答完所问结果，到此为止。"
         return ""
 
     def instructions(self, *, perspective=False):
@@ -64,7 +67,7 @@ class CreativeTask:
             return (
                 "\n用角色自己的话回答玩家，只说台词。让性格体现在措辞里，别靠补写经历来表现。"
                 "按 dialogue_evidence 中的事实状态回答事情本身。否定就明确说没发生，未知只表示无法确认，别顺着问法猜。"
-                "先答具体内容，问到来源才说传话人或亲历。转述用「某人说……」就够了，不再追加自己的见闻。"
+                "获知方式说明消息来源，谁做了什么以各条原话为准。只在问到时讲自己的经历或消息来源。"
             )
         mode = _CREATIVE_MODES[self.mode]
         if self.kind == "author":

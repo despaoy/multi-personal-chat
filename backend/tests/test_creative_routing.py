@@ -1091,3 +1091,17 @@ async def test_child_scene_recall_only_uses_trimmed_visible_parent_prose(branch,
         assert "只有之后已发生的移动" not in current
     elif case == "fits":
         assert not candidates
+
+
+def test_results_only_still_checks_messenger_and_source():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "老师发短信告诉班长出发改在周五。", "阶段": "剧情阶段0"},
+             {"quote": "班长把新日期告诉夜子。", "阶段": "剧情阶段1"}]
+    relay = ["转述", "成立", 2, "周五", "班长"]
+    assert _selected(["仅结果", relay], lines, "夜子") == [
+        {"quote": "周五", "阶段": "剧情阶段0", "知情范围": "全部", "事实状态": "成立"}
+    ]
+    for invalid in ([*relay, "短信"], relay[:-1], [*relay[:-1], "老师"], ["目睹", "成立", 1], ["亲历", "成立", 1]):
+        with pytest.raises(ValueError):
+            _selected(["仅结果", invalid], lines, "夜子")
