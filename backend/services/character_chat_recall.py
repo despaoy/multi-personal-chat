@@ -587,7 +587,7 @@ def _recover_statements(
             if len(pair) > len(quotes):
                 return pair
         for quote in quotes + additions:
-            quote["剧情事件"] = "玩家说，原话中的我指玩家" if quote["role"] == "user" else "已写正文"
+            quote["剧情事件"] = "剧情输入" if quote["role"] == "user" else "已写正文"
         for offset, quote in enumerate(quotes):
             quote["_distance"] = 2 * distance + offset
         recovered.extend(quotes)

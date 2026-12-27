@@ -618,10 +618,7 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
             events = any("剧情事件" in quote for quote in selected)
             scene = request.creative_prose and selected[0].get("scene")
             if events:
-                evidence += (
-                    "\n剧情事件按发生顺序排列，摘要只概括部分经过。结合后续剧情，以最后发生的变化为准，直接回答所问的事实，不复述第一人称原话或补写经过。"
-                    "物品交接以最后实际接收者为准。问谁知情时列全有依据的人，包括实际告知者和听到的人。"
-                )
+                evidence += "\n摘要只概括部分经过。结合后续剧情核对所问时点的实际交接和消息传递，区分事实和各人所知。"
             if scene == "分叉前":
                 evidence += "\n先核对本次分支前提是否改变地点，再按后续剧情更新。没有变化时才沿用分叉前的位置。"
             elif scene:

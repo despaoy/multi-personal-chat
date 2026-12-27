@@ -197,7 +197,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     covered = {source["turn_id"] for segment in summaries for source in segment["sources"]}
     recent = {turn["id"] for turn in retained[-RECENT_TURNS:]}
     foldable = covered - recent
-    persona = f"扮演以下角色，以人物的立场自然回应。角色名：{settings['name']}\n{settings['persona']}"
+    in_character = not prose or (task.mode == "roleplay" and input_kind != "discussion")
+    frame = "扮演以下角色，以人物的立场自然回应。" if in_character else "创作参考资料。"
+    persona = f"{frame}角色名：{settings['name']}\n{settings['persona']}"
     today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
     if not prose:
         persona += f"\n本次对话日期为 {today}（UTC+8）。剧情中的时间以剧情为准。"
@@ -403,7 +405,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         openings = ()
     if prose and premise:
         # Keep perspective next to each opening, even when it moves back into history.
-        voice = f"【已生效的开场，玩家陈述，我指玩家，你指{settings['name']}】"
+        voice = f"【已生效的开场，玩家陈述，我指玩家，你指{settings['name']}】" if in_character else "【已生效的开场】"
         openings = tuple((back, voice + text) for back, text in openings)
         premise = "\n后续调整：".join(text for _, text in openings) if openings else voice + premise
     reference = {
