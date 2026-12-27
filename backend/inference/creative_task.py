@@ -41,6 +41,14 @@ class CreativeTask:
         label = f"【玩家与{self.character}的场景】" if self.mode == "roleplay" else "【剧情输入】"
         return _HISTORY_LABELS.get(self.kind, label) + message
 
+    @staticmethod
+    def answer_boundary(scope):
+        if scope == "部分":
+            return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
+        if scope in ("不知", "不明"):
+            return "\n这次没有可确认的答案。用一句简短的角色台词表达不确定，到此为止，不解释原因。"
+        return ""
+
     def instructions(self, *, perspective=False):
         if self.kind == "source":
             return (
@@ -54,9 +62,9 @@ class CreativeTask:
             )
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
-                "\n用角色平时说话的口吻直接答复，把 dialogue_evidence 里已知的事实自然连起来。"
-                "只答玩家问的内容。问到来源时，按每项的获知方式简短说明，说到有依据的地方就停。"
-                "不知道的部分就坦白说不清，不明时不猜自己是否听过。只说台词，不谈记录或标签，不续写。"
+                "\n用角色自己的话回答玩家，只说台词。让性格体现在措辞里，别靠补写经历来表现。"
+                "只转达 dialogue_evidence 支持的事实。玩家的猜测不是事实，肯定和否定都需要依据。"
+                "问到来源才说各项是怎么知道的。说不准的就自然留白，不提记录、标签或剧情。"
             )
         mode = _CREATIVE_MODES[self.mode]
         if self.kind == "author":

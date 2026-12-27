@@ -663,6 +663,8 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                 content = prefix + evidence + "\n\n" + marker + query
             else:
                 content = evidence + "\n\n" + content
+            if perspective:
+                content += request.creative_task.answer_boundary(selected[0]["知情范围"])
             candidate = {**current, "content": content}
             available = limit - _message_cost((*fixed, candidate))
             if available >= 0:
