@@ -546,7 +546,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 hits = await asyncio.to_thread(candidates, primary, folded, perspective=bool(character))
                 reviewed = set()
                 quotes = await select_story(message, hits, generate, window, story_vectors,
-                                            character=character, reviewed=reviewed)
+                                            character=character, reviewed=reviewed,
+                                            branch_hypothesis=premise if character and inherited else "")
                 if not quotes or "角色视角" not in quotes[0]:
                     return None if full else quotes
                 # Rebudget only the previously visible history. A shorter excerpt must

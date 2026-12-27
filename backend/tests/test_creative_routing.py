@@ -775,6 +775,40 @@ async def test_roleplay_correction_across_history_cut(long_story, window, inform
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("padding", [0, 8])
+async def test_sibling_branches_review_their_own_disclosure(branch, padding):
+    repo, template = branch
+    parent = repo.create("1", template["character_id"], "商行", hypothesis="商行今天搬家。",
+                         creative=dict(mode="roleplay", sources="explicit", temperature=0.8, settings=[]))
+    handoff = "妃离开后，我把青铜钥匙交给白鹭。"
+    repo.commit_turn(parent, "first", handoff, "嗯。", "fixture")
+    parent, path = repo.snapshot("1", parent["id"])
+    premises = ["交接仍然保密，妃毫不知情。", "白鹭把交接经过和结果当面告诉了妃。"]
+
+    for informed, premise in enumerate(premises):
+        child = repo.create("1", parent["character_id"], "岔路", source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=path[-1]["id"], hypothesis=premise)
+        session, turns = repo.snapshot("1", child["id"])
+        turns.extend(dict(id=str(i), session_id=child["id"], input_kind="story",
+                          message="走廊很安静。" * 100, reply="云影缓慢移动。" * 70) for i in range(padding))
+        request = prepare_request(session, turns, "青铜钥匙交给谁了？", complete_path=True)
+
+        async def generate(*, messages, stream=True, premise=premise, informed=informed, **kwargs):
+            assert premise not in messages[0]["content"]
+            assert premises[1 - informed] not in str(messages)
+            if not stream:
+                data = json.loads(messages[-1]["content"])
+                assert "【剧情阶段2】" + premise in data["branch_hypothesis"]
+                assert data["candidates"][0]["阶段"] == "剧情阶段1"
+                assert data["candidates"][0]["quote"] == handoff
+                return '["转述",1]' if informed else '["不知"]'
+            assert (handoff in str(messages)) == bool(informed)
+            return "好。"
+
+        await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+
+
+@pytest.mark.asyncio
 async def test_shorter_roleplay_prompt_cannot_restore_hidden_history(long_story, monkeypatch):
     from inference import generation_request as generation
 
@@ -830,7 +864,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
     result = await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
     current = result.plan.messages[-1]["content"]
     block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
-    assert "转述说谁告诉了你" in result.plan.messages[0]["content"]
+    assert request.creative_task.instructions(perspective=True) in result.plan.messages[0]["content"]
     assert [(q["quote"], q["角色视角"]) for q in json.loads(block)] == [(lines[1], "转述")]
 
 
