@@ -3,6 +3,7 @@
 import json
 import random
 from dataclasses import replace
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -226,6 +227,12 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
         assert end not in {item["quote"] for _, item in hits}
 
 
+def _answer_evidence(result):
+    current = result.plan.messages[-1]["content"]
+    block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
+    return json.loads(unescape(block))
+
+
 def _answer_cases():
     for name in ("perspective", "knowledge", "grounding"):
         for i, row in enumerate(cases(name), 1):
@@ -267,25 +274,35 @@ async def test_roleplay_answer_context(tmp_path, line, premise, question, scope,
 
         result = await generate_character_response(request, generate)
         content = "\n".join(m["content"] for m in result.plan.messages)
-        assert f'"知情范围": "{scope}"' in content
-        assert f'"事实状态": "{status}"' in content
-        if method != "未知":
-            assert f'"获知方式": "{method}"' in content
-        assert fact == "-" or fact in content
+        evidence = _answer_evidence(result)
         if fact == "-":
+            assert evidence == [{"知情范围": scope, "事实状态": "未知"}]
             assert line not in content
+        else:
+            (entry,) = evidence
+            assert (entry["quote"], entry["获知方式"], entry["事实状态"], entry["知情范围"]) == (
+                fact, method, status, scope,
+            )
         # A leading question may contain the unsupported claim. It must not become evidence.
         assert other == "-" or other not in content.rpartition("<user_query>")[0]
     finally:
         db.close_connection()
 
 
+def _mixed_cases():
+    for i, row in enumerate(cases("mixed"), 1):
+        yield pytest.param(*row, "成立", row[-1] == "部分", id=f"mixed-{i}")
+    for trimmed in (False, True):
+        yield pytest.param(
+            "站长告诉夜子末班车改在西站发车。", "夜子没上末班车，司机把行李寄存在南门，没告诉她。",
+            "末班车在哪发车，你上车了吗，行李在哪？", "西站", "转述", "没上末班车", "南门", "部分", "否定", trimmed,
+            id="contrast-trimmed" if trimmed else "contrast-full",
+        )
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "early,late,question,a,method,b,hidden,scope",
-    [pytest.param(*row, id=f"mixed-{i}") for i, row in enumerate(cases("mixed"), 1)],
-)
-async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b, hidden, scope):
+@pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope,status,trimmed", list(_mixed_cases()))
+async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b, hidden, scope, status, trimmed):
     """Check projection independently of model quality, including reversed reader order."""
     db = SQLiteDB(tmp_path / "mixed.db")
     try:
@@ -298,7 +315,7 @@ async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b
         turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
                  for i, line in enumerate((early, "雨停了。", late))]
         # Exercise the same projection when the original exchange falls outside the window.
-        if scope == "部分":
+        if trimmed:
             turns.extend(dict(id=str(i), session_id=session["id"], input_kind="story",
                               message="树影缓慢移动。" * 90, reply="走廊很安静。" * 60) for i in range(3, 15))
         request = prepare_request(session, turns, question, complete_path=True)
@@ -308,12 +325,13 @@ async def test_mixed_story_sources(tmp_path, early, late, question, a, method, b
                 return "嗯。"
             data = json.loads(messages[-1]["content"])
             ids = {item["quote"]: item["id"] for item in data["candidates"]}
-            return json.dumps([scope, [other, "成立", ids[late], b], [method, "成立", ids[early], a]], ensure_ascii=False)
+            return json.dumps([scope, [other, status, ids[late], b], [method, "成立", ids[early], a]])
 
         result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
         text = "\n".join(m["content"] for m in result.plan.messages)
-        block = text.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
-        assert [(q["quote"], q["获知方式"]) for q in json.loads(block)] == [(a, method), (b, other)]
+        assert [(q["quote"], q["获知方式"], q["事实状态"], q["知情范围"]) for q in _answer_evidence(result)] == [
+            (a, method, "成立", scope), (b, other, status, scope),
+        ]
         assert hidden == "-" or hidden not in text
     finally:
         db.close_connection()
