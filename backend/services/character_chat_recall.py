@@ -244,7 +244,7 @@ def _quote(turn, role, line, dates):
 STORY_READER_LIMIT = 16
 
 
-def story_candidates(question, indexed, primary, folded, dates, *, limit):
+def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     if not (primary or folded) or not re.search(r"[?？]|什么|谁|哪里|怎么|是否|哪[个天里]", question):
         return []
@@ -253,7 +253,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
     except ValueError:
         return []
     terms = _recall_terms(question, None)
-    if not terms:
+    if not terms and not semantic:
         return []
 
     def grams(text):
@@ -262,6 +262,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
     query = grams(question)
     event = _story_event_filter(question, terms)
     needles = terms | query
+    extra = {}
     rows = []
     omitted = {}
     for turn, allowed, compacted, index in reversed(indexed):
@@ -275,7 +276,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
         omitted[turn["position"]] = turn
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
-            if not plot_line(turn, role) or not any(t in text for t in needles):
+            collect = semantic and len(extra) < limit
+            if not plot_line(turn, role) or (not collect and not any(t in text for t in needles)):
                 continue
             for sequence, line in reversed(list(enumerate(quote_lines(turn[key])))):
                 if not 3 <= len(line) <= 140 or line.endswith(("?", "？")):
@@ -283,9 +285,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
                 text = line.casefold()
                 words = sum(len(t) for t in terms if t in text)
                 overlap = len(query & grams(text))
+                location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
                 if words or overlap >= 2:
-                    location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
+                elif semantic and len(extra) < limit:
+                    # Only the local encoder sees unmatched text. Prefer recent distinct passages.
+                    key = (turn["session_id"], role, line)
+                    extra.setdefault(key, ({**location, "semantic_only": True}, _quote(turn, role, line, dates)))
 
     # Reciprocal ranks avoid comparing unlike scores. Recent mentions win ties.
     scores = [0.0] * len(rows)
@@ -303,7 +309,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
             distinct.setdefault(key, i)
             if len(distinct) == limit:
                 break
-        ranked = list(dict.fromkeys([*distinct.values(), *ranked]))
+        ranked = list(distinct.values()) if semantic else list(dict.fromkeys([*distinct.values(), *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
 
     # A follow-up may refer to an object from the hit without repeating the question.
@@ -323,7 +329,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
                 if pair not in hits:
                     hits.append(pair)
                 break
-    return hits
+    if extra and len(hits) < limit:
+        direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
+        hits.extend(pair for key, pair in extra.items() if key not in direct)
+    return hits[:limit]
 
 
 def paired_evidence(candidates, quotes):

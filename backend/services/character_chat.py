@@ -483,12 +483,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
-            return story_candidates(message, indexed, primary, folded, dates, limit=limit)
+            return story_candidates(message, indexed, primary, folded, dates, limit=limit, semantic=story_vectors)
 
         def recover(primary, folded):
             quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
             if choose_story and len(quotes) < 2:
-                return paired_evidence(candidates(primary, folded), quotes)
+                direct = [hit for hit in candidates(primary, folded) if not hit[0].get("semantic_only")]
+                return paired_evidence(direct, quotes)
             return quotes
 
         async def select(primary, folded, generate, window):

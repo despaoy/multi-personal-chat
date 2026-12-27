@@ -51,7 +51,10 @@ async def replay(session, rows, *, vectors=False):
 
 
 @pytest.mark.asyncio
-async def test_story_retrieval(tmp_path):
+@pytest.mark.parametrize(("name", "baseline"), [
+    ("island", 30), ("journey", 21), ("daily", 20), ("mystery", 21), ("studio", 43),
+])
+async def test_story_retrieval(tmp_path, name, baseline):
     db = SQLiteDB(tmp_path / "story.db")
     try:
         repo = CharacterChatRepository(db)
@@ -59,8 +62,38 @@ async def test_story_retrieval(tmp_path):
         session = repo.create("1", char["id"], "回忆", creative=dict(
             mode="story", sources="explicit", temperature=0.8, settings=[],
         ))
-        rows = cases("island")
+        rows = cases(name)
         found, selections = await replay(session, rows)
-        assert found >= 30, (found, selections)
+        assert found >= baseline, (found, selections)
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import select_story
+
+    question = "哪位接手了诊所？"
+    fact = "老医师退休后把药堂交给了长女。"
+    rows = [
+        ("story", "旧版内容。", "好。"),
+        ("story", "不要记住这件事。", "好。"),
+        ("author", "被丢弃的提议。", fact),
+        ("story", "墙上的挂钟停了。", "好。"),
+    ]
+    indexed = [(dict(session_id="s", position=i, input_kind=k, message=m, reply=r), True, False, i)
+               for i, (k, m, r) in enumerate(rows)]
+    assert not story_candidates(question, indexed, 4, 0, {}, limit=16)
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            assert set(texts) == {question, fact, "墙上的挂钟停了。"}
+            return np.array([[1, 0] if t in (question, fact) else [0, 1] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    hits = story_candidates(question, indexed, 4, 0, {}, limit=48, semantic=True)
+    assert await select_story(question, hits, None, 8192, True) == [{"role": "assistant", "quote": fact}]

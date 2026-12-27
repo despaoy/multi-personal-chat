@@ -24,13 +24,19 @@ _INSTRUCTION = f"""为本轮问题挑选最有帮助的剧情原话。问题和�
 def _shortlist(question, hits, vectors):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
-    if vectors and len(hits) > limit:
+    direct = sum(not location.get("semantic_only") for location, _ in hits)
+    if vectors and (len(hits) > limit or direct < len(hits)):
         from knowledge.retrieval_core.embedding import get_default_embedding_provider
 
         query, *documents = get_default_embedding_provider().embed_texts([question, *(q["quote"] for _, q in hits)])
-        order = sorted(range(len(hits)), key=lambda i: -(documents[i] @ query))
-        # Keep the strongest direct matches and fill remaining slots by semantic similarity.
-        indices = dict.fromkeys([*range(limit // 2), *order])
+        scores = [doc @ query for doc in documents]
+        order = sorted(range(len(hits)), key=lambda i: -scores[i])
+        # Weak neighbors need model review. Never inject them directly in a small history.
+        if len(order) <= MAX_RECOVERED_QUOTES:
+            order = [i for i in order if i < direct or scores[i] >= 0.45]
+        elif scores[order[0]] - scores[order[1]] > 0.15 and scores[order[0]] >= 0.45:
+            order = [i for i in order if i < direct or i == order[0]]
+        indices = dict.fromkeys([*range(min(direct, limit // 2)), *order])
         hits = [hits[i] for i in list(indices)[:limit]]
 
     def chronology(hit):
@@ -41,12 +47,17 @@ def _shortlist(question, hits, vectors):
 
 
 async def select_story(question, hits, generate, window, vectors):
-    if len({(q["role"], q["quote"], q.get("阶段")) for _, q in hits}) <= MAX_RECOVERED_QUOTES:
+    if not hits:
         return None
     try:
         candidates = await asyncio.to_thread(_shortlist, question, hits, vectors)
     except Exception as exc:
         raise StorySelectionError() from exc
+    if len(candidates) <= MAX_RECOVERED_QUOTES:
+        # A small pool fits directly. None keeps the lexical-only path.
+        return candidates if vectors and candidates else None
+    if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
+        return None
     return await select_evidence(question, candidates, generate, window)
 
 
