@@ -241,6 +241,91 @@ def _quote(turn, role, line, dates):
     return item
 
 
+def story_candidates(question, indexed, primary, folded, dates):
+    """Fuse word matches and character bigrams on the active, recallable story path."""
+    if not (primary or folded) or not re.search(r"[?？]|什么|谁|哪里|怎么|是否|哪[个天里]", question):
+        return []
+    try:
+        masked_quotes(question)
+    except ValueError:
+        return []
+    terms = _recall_terms(question, None)
+    if not terms:
+        return []
+
+    def grams(text):
+        return set(re.findall(r"(?=(\w\w))", text.casefold()))
+
+    query = grams(question)
+    event = _story_event_filter(question, terms)
+    needles = terms | query
+    rows = []
+    omitted = {}
+    for turn, allowed, compacted, index in reversed(indexed):
+        if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
+            break
+        if index >= (folded if compacted else primary):
+            if event and any(plot_line(turn, role) and event(turn[key], visible=True)
+                             for role, key in (("user", "message"), ("assistant", "reply"))):
+                return []
+            continue
+        omitted[turn["position"]] = turn
+        for role, key in (("assistant", "reply"), ("user", "message")):
+            text = turn[key].casefold()
+            if not plot_line(turn, role) or not any(t in text for t in needles):
+                continue
+            for line in reversed(list(quote_lines(turn[key]))):
+                if not 3 <= len(line) <= 140 or line.endswith(("?", "？")):
+                    continue
+                text = line.casefold()
+                words = sum(len(t) for t in terms if t in text)
+                overlap = len(query & grams(text))
+                if words or overlap >= 2:
+                    rows.append((turn, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
+
+    # Reciprocal ranks avoid comparing unlike scores. Recent mentions win ties.
+    scores = [0.0] * len(rows)
+    for field in (2, 3):
+        for rank, i in enumerate(sorted(range(len(rows)), key=lambda i: -rows[i][field])):
+            if rows[i][field]:
+                scores[i] += 1 / (1 + rank)
+    best = sorted(range(len(rows)), key=lambda i: -scores[i])[:16]
+    hits = [rows[i][:2] for i in best]
+
+    # A follow-up may refer to an object from the hit without repeating the question.
+    for turn, anchor in hits.copy():
+        other = omitted.get(turn["position"] + 1)
+        if not other or len(hits) >= 16 or other["session_id"] != turn["session_id"]:
+            continue
+        for role, key in (("user", "message"), ("assistant", "reply")):
+            if not plot_line(other, role):
+                continue
+            line = next(quote_lines(other[key]), "")
+            if 3 <= len(line) <= 140 and not line.endswith(("?", "？")) and grams(line) & grams(anchor["quote"]):
+                pair = (other, _quote(other, role, line, dates))
+                if pair not in hits:
+                    hits.append(pair)
+                break
+    return hits
+
+
+def paired_evidence(candidates, quotes):
+    """Only a continuous active path can establish adjacency."""
+    for i, (turn, item) in enumerate(candidates):
+        for other, match in candidates[i + 1:]:
+            if (turn["session_id"] != other["session_id"] or item == match
+                    or abs(turn["position"] - other["position"]) != 1):
+                continue
+            pair = [item, match] if turn["position"] < other["position"] else [match, item]
+            if quotes:
+                anchor = {k: v for k, v in quotes[0].items() if k != "剧情事件"}
+                if anchor not in pair:
+                    continue
+                pair[pair.index(anchor)] = quotes[0]
+            return pair
+    return quotes
+
+
 def _adjacent_change(anchor, turn, following, dates):
     """Return at most one adjacent outcome, never search ahead for a matching change."""
     if not re.search(r"原定|原本|原来|最初|起初|定在|约好|预定|计划", anchor["quote"]):

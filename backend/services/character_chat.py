@@ -35,7 +35,12 @@ from services.character_chat_policy import (
     require_local_endpoint,
     require_local_provider,
 )
-from services.character_chat_recall import requests_original_words, trimmed_dialogue_quotes
+from services.character_chat_recall import (
+    paired_evidence,
+    requests_original_words,
+    story_candidates,
+    trimmed_dialogue_quotes,
+)
 from services.character_chat_scene import SceneRecallError, asks_current_scene, select_scene
 from services.character_chat_summary import (
     RECENT_TURNS,
@@ -464,7 +469,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         )
 
         def recover(primary, folded):
-            return trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
+            quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
+            if complete_path and prose and input_kind == "story" and not scene_question and len(quotes) < 2:
+                return paired_evidence(story_candidates(message, indexed, primary, folded, dates), quotes)
+            return quotes
 
         async def scene(primary, folded, generate, window):
             start = len(inherited) if session["mode"] == "branch" else 0

@@ -491,6 +491,25 @@ def test_story_evidence_survives_budget_changes(long_story, window):
     assert (fact in plan.messages[-1]["content"]) == (window == 4800)
 
 
+@pytest.mark.parametrize("boundary", ["continuous", "excluded", "opt_out", "discussion", "author", "source", "gap"])
+def test_story_search_keeps_related_original_on_active_path_only(long_story, boundary):
+    session, turns = long_story
+    turns[0].update(message="闻舟说那架黄铜天平是父亲开业时买的。", reply="好。")
+    change = "翻开分家文书，黄铜天平分给了二姐闻笙。"
+    turns[1].update(input_kind="story", message=change, reply="好。")
+    if boundary == "excluded":
+        session["state"]["summary_excluded_turn_ids"] = [turns[1]["id"]]
+    elif boundary == "opt_out":
+        turns[1]["reply"] = "不要记住这件事。"
+    elif boundary == "gap":
+        turns.insert(1, turns.pop(3))
+    elif boundary != "continuous":
+        turns[1]["input_kind"] = boundary
+    request = prepare_request(session, turns, "闻舟家那架天平算谁的？", complete_path=True)
+    current = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages[-1]["content"]
+    assert (change in current) == (boundary == "continuous")
+
+
 def test_trimmed_quote_does_not_turn_discarded_author_idea_into_plot(long_story):
     session, turns = long_story
     request = prepare_request(session, turns, "藏宝图在哪里？")
@@ -559,8 +578,9 @@ def test_recent_mention_does_not_hide_a_story_event(long_story, fact, later, que
 def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later):
     session, turns = long_story
     turns[0]["message"] = "钥匙交给了青竹。"
+    turns[1].update(input_kind="story", message="青竹说钥匙很旧。")
     turns[-1]["message"] = later
-    request = prepare_request(session, turns, "钥匙在谁手里？")
+    request = prepare_request(session, turns, "钥匙在谁手里？", complete_path=True)
     plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
     assert "钥匙交给了青竹。" not in plan.messages[-1]["content"]
 
