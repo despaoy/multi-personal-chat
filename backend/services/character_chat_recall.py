@@ -316,9 +316,21 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if rows[i][field]:
                 scores[i] += 1 / (1 + rank)
     ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
+    direct = STORY_READER_LIMIT // 2
+    # Repeated mentions of the same query terms can crowd out other parts of a question.
+    # Keep the strongest matches, then give each different overlap a place before repeats.
+    if semantic and len(ranked) > STORY_READER_LIMIT:
+        coverage = {}
+        for i in ranked:
+            matched = frozenset(query & grams(rows[i][1]["quote"]))
+            if matched:
+                coverage.setdefault(matched, i)
+                if len(coverage) == STORY_READER_LIMIT:
+                    break
+        ranked = list(dict.fromkeys([*ranked[:direct], *coverage.values(), *ranked]))
+
     # Preserve one exchange among the direct matches passed to the reader. A role's
     # reply can explain what they heard even when it shares only their name.
-    direct = STORY_READER_LIMIT // 2
     if semantic and len(ranked) > direct:
         by_turn = {}
         for i in ranked:

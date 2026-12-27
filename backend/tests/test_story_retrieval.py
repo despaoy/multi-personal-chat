@@ -378,3 +378,39 @@ async def test_relay_projects_only_answer_and_speaker(
             assert item["获知阶段"] == "剧情阶段1"
     assert early not in text and late not in text
     assert hidden == "-" or hidden not in text
+
+
+def test_repeated_topics_leave_room_for_other_parts_of_the_question():
+    from services.character_chat_recall import story_candidates
+
+    facts = ["夜子亲手把仓库钥匙交给了雨桐。", "夜子确认集合时间改到了傍晚。", "夜子得知出发地点改成东门。"]
+    lines = facts + [f"夜子把第{i}张出发地点和集合时间的登记表存进抽屉。" for i in range(29)]
+    indexed = [(dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates("夜子，仓库钥匙给了谁，出发地点和集合时间是什么？",
+                            indexed, len(lines), 0, {}, limit=16, semantic=True)
+    assert len(hits) == 16
+    assert set(facts) <= {item["quote"] for _, item in hits}
+
+
+@pytest.mark.asyncio
+async def test_serial_story_candidates(story_session):
+    """Measure joint coverage across a single long story before the model selects facts."""
+    _, session = story_session
+    rows = cases("serial")
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="窗外的云影慢慢移动。" * 24)
+             for i, (line,) in enumerate(rows[:32])]
+    for question, *answers, hidden in rows[32:]:
+        async def generate(*, messages, stream=True, answers=answers, **kwargs):
+            if stream:
+                return "嗯。"
+            pool = json.loads(messages[-1]["content"])["candidates"]
+            assert len(pool) <= 16
+            # Simulate a correct value selection, without testing source attribution.
+            facts = [["转述", "成立", c["id"], a] for c in pool for a in answers if a in c["quote"]]
+            return json.dumps(["全部", *facts])
+
+        request = prepare_request(session, turns, question, complete_path=True)
+        result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+        assert {item["quote"] for item in _answer_evidence(result)} == set(answers), question
+        assert all(hidden not in m["content"] for m in result.plan.messages)
