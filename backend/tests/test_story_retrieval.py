@@ -225,8 +225,11 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("line", "premise", "question", "scope", "method", "fact", "other"), cases("perspective"),
-                         ids=range(1, len(cases("perspective")) + 1))
+@pytest.mark.parametrize(
+    ("line", "premise", "question", "scope", "method", "fact", "other"),
+    [pytest.param(*row, id=f"{name}-{i}") for name in ("perspective", "knowledge")
+     for i, row in enumerate(cases(name), 1)],
+)
 async def test_branch_answer_context(tmp_path, line, premise, question, scope, method, fact, other):
     """Replay a correct reader decision and inspect what actually reaches the speaking role."""
     db = SQLiteDB(tmp_path / "perspective.db")
