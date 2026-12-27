@@ -482,7 +482,8 @@ def test_story_evidence_survives_budget_changes(long_story, window):
     fact = "阿衡打来电话，他已经知道爹住院了。"
     turns[0]["message"] = fact
     turns[-1]["message"] = "小芹把车票改到了周六。"
-    request = prepare_request(session, turns, "阿衡现在知道他爹住院了吗？")
+    memory = {"status": "confirmed", "origin": "user", "content": "阿衡喜欢喝柠檬茶。"}
+    request = prepare_request(session, turns, "阿衡现在知道他爹住院了吗？", [memory])
     plan = build_generation_request(replace(request, context_window_tokens=window, max_tokens=512))
     content = "".join(item["content"] for item in plan.messages)
     assert fact in content

@@ -372,7 +372,7 @@ def _recover_statements(
 
     # Current memory can answer ordinary questions, but cannot attest to a past utterance.
     oldest_first = first or bool(earliest)
-    if not oldest_first and any(score(text) for text in available[None]):
+    if not (creative or oldest_first) and any(score(text) for text in available[None]):
         return []
     # Historical questions can share most nouns with a more recent, different
     # scene. Keep recency for current state, and use it to break ties elsewhere.
@@ -430,9 +430,8 @@ def _recover_statements(
     recovered = []
     additions = []
     for distance, (turn, allowed, folded, index) in enumerate(turns):
-        # A segment may mention an earlier handoff while omitting a later one.
-        # For plot events check the underlying turns in reverse order instead.
-        if not (event or oldest_first or rank_history) and any(score(text) for text in available.get(turn["id"], ())):
+        # A shared name in memory or a summary cannot establish what happened in the story.
+        if not (creative or oldest_first) and any(score(text) for text in available.get(turn["id"], ())):
             return []
         eligible = [(role, key) for role, key in speakers if plot_line(turn, role)]
         matches = [turn[key] for _, key in eligible if score(turn[key])]
