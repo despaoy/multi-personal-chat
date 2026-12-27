@@ -908,7 +908,20 @@ def test_inconclusive_evidence_is_checked_but_never_shown():
     ]
 
 
+@pytest.mark.parametrize("marker", ["不知", "不明"])
+def test_explicit_unknown_subquestion_carries_no_evidence(marker):
+    from services.character_chat_selection import _selected
+
+    candidates = [{"quote": "班长转告夜子合唱在礼堂举行，夜子还不知道抽签顺序。"}]
+    fact = ["转述", "成立", 1, "礼堂"]
+    assert _selected(["部分", fact, [marker]], candidates, "夜子") == [
+        {"quote": "礼堂", "知情范围": "部分", "事实状态": "成立", "获知方式": "转述"}
+    ]
+
+
 @pytest.mark.parametrize("decision", [
+    '["部分",["不知"]]', '["全部",["亲历","成立",1],["不明"]]',
+    '["部分",["亲历","成立",1,"在场"],["不明",1]]', '["部分",["不明"],["亲历","成立",1,"伪造"]]',
     '["部分",["亲历","不明",1,"捏造"]]', '["全部",["亲历","不明",1,"在场"]]',
     '["全部",["亲历","未知",1,"在场"]]', '["部分",["转述","猜测",1,"在场"]]', '["不明",["亲历","否定",1]]',
     '["全部",["亲历","成立",1],["转述","成立",1]]', '["部分",["亲历","成立",1,"在场"],["转述","成立",1]]',

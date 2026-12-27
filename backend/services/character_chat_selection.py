@@ -88,6 +88,9 @@ def _known_facts(scope, facts, candidates):
 
     selected = {}
     for fact in facts:
+        # Some readers mark an unanswered subquestion explicitly. It contributes no evidence.
+        if scope == "部分" and fact in (["不知"], ["不明"]):
+            continue
         if not isinstance(fact, list) or len(fact) not in (3, 4):
             raise ValueError("Invalid story fact")
         method, status, i, *excerpt = fact
@@ -106,6 +109,8 @@ def _known_facts(scope, facts, candidates):
         if key in selected:
             raise ValueError("Duplicate story fact")
         selected[key] = {**candidate, "quote": span, "知情范围": scope, "获知方式": method, "事实状态": status}
+    if not selected:
+        raise ValueError("Partial knowledge requires evidence")
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     known = [selected[key] for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
     if not known and scope != "全部":
