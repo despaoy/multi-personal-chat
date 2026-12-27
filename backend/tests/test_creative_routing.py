@@ -142,6 +142,44 @@ def test_first_child_question_keeps_inherited_opening_before_the_handoff(branch,
         assert current.index(adjustment) < current.index("谁拿着钥匙？")
 
 
+@pytest.mark.parametrize("local_turns", [0, 8])
+def test_first_creative_fork_marks_inherited_chat_before_the_opening(branch, local_turns):
+    repo, template = branch
+    parent = repo.create("1", template["character_id"], "初识")
+    repo.commit_turn(parent, "offer", "青铜钥匙交给了青竹。", "知道了。", "fixture")
+    parent, history = repo.snapshot("1", parent["id"])
+    child = repo.create("1", parent["character_id"], "改写", source_session_id=parent["id"],
+                        source_revision=parent["revision"], source_turn_id=history[0]["id"],
+                        hypothesis="青铜钥匙现在由白鹭保管。", creative=template["state"]["creative"])
+    turns = [dict(id=str(i), session_id=child["id"], input_kind="story", message="阳光照进庭院。" * 95,
+                  reply="好。") for i in range(local_turns)]
+    request = prepare_request(child, turns, "青铜钥匙在谁手里？", complete_path=True)
+    messages = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512)).messages
+    content = "".join(m["content"] for m in messages)
+    assert "【剧情阶段1】青铜钥匙现在由白鹭保管。" in content
+    assert content.count("青铜钥匙交给了青竹。") == 1
+    assert "剧情阶段0" in content
+
+
+@pytest.mark.asyncio
+async def test_repeated_transfers_keep_their_original_sentence_order(long_story):
+    session, turns = long_story
+    names = ["青竹", "小满", "白鹭", "青竹"]
+    lines = [f"青铜钥匙交给了{name}。" for name in names]
+    turns[0]["message"] = "".join(lines)
+    # A fourth distinct line makes the evidence reader necessary.
+    turns[0]["message"] += "青铜钥匙是铜制的。"
+    request = prepare_request(session, turns, "青铜钥匙在谁手里？", complete_path=True)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+
+    async def choose(*, messages, **kwargs):
+        items = json.loads(messages[-1]["content"])["candidates"]
+        assert [i["quote"] for i in items][:4] == lines
+        return "[4]"
+
+    assert await plan.select_quote(choose, 4800)
+
+
 @pytest.mark.parametrize("source", ["quote", "visible", "summary", "manual"])
 def test_trimmed_story_distinguishes_handoffs_before_and_after_the_fork(branch, source):
     repo, parent = branch
@@ -598,7 +636,7 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
             return np.array([[1, 0]] + [[0, 1]] * 16 + [[1, 0]])
 
     monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
-    hits = [({"position": i, "message": str(i)}, {"role": "user", "quote": str(i)}) for i in range(17)]
+    hits = [({"position": i, "sequence": 0}, {"role": "user", "quote": str(i)}) for i in range(17)]
 
     async def generate(*, messages, **kwargs):
         items = json.loads(messages[-1]["content"])["candidates"]

@@ -34,8 +34,7 @@ def _shortlist(question, hits, vectors):
 
     def chronology(hit):
         turn, item = hit
-        key = "message" if item["role"] == "user" else "reply"
-        return turn["position"], key == "reply", turn[key].index(item["quote"])
+        return turn["position"], item["role"] == "assistant", turn["sequence"]
 
     return [item for _, item in sorted(hits, key=chronology)]
 

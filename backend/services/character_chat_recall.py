@@ -274,14 +274,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
             text = turn[key].casefold()
             if not plot_line(turn, role) or not any(t in text for t in needles):
                 continue
-            for line in reversed(list(quote_lines(turn[key]))):
+            for sequence, line in reversed(list(enumerate(quote_lines(turn[key])))):
                 if not 3 <= len(line) <= 140 or line.endswith(("?", "？")):
                     continue
                 text = line.casefold()
                 words = sum(len(t) for t in terms if t in text)
                 overlap = len(query & grams(text))
                 if words or overlap >= 2:
-                    rows.append((turn, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
+                    location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
+                    rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
 
     # Reciprocal ranks avoid comparing unlike scores. Recent mentions win ties.
     scores = [0.0] * len(rows)
@@ -302,7 +303,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
                 continue
             line = next(quote_lines(other[key]), "")
             if 3 <= len(line) <= 140 and not line.endswith(("?", "？")) and grams(line) & grams(anchor["quote"]):
-                pair = (other, _quote(other, role, line, dates))
+                location = dict(session_id=other["session_id"], position=other["position"], sequence=0)
+                pair = (location, _quote(other, role, line, dates))
                 if pair not in hits:
                     hits.append(pair)
                 break

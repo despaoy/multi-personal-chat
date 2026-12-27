@@ -140,7 +140,7 @@ def _branch_openings(session, turns, premise, edits):
     if "\n后续调整：".join(text for _, text in openings) != premise:
         return ()
     # A new child can have inherited openings before its first local turn.
-    return tuple(openings) if openings and openings[0][0] else ()
+    return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
 def _dialogue_dates(turns, today):
@@ -343,11 +343,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # A trimmed parent opening can force every premise back into the final message.
     # Keep the same timeline on visible turns, summaries and recovered quotes.
     stages, starts = {}, {}
-    if prose and len(openings) > 1:
+    # A first creative fork may follow ordinary dialogue with no premise of its own.
+    before_opening = prose and openings and openings[0][0] < len(retained)
+    if prose and (len(openings) > 1 or before_opening):
         starts = {back: f"剧情阶段{i}" for i, (back, _) in enumerate(openings, 1)}
         openings = tuple((back, f"【{starts[back]}】{text}") for back, text in openings)
         persona += "\n按剧情阶段编号从小到大核对。每阶段先应用该阶段的开场改写，再按本阶段实际发生的事件更新。"
-    stage = None
+    stage = "剧情阶段0" if before_opening else None
     for index, turn in enumerate(retained):
         turn_revision = turn.get("character_revision")
         # A branch can already inherit dialogue from the current version.
@@ -506,7 +508,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
-        branch_openings=() if non_restorable or edits else openings,
+        branch_openings=() if non_restorable or edits or (openings and not openings[0][0]) else openings,
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=examples, creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
