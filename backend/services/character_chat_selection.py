@@ -20,10 +20,10 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 优先保留能直接回答问题的依据，需要前后文时一并选取。
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
-_PERSPECTIVES = ("亲历", "转述", "不知", "部分", "不明")
-_ROLEPLAY = f"""character 是角色名，role 只是执笔方。仅在向角色核对往事时标注视角，优先选能证明人物如何得知或为何不知的原句。
-按所问事实标记人物视角：亲历、转述（别人告诉人物）、不知（明确不知）、部分（只获知一部分）、不明（依据不足）。
-只输出 JSON 数组，如 [[2,"转述"],[5,"不知"]]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。续写或其他任务只返回编号数组，如 [2,5]。"""
+_ROLEPLAY = f"""character 是角色名，role 只是执笔方。综合全部候选，判断该人物最终实际获知了什么。只输出一个 JSON 数组。
+向人物核对往事时，给出一个总体判断。人物全知晓时选能证明来源的原句，如 ["亲历",2] 或 ["转述",4]，最多 {MAX_RECOVERED_QUOTES} 个编号。
+若只知一部分或原句夹有秘密，只提供人物确知的一段连续原文，保留否定和条件，如 ["部分",3,"值班到周五"]。数组严格三项，不附原因。切勿把说过的全部当成听到的。
+人物明确不知用 ["不知"]，证据不足用 ["不明"]。续写或其他任务只返回编号数组，如 [2,5]。"""
 
 
 def _shortlist(question, hits, vectors):
@@ -67,22 +67,27 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
 
 
 def _selected(items, candidates, character):
-    if not isinstance(items, list) or len(items) > MAX_RECOVERED_QUOTES:
+    if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
-    tagged = bool(character and items and isinstance(items[0], list))
-    selected = {}
-    for item in items:
-        if tagged:
-            if not isinstance(item, list) or len(item) != 2 or item[1] not in _PERSPECTIVES:
-                raise ValueError("Invalid character perspective")
-            i, label = item
-        else:
-            i = item
-        if type(i) is not int or not 1 <= i <= len(candidates) or i in selected:
-            raise ValueError("Invalid story evidence ID")
-        quote = candidates[i - 1]
-        selected[i] = {**quote, "角色视角": label} if tagged else quote
-    return [selected[i] for i in sorted(selected)]
+    if not items:
+        return []
+    label = None
+    if character and isinstance(items[0], str):
+        label, *items = items
+        if label in ("不知", "不明") and not items:
+            return [{"角色视角": label}]
+        if label == "部分" and len(items) == 2:
+            i, span = items
+            if (type(i) is int and 1 <= i <= len(candidates) and isinstance(span, str)
+                    and span.strip() and span in candidates[i - 1]["quote"]):
+                return [{**candidates[i - 1], "quote": span, "角色视角": label}]
+        if label not in ("亲历", "转述") or not items:
+            raise ValueError("Invalid character perspective")
+    if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
+            or len(set(items)) != len(items)):
+        raise ValueError("Invalid story evidence IDs")
+    quotes = [candidates[i - 1] for i in sorted(items)]
+    return [{**q, "角色视角": label} for q in quotes] if label else quotes
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None):

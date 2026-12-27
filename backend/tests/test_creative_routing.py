@@ -659,6 +659,65 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("label", ["不知", "不明", "部分"])
+async def test_hidden_story_detail_cannot_return_through_summary_or_history(long_story, label):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    secret = "旧戏台"
+    turns[0]["message"] = "我喊了集合安排，六点到旧戏台碰头。集合消息发出。集合时间很早。集合前还有事。"
+    turns[0]["reply"] = "妃只听见时间。"
+    turns[-1]["reply"] = "后来妃收到我送来的蓝伞。"
+    session["state"]["summaries"] = [{
+        "sources": [{"turn_id": turns[0]["id"], "fingerprint": fingerprint(turns[0])}],
+        "summary": "定在旧戏台集合。",
+        "evidence": [{"turn_id": turns[0]["id"], "role": "user", "quote": secret}],
+    }]
+    request = prepare_request(session, turns, "几点在哪儿集合？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            entries = json.loads(messages[-1]["content"])["candidates"]
+            i = next(e["id"] for e in entries if secret in e["quote"])
+            return json.dumps([label, i, "六点"] if label == "部分" else [label])
+        text = "".join(m["content"] for m in messages)
+        assert secret not in text
+        assert ("六点" in text) == (label == "部分")
+        assert "蓝伞" in text
+        return "我没听清。"
+
+    await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_shorter_roleplay_prompt_cannot_restore_hidden_history(long_story, monkeypatch):
+    from inference import generation_request as generation
+
+    monkeypatch.setattr(generation, "_estimated_tokens", len)
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0]["message"] = "花市定在秘密花园。花市改过期。花市票卖光了。花市外下起雨。"
+    request = prepare_request(session, [turns[0], turns[-1]], "你知道花市在哪吗？", complete_path=True)
+    # Measure before the final placement of branch premises, as the budgeter does.
+    full = build_generation_request(replace(request, branch_openings=()))
+    limit = generation._message_cost(full.messages) + generation.CONTEXT_SAFETY_MARGIN_TOKENS + 512 - 1
+    request = replace(request, context_window_tokens=limit, max_tokens=512)
+    assert build_generation_request(request).select_quote is not None
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if not stream:
+            assert "秘密花园" in messages[-1]["content"]
+            return '["不知"]'
+        assert all("秘密花园" not in m["content"] for m in messages)
+        assert "角色视角" in messages[-1]["content"]
+        return "不知道。"
+
+    await generate_character_response(request, generate)
+
+
+@pytest.mark.asyncio
 async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
     session, turns = long_story
     session["state"]["creative"]["mode"] = "roleplay"
@@ -672,16 +731,19 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "妃"
         assert [item["quote"] for item in body["candidates"]] == lines
-        return '[[2,"转述"],[1,"不知"]]'
+        return '["转述",2]'
 
     result = await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
     current = result.plan.messages[-1]["content"]
     block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]
     assert "转述说谁告诉了你" in result.plan.messages[0]["content"]
-    assert [(q["quote"], q["角色视角"]) for q in json.loads(block)] == [(lines[0], "不知"), (lines[1], "转述")]
+    assert [(q["quote"], q["角色视角"]) for q in json.loads(block)] == [(lines[1], "转述")]
 
 
-@pytest.mark.parametrize("decision", ['[[true,"亲历"]]', '[[1,"猜测"]]', '[[1,"不明"],1]', '[[1,"不知"],[1,"转述"]]'])
+@pytest.mark.parametrize("decision", [
+    '["亲历",true]', '["猜测",1]', '["不明",1]', '["转述",1,1]', '["部分",1,"伪造"]',
+    '["部分",1,""]', '["部分",1]', '["部分",1,"在场","原因"]', '["部分",2,"在场"]',
+])
 @pytest.mark.asyncio
 async def test_reader_rejects_invalid_perspective(decision):
     from services.character_chat_selection import StorySelectionError, select_evidence

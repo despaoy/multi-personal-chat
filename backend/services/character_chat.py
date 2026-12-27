@@ -20,7 +20,12 @@ from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
 from inference.creative_task import CreativeTask, plot_line
 from inference.generation_options import read_generation_options
-from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
+from inference.generation_request import (
+    ContextAuthorityChangedError,
+    GenerationRequest,
+    StoryView,
+    generate_character_response,
+)
 from infra.environment import read_bool, read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository, initial_state
@@ -470,13 +475,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             end = summaries[i]["sources"][-1]["turn_id"]
             section = prompt_summaries[i]
             available[end] = [section["summary"], *(item["quote"] for item in section["evidence"])]
-        context = replace(
-            request.character_context,
-            conversation_reference_context=json.dumps({
-                **reference, "conversation_summaries": selected,
-                **({"本轮提问日期（今天）": today} if dates else {}),
-            }, ensure_ascii=False),
-        )
+
+        def reference_context(sections):
+            data = {**reference, "conversation_summaries": sections}
+            if dates:
+                data["本轮提问日期（今天）"] = today
+            return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
         choose_story = complete_path and prose and input_kind == "story" and not scene_question
 
@@ -496,7 +500,20 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if choose_story:
                 hits = await asyncio.to_thread(candidates, primary, folded)
                 character = task.character if task.mode == "roleplay" else None
-                return await select_story(message, hits, generate, window, story_vectors, character=character)
+                quotes = await select_story(message, hits, generate, window, story_vectors, character=character)
+                if not quotes or "角色视角" not in quotes[0]:
+                    return quotes
+                # Rebudget only the previously visible history. A shorter excerpt must
+                # never make the omitted source turn or its summary fit again.
+                positions = {location["position"] for location, _ in hits}
+                omitted = {t["id"] for t, *_ in indexed if t["position"] in positions}
+                sections = [prompt_summaries[i] for i in selected_indices
+                            if not any(s["turn_id"] in omitted for s in summaries[i]["sources"])]
+                visible = request.history[2 * primary:]
+                if folded < len(request.folded_turn_offsets):
+                    cut = {j for offset in request.folded_turn_offsets[:folded] for j in (offset, offset + 1)}
+                    visible = [m for j, m in enumerate(request.complete_history) if j not in cut]
+                return StoryView(quotes, visible, reference_context(sections))
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
             # Only the contiguous direct parent can establish the location before this fork.
@@ -510,7 +527,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             return [scene] if scene else None
 
         return replace(
-            request, character_context=context,
+            request, character_context=reference_context(selected),
             trimmed_dialogue_quotes=None if input_kind == "source" else recover,
             select_trimmed_dialogue=select if scene_question or choose_story else None,
         )

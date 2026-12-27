@@ -154,6 +154,31 @@ class RetrievalResult:
 
 
 @dataclass(frozen=True)
+class StoryView:
+    """Role-visible excerpts and the history that remained after truncation."""
+
+    quotes: list[Message]
+    history: list[Message]
+    context: CompiledCharacterContext
+
+    def apply(self, request: GenerationRequest) -> GenerationRequest:
+        # A branch opening is indexed from the end of the original transcript.
+        openings = request.branch_openings
+        if openings:
+            distance = 2 * openings[0][0]
+            history = request.complete_history or request.history
+            if tuple(self.history[-distance:]) != tuple(history[-distance:]):
+                openings = ()
+        return replace(request, history=self.history, character_context=self.context, branch_openings=openings,
+                       complete_history=(), folded_turn_offsets=(), with_summary_budget=None,
+                       select_trimmed_dialogue=None, selected_quotes=self.quotes)
+
+
+if TYPE_CHECKING:
+    StorySelector = Callable[..., Awaitable[StoryView | list[Message] | None]]
+
+
+@dataclass(frozen=True)
 class GenerationRequest:
     """Transport-neutral inputs that affect one character response."""
 
@@ -208,7 +233,7 @@ class GenerationRequest:
     summary_recent_turns: int = 0
     with_summary_budget: Callable[[GenerationRequest, int], GenerationRequest] | None = field(default=None, repr=False)
     trimmed_dialogue_quotes: Callable[[int, int], list[Message]] | None = field(default=None, repr=False)
-    select_trimmed_dialogue: Callable[..., Awaitable[list[Message] | None]] | None = field(default=None, repr=False)
+    select_trimmed_dialogue: StorySelector | None = field(default=None, repr=False)
     selected_quotes: list[Message] | None = field(default=None, repr=False)
     focus_long_dialogue: bool = False
     # (turns back from the end of the untrimmed transcript, premise introduced there)
@@ -235,7 +260,7 @@ class GenerationPlan:
     history_policy: str = "conversation"
     excluded_assistant_messages: int = 0
     character_context: CompiledCharacterContext | None = None
-    select_quote: Callable[..., Awaitable[list[Message] | None]] | None = field(default=None, repr=False, compare=False)
+    select_quote: StorySelector | None = field(default=None, repr=False, compare=False)
 
     @property
     def should_generate(self) -> bool:
@@ -670,7 +695,7 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
         omitted = sum(m["role"] == "user" for m in request.history) - sum(
             m["role"] == "user" for m in plan.messages[:-1]
         )
-        if omitted or request.folded_turn_offsets:
+        if omitted or request.folded_turn_offsets or request.selected_quotes:
             fixed = [m for m in plan.messages[:-1] if m["role"] == "system"]
             history = [m for m in plan.messages[:-1] if m["role"] != "system"]
             previous_budget = limit
@@ -1067,9 +1092,12 @@ async def generate_character_response(
             plan = await asyncio.to_thread(build_generation_request, request)
     generate_text = partial(_generate_text, generate, before_model_call=request.before_model_call)
     if plan.select_quote and not request.authority_refresh_count:
-        quotes = await plan.select_quote(generate_text, request.context_window_tokens)
-        if quotes is not None:
-            request = replace(request, selected_quotes=quotes)
+        selection = await plan.select_quote(generate_text, request.context_window_tokens)
+        if selection is not None:
+            if isinstance(selection, StoryView):
+                request = selection.apply(request)
+            else:
+                request = replace(request, selected_quotes=selection)
             plan = await asyncio.to_thread(build_generation_request, request)
     messages = [dict(message) for message in plan.messages]
     reply = await generate_text(
