@@ -360,7 +360,7 @@ async def test_mixed_story_sources(story_session, early, late, question, a, meth
 @pytest.mark.asyncio
 @pytest.mark.parametrize("trimmed", [False, True])
 @pytest.mark.parametrize("early,late,question,value,speaker,hidden,premise", [
-    *[row + ["-"] for row in cases("relay")], *cases("conflicts"),
+    *[row + ["-"] for row in cases("relay") + cases("delegation")], *cases("conflicts"),
 ])
 async def test_relay_projects_only_answer_and_speaker(
     story_session, early, late, question, value, speaker, hidden, premise, trimmed,
@@ -442,3 +442,27 @@ async def test_roleplay_answer_focus(story_session, early, late, question, a, b,
         assert [item["传递方式"] for item in evidence] == [first.split("/")[1], second.split("/")[1]]
     else:
         assert [item["获知方式"] for item in evidence] == [first, second]
+
+
+@pytest.mark.asyncio
+async def test_two_notices_keep_their_own_sources_in_a_long_story(story_session):
+    _, session = story_session
+    lines = [row[0] for row in cases("serial")[:32]]
+    lines[3], lines[9] = cases("delegation")[2][:2]
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="窗外的云影慢慢移动。" * 24)
+             for i, line in enumerate(lines)]
+    question = "夜子，末班渡船提前到几点了，谁打电话通知你的？还有，作家接船码头改在哪了，谁通知你的？"
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        ids = {c["quote"]: c["id"] for c in json.loads(messages[-1]["content"])["candidates"]}
+        return json.dumps(["含来源", ["转述", "成立", ids[lines[9]], "五点", "船工", "电话"],
+                          ["转述", "成立", ids[lines[6]], "柳港", "港务员", "电话"]])
+
+    request = prepare_request(session, turns, question, complete_path=True)
+    result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+    assert [(e["quote"], e["传话人"], e["传递方式"]) for e in _answer_evidence(result)] == [
+        ("柳港", "港务员", "电话"), ("五点", "船工", "电话"),
+    ]
+    assert all("东湾" not in m["content"] for m in result.plan.messages)

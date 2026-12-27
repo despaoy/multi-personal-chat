@@ -550,6 +550,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             branch_hypothesis=premise if character else "")
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
+                # Isolate one complete report from unrelated events. Multiple reports
+                # may still need the surrounding story to distinguish their subjects.
+                if CreativeTask.single_report(quotes):
+                    return StoryView(quotes, [], reference_context([]))
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.
                 positions = {pos for pos, _, _ in reviewed}

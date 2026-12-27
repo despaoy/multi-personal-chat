@@ -42,6 +42,10 @@ class CreativeTask:
         return _HISTORY_LABELS.get(self.kind, label) + message
 
     @staticmethod
+    def single_report(evidence):
+        return len(evidence) == 1 and evidence[0]["知情范围"] == "全部" and "传话人" in evidence[0]
+
+    @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         if scope == "部分":
@@ -50,6 +54,8 @@ class CreativeTask:
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:
             return "\n用一句自然的台词答完所问结果，到此为止。"
+        if CreativeTask.single_report(evidence):
+            return "\n用自己的口吻简短回答所问的事实和来源，没交代的细节留白。"
         return ""
 
     def instructions(self, *, perspective=False):
