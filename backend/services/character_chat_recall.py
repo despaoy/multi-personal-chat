@@ -305,6 +305,24 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if rows[i][field]:
                 scores[i] += 1 / (1 + rank)
     ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
+    # Preserve one exchange among the direct matches passed to the reader. A role's
+    # reply can explain what they heard even when it shares only their name.
+    if semantic and len(ranked) > STORY_READER_LIMIT:
+        direct = STORY_READER_LIMIT // 2
+        by_turn = {}
+        for i in ranked:
+            location, item = rows[i][:2]
+            by_turn.setdefault((location["position"], item["role"]), i)
+        for i in ranked[:direct - 1]:
+            location, item = rows[i][:2]
+            opposite = "assistant" if item["role"] == "user" else "user"
+            partner = by_turn.get((location["position"], opposite))
+            if partner is not None:
+                if partner not in ranked[:direct]:
+                    ranked.remove(partner)
+                    ranked.insert(direct - 1, partner)
+                break
+
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     if len(ranked) > STORY_READER_LIMIT:
         distinct = {}
