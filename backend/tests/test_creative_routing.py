@@ -747,6 +747,34 @@ async def test_roleplay_keeps_the_disclosure_even_without_word_overlap(long_stor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("window", [4800, 32768])
+@pytest.mark.parametrize("informed", [False, True])
+async def test_roleplay_correction_across_history_cut(long_story, window, informed):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    old = "阿明听错了，把集合地点北门转告了妃。"
+    new = "我向妃更正集合地点是南门。" if informed else "妃离开后我才核实集合地点是南门，没告诉她。"
+    turns[0].update(message=old, reply="嗯。")
+    turns[-1].update(message=new, reply="好。")
+    request = prepare_request(session, turns, "你听说的集合地点是哪儿？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            pool = json.loads(messages[-1]["content"])["candidates"]
+            assert [q["quote"] for q in pool] == [old, new]
+            return json.dumps(["转述", 2 if informed else 1])
+        content = "".join(m["content"] for m in messages)
+        assert ("南门" in content) == informed
+        assert ("北门" in content) != informed
+        return "知道了。"
+
+    await generate_character_response(replace(request, context_window_tokens=window, max_tokens=512), generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 async def test_shorter_roleplay_prompt_cannot_restore_hidden_history(long_story, monkeypatch):
     from inference import generation_request as generation
 
@@ -770,6 +798,17 @@ async def test_shorter_roleplay_prompt_cannot_restore_hidden_history(long_story,
         return "不知道。"
 
     await generate_character_response(request, generate)
+
+
+@pytest.mark.parametrize("label", ["亲历", "转述"])
+def test_known_story_excerpt_must_match_its_cited_line(label):
+    from services.character_chat_selection import _selected
+
+    candidate = {"role": "assistant", "quote": "阿洛说周六加演《桃花渡》。", "阶段": "剧情阶段2"}
+    span = "周六加演《桃花渡》"
+    assert _selected([label, 1, span], [candidate], "妃") == [
+        {**candidate, "quote": span, "角色视角": label}
+    ]
 
 
 @pytest.mark.asyncio
@@ -796,6 +835,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
 
 
 @pytest.mark.parametrize("decision", [
+    '["亲历",1,"编造的细节"]', '["转述",2,"我在场。"]',
     '[1]', '["亲历",true]', '["猜测",1]', '["不明",1]', '["转述",1,1]', '["部分",1,"伪造"]',
     '["部分",1,""]', '["部分",1]', '["部分",1,"在场","原因"]', '["部分",2,"在场"]',
 ])

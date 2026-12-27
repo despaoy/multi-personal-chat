@@ -513,20 +513,20 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         character = task.character if choose_story and task.mode == "roleplay" else None
 
         @lru_cache(maxsize=2)
-        def candidates(primary, folded):
-            full = character and not primary and not folded
-            if full:
+        def candidates(primary, folded, *, perspective=False):
+            # The reader needs later disclosures as well as the earlier, trimmed event.
+            if perspective:
                 primary = folded = len(indexed)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             hits = story_candidates(message, indexed, primary, folded, dates, limit=limit,
-                                    semantic=story_vectors or bool(character))
-            if not character or story_vectors:
+                                    semantic=story_vectors or perspective)
+            if not perspective or story_vectors:
                 return hits
             # Supply both sides of a matched exchange, even without an encoder.
             direct = [hit for hit in hits if not hit[0].get("semantic_only")]
-            if full and not direct:
+            if not direct:
                 return hits
-            if not full and len(direct) > MAX_RECOVERED_QUOTES:
+            if len(direct) > MAX_RECOVERED_QUOTES:
                 return direct
             anchors = {loc["position"] for loc, _ in direct}
             return [hit for hit in hits if hit[0]["position"] in anchors]
@@ -543,7 +543,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if full and not choose_story:
                 return None
             if choose_story:
-                hits = await asyncio.to_thread(candidates, primary, folded)
+                hits = await asyncio.to_thread(candidates, primary, folded, perspective=bool(character))
                 reviewed = set()
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=reviewed)
@@ -555,14 +555,17 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 omitted = {t["id"] for t, *_ in indexed if t["position"] in positions}
                 sections = [prompt_summaries[i] for i in selected_indices
                             if not any(s["turn_id"] in omitted for s in summaries[i]["sources"])]
-                if full:
-                    originals = [t for t, *_ in indexed if t["id"] not in non_restorable]
-                    visible = _visible_story_history(request.complete_history or request.history, originals, reviewed)
-                elif folded < len(request.folded_turn_offsets):
-                    cut = {j for offset in request.folded_turn_offsets[:folded] for j in (offset, offset + 1)}
-                    visible = [m for j, m in enumerate(request.complete_history) if j not in cut]
-                else:
-                    visible = request.history[2 * primary:]
+                originals, visible = [], []
+                history = request.complete_history or request.history
+                offset = 0
+                for turn, _, compact, pos in indexed:
+                    if turn["id"] in non_restorable:
+                        continue
+                    if pos >= (folded if compact else primary):
+                        originals.append(turn)
+                        visible.extend(history[offset:offset + 2])
+                    offset += 2
+                visible = _visible_story_history(visible, originals, reviewed)
                 return StoryView(quotes, visible, reference_context(sections))
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
