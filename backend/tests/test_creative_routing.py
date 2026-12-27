@@ -623,6 +623,17 @@ def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later)
     assert "钥匙交给了青竹。" not in plan.messages[-1]["content"]
 
 
+def test_repeated_description_does_not_crowd_out_an_earlier_transfer():
+    from services.character_chat_recall import story_candidates
+
+    transfer = "青铜钥匙交给了小满。"
+    lines = [transfer] + ["青铜钥匙的划痕很明显。"] * 50
+    rows = [(dict(position=i, session_id="s", message=line, reply="好。"), True, False, i)
+            for i, line in enumerate(lines)]
+    hits = story_candidates("青铜钥匙在谁手里？", rows, len(rows), 0, {}, limit=16)
+    assert transfer in [quote["quote"] for _, quote in hits[:2]]
+
+
 @pytest.mark.asyncio
 async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monkeypatch):
     import numpy as np

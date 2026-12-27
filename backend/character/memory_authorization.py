@@ -14,6 +14,8 @@ _DIRECT = re.compile(
 
 
 def explicit_memory_read_only(message: str) -> bool:
+    if "记忆" not in message:
+        return False
     pairs = {"“": "”", "‘": "’", "「": "」", "『": "』", '"': '"'}
     stack, outside = [], []
     escaped = False

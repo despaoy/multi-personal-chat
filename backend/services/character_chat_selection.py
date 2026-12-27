@@ -8,6 +8,7 @@ from inference.context_budget import ReviewContextBudget
 from inference.generation_request import ContextAuthorityChangedError
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
+from services.character_chat_recall import STORY_READER_LIMIT
 
 
 class StorySelectionError(RuntimeError):
@@ -22,7 +23,7 @@ _INSTRUCTION = f"""为本轮问题挑选最有帮助的剧情原话。问题和�
 
 def _shortlist(question, hits, vectors):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
-    limit = 16
+    limit = STORY_READER_LIMIT
     if vectors and len(hits) > limit:
         from knowledge.retrieval_core.embedding import get_default_embedding_provider
 
@@ -40,8 +41,6 @@ def _shortlist(question, hits, vectors):
 
 
 async def select_story(question, hits, generate, window, vectors):
-    if len(hits) <= MAX_RECOVERED_QUOTES:
-        return None
     if len({(q["role"], q["quote"], q.get("阶段")) for _, q in hits}) <= MAX_RECOVERED_QUOTES:
         return None
     try:

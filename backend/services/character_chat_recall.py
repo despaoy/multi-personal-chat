@@ -241,6 +241,9 @@ def _quote(turn, role, line, dates):
     return item
 
 
+STORY_READER_LIMIT = 16
+
+
 def story_candidates(question, indexed, primary, folded, dates, *, limit):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     if not (primary or folded) or not re.search(r"[?？]|什么|谁|哪里|怎么|是否|哪[个天里]", question):
@@ -290,13 +293,25 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit):
         for rank, i in enumerate(sorted(range(len(rows)), key=lambda i: -rows[i][field])):
             if rows[i][field]:
                 scores[i] += 1 / (1 + rank)
-    best = sorted(range(len(rows)), key=lambda i: -scores[i])[:limit]
-    hits = [rows[i][:2] for i in best]
+    ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
+    # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
+    if len(ranked) > STORY_READER_LIMIT:
+        distinct = {}
+        for i in ranked:
+            location, item = rows[i][:2]
+            key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
+            distinct.setdefault(key, i)
+            if len(distinct) == limit:
+                break
+        ranked = list(dict.fromkeys([*distinct.values(), *ranked]))
+    hits = [rows[i][:2] for i in ranked[:limit]]
 
     # A follow-up may refer to an object from the hit without repeating the question.
     for turn, anchor in hits.copy():
+        if len(hits) >= limit:
+            break
         other = omitted.get(turn["position"] + 1)
-        if not other or len(hits) >= limit or other["session_id"] != turn["session_id"]:
+        if not other or other["session_id"] != turn["session_id"]:
             continue
         for role, key in (("user", "message"), ("assistant", "reply")):
             if not plot_line(other, role):

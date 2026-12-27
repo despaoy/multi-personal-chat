@@ -37,6 +37,7 @@ from services.character_chat_policy import (
     require_local_provider,
 )
 from services.character_chat_recall import (
+    STORY_READER_LIMIT,
     paired_evidence,
     requests_original_words,
     story_candidates,
@@ -481,7 +482,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
-            return story_candidates(message, indexed, primary, folded, dates, limit=48 if story_vectors else 16)
+            limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
+            return story_candidates(message, indexed, primary, folded, dates, limit=limit)
 
         def recover(primary, folded):
             quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)

@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 
 _PAIRS = {"“": "”", "‘": "’", "「": "」", "『": "』", '"': '"'}
+_BOUNDARIES = (*_PAIRS, *_PAIRS.values())
 
 
 def has_source_selector(message):
@@ -17,6 +18,8 @@ def has_source_selector(message):
 
 
 def masked_quotes(message):
+    if not any(mark in message for mark in _BOUNDARIES):
+        return message, []
     masked = list(message)
     stack, quotes = [], []
     start = None
