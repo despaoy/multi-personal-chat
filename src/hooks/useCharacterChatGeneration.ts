@@ -13,6 +13,7 @@ const generationErrors: Record<string, string> = {
   completion_length: '回复达到模型长度上限，未保存为正式消息。建议请角色简短回答。',
   local_model_required: '此会话仅允许本地模型，请先配置本地模型服务。',
   local_search_required: '此会话仅允许本地原作资料检索，请先配置本地检索服务。',
+  story_selection_failed: '核对历史剧情时失败，请稍后重试。',
   scene_recall_failed: '从历史对话核对当前剧情地点时失败。',
   source_index_pending: '上次发送时，原作资料索引尚未就绪。',
   source_index_failed: '上次发送时，原作资料索引处理失败。',

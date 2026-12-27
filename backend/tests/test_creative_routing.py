@@ -586,6 +586,76 @@ def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later)
 
 
 @pytest.mark.asyncio
+async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import select_story
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            assert texts[0] == "班车几点？"
+            return np.array([[1, 0]] + [[0, 1]] * 16 + [[1, 0]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    hits = [({"position": i, "message": str(i)}, {"role": "user", "quote": str(i)}) for i in range(17)]
+
+    async def generate(*, messages, **kwargs):
+        items = json.loads(messages[-1]["content"])["candidates"]
+        assert len(items) == 16
+        assert items[0]["quote"] == "0" and items[-1]["quote"] == "16"
+        return "[16]"
+
+    assert await select_story("班车几点？", hits, generate, 8192, True) == [hits[-1][1]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["[4,2]", "[]", "[true]", "[1,1]", "[5]", "fits", "few"])
+async def test_story_selection_is_bounded_and_authoritative(long_story, decision):
+    from services.character_chat_selection import StorySelectionError
+
+    session, turns = long_story
+    lines = ["花市起初在南门。", "花市后来搬到西门。", "花市印过东门的海报。", "花市最终在北门开幕。"]
+    turns[0]["message"] = "".join(lines[:2] if decision == "few" else lines)
+    turns[1]["message"] = "花市在废案中。"
+    turns[2]["reply"] = "花市在原作中。"
+    turns[3]["message"] = "花市在讨论中。"
+    request = prepare_request(session, turns, "花市最后在哪儿开幕？", complete_path=True)
+    calls = []
+
+    async def check():
+        calls.append("check")
+
+    async def generate(*, messages, **kwargs):
+        if kwargs.get("stream") is False:
+            calls.append("select")
+            items = json.loads(messages[-1]["content"])["candidates"]
+            assert [i["quote"] for i in items] == lines
+            return decision
+        calls.append("reply")
+        return "收到。"
+
+    request = replace(request, context_window_tokens=32768 if decision == "fits" else 4800,
+                      max_tokens=512, before_model_call=check)
+    if decision in {"[true]", "[1,1]", "[5]"}:
+        with pytest.raises(StorySelectionError):
+            await generate_character_response(request, generate)
+        assert calls == ["check", "select"]
+        return
+    result = await generate_character_response(request, generate)
+    if decision in {"fits", "few"}:
+        assert calls == ["check", "reply"]
+        return
+    assert calls == ["check", "select", "check", "reply"]
+    current = result.plan.messages[-1]["content"]
+    assert lines[0] not in current and lines[2] not in current
+    if decision == "[]":
+        assert "<dialogue_evidence" not in current
+    else:
+        assert current.index(lines[1]) < current.index(lines[3])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", KINDS)
 async def test_trimmed_scene_selection_only_sees_scenes_from_the_story(long_story, kind):
     session, turns = long_story

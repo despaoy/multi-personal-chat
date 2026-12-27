@@ -40,6 +40,7 @@ from services.character_chat_memory import enrich_state
 from services.character_chat_policy import LocalOnlyPolicyError, creative_summary_status
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_scene import SceneRecallError
+from services.character_chat_selection import StorySelectionError
 from services.character_chat_summary import creative_summary_segment
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
@@ -525,6 +526,8 @@ async def generate_message(
         raise HTTPException(422, str(exc)) from exc
     except CreativeOutputError as exc:
         raise HTTPException(502, str(exc)) from exc
+    except StorySelectionError as exc:
+        raise HTTPException(503, "核对历史剧情时失败，请稍后重试。") from exc
     except SceneRecallError as exc:
         raise HTTPException(503, "从历史对话核对当前剧情地点时失败，请稍后重试。") from exc
     except SourceFailure as exc:

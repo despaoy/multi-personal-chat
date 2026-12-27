@@ -7,6 +7,7 @@ import os
 import time
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import lru_cache
 from html import escape
 
 from character.chat_relationship import relationship_dimension_guidance
@@ -20,7 +21,7 @@ from inference.context_budget import estimated_tokens
 from inference.creative_task import CreativeTask, plot_line
 from inference.generation_options import read_generation_options
 from inference.generation_request import ContextAuthorityChangedError, GenerationRequest, generate_character_response
-from infra.environment import read_positive_float
+from infra.environment import read_bool, read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository, initial_state
 from repositories.character_chat_generation import CharacterChatGenerationRepository
@@ -42,6 +43,7 @@ from services.character_chat_recall import (
     trimmed_dialogue_quotes,
 )
 from services.character_chat_scene import SceneRecallError, asks_current_scene, select_scene
+from services.character_chat_selection import StorySelectionError, select_story
 from services.character_chat_summary import (
     RECENT_TURNS,
     SEGMENT_SIZE,
@@ -169,7 +171,7 @@ _SETTING_LABELS = {
 
 
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
-                    input_kind="story", complete_path=False):
+                    input_kind="story", complete_path=False, story_vectors=False):
     creative = session["state"].get("creative")
     inherited = session["baseline"]["history"]
     settings = session["character"]["settings"]
@@ -468,13 +470,22 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             }, ensure_ascii=False),
         )
 
+        choose_story = complete_path and prose and input_kind == "story" and not scene_question
+
+        @lru_cache(maxsize=2)
+        def candidates(primary, folded):
+            return story_candidates(message, indexed, primary, folded, dates, limit=48 if story_vectors else 16)
+
         def recover(primary, folded):
             quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
-            if complete_path and prose and input_kind == "story" and not scene_question and len(quotes) < 2:
-                return paired_evidence(story_candidates(message, indexed, primary, folded, dates), quotes)
+            if choose_story and len(quotes) < 2:
+                return paired_evidence(candidates(primary, folded), quotes)
             return quotes
 
-        async def scene(primary, folded, generate, window):
+        async def select(primary, folded, generate, window):
+            if choose_story:
+                hits = await asyncio.to_thread(candidates, primary, folded)
+                return await select_story(message, hits, generate, window, story_vectors)
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
             # Only the contiguous direct parent can establish the location before this fork.
@@ -483,13 +494,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if prior.get("session_id") != parent or not prior.get("state_after", {}).get("creative"):
                     break
                 start -= 1
-            return await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
-                                      parent_id=parent)
+            scene = await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
+                                       parent_id=parent)
+            return [scene] if scene else None
 
         return replace(
             request, character_context=context,
             trimmed_dialogue_quotes=None if input_kind == "source" else recover,
-            select_trimmed_dialogue=scene if scene_question else None,
+            select_trimmed_dialogue=select if scene_question or choose_story else None,
         )
 
     return with_summary_budget(GenerationRequest(
@@ -580,7 +592,7 @@ class CharacterChatService:
             async with asyncio.timeout(600):
                 return await self.generate_claimed(session, turns, request_id, message, replace_turn_id, token, input_kind)
         except BaseException as exc:
-            if isinstance(exc, (SourceFailure, LocalOnlyPolicyError, SceneRecallError)):
+            if isinstance(exc, (SourceFailure, LocalOnlyPolicyError, SceneRecallError, StorySelectionError)):
                 code = exc.code
             elif isinstance(exc, CompletionLengthError):
                 code = "completion_length"
@@ -607,6 +619,7 @@ class CharacterChatService:
         if session["mode"] == "branch" and session["hypothesis"] and session["state"]["relationship"].get("origin") == "user":
             branch_edits = await asyncio.to_thread(self.repository.branch_relationship_edits, session, turns)
         request = prepare_request(session, turns, message, memories, proactive_messages=outreach,
+                                  story_vectors=read_bool(self.startup_env or {}, "CHARACTER_CHAT_VECTORS_ENABLED", False),
                                   branch_edits=branch_edits, input_kind=input_kind, complete_path=True)
         if not creative and (self.background or self.enrich):
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
