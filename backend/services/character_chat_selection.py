@@ -22,10 +22,10 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""character 是角色名，role 只是执笔方。以问题所指时点为界。选此前最后传到本人的版本，已收到的更正取代旧说法，之后才收到的更正不算。只输出一个 JSON 数组。
 逐项判断事件本身，不随问句正反改变。原文明确发生用“成立”，明确没发生用“否定”。只有准备、承诺或旁人描述，不能证明本人做过或没做过。亲眼看别人做用“目睹”，本人经历用“亲历”，别人告知用“转述”，核对传话是否到本人。
-首项是字符串，缺项用“部分”。都能答时按问题选：只问事实用“仅结果”；还问谁做、谁告诉本人或如何得知，用“含来源”。之后每项为 [获知方式,事实状态,编号,答案值]，最多 {MAX_RECOVERED_QUOTES} 条已知事实。
+首项是字符串，缺项用“部分”。都能答时按问题选：只问事实用“仅结果”；还问谁做、谁告诉本人或如何得知，用“含来源”。按问题中各件事的提问顺序列出 [获知方式,事实状态,编号,答案值]，最多 {MAX_RECOVERED_QUOTES} 条。每件事的答案和来源放在同一项。
 答案值从 quote 逐字连续短摘，保留条件和否定。仅结果保留对象和结果；问谁做的保留施事和动作；含来源时，在传话人后逐字摘送达句里的渠道名称，不加动词，如 ["转述","成立",1,"八点","小齐","电报"]。
 目睹和亲历用事实编号。转述从本人收到这条消息的那一步往回看，取实际送达句的编号，答案值后附该句中直接传给本人的人。委托未送达不算获知。从该句摘具体答案；该句只写传话动作时，才从更早的候选中唯一定位答案。传话人不明则仅用事实编号和答案值。
-例：1「老师托班长转告比赛改到周五，班长当面通知了小安」2「小安看到老师把赛场改到南馆」。问小安日期和地点，返回 ["仅结果",["转述","成立",1,"周五","班长"],["目睹","成立",2,"赛场改到南馆"]]。问日期和谁通知的，返回 ["含来源",["转述","成立",1,"周五","班长","当面"]]。
+例：1「老师托班长转告比赛改到周五，班长当面通知了小安」2「小安看到老师把赛场改到南馆」。问小安地点和日期，返回 ["仅结果",["目睹","成立",2,"赛场改到南馆"],["转述","成立",1,"周五","班长"]]。问日期和谁通知的，返回 ["含来源",["转述","成立",1,"周五","班长","当面"]]。
 未能证明结果的线索标为“不明”，不算已知事实。没有可确认的事实时只返回 ["不知"]（明确未获知）或 ["不明"]（证据不足），不附原句。仅当无需剧情事实、可自由创作时返回 []。"""
 
 
@@ -93,6 +93,7 @@ def _relay_origin(candidates, source, span):
 
 
 def _known_facts(scope, facts, candidates):
+    ordered = scope in ("仅结果", "含来源") and len(facts) > 1
     allow_full_line = scope == "全部"  # Legacy reader format.
     results_only = scope == "仅结果"
     if results_only or scope == "含来源":
@@ -142,6 +143,9 @@ def _known_facts(scope, facts, candidates):
             raise ValueError("Duplicate story fact")
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "知情范围": scope, "事实状态": status}
+        # Keep the question order even when the timeline below reverses it.
+        if ordered:
+            item["提问顺序"] = len(selected) + 1
         if not results_only:
             item.update({"获知方式": method, **relay})
         selected[key] = item

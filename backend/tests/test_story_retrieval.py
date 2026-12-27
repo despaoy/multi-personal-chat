@@ -462,7 +462,23 @@ async def test_two_notices_keep_their_own_sources_in_a_long_story(story_session)
 
     request = prepare_request(session, turns, question, complete_path=True)
     result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
-    assert [(e["quote"], e["传话人"], e["传递方式"]) for e in _answer_evidence(result)] == [
-        ("柳港", "港务员", "电话"), ("五点", "船工", "电话"),
+    assert [(e["quote"], e["传话人"], e["传递方式"], e["提问顺序"]) for e in _answer_evidence(result)] == [
+        ("柳港", "港务员", "电话", 2), ("五点", "船工", "电话", 1),
     ]
     assert all("东湾" not in m["content"] for m in result.plan.messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early,late,question,a,b,first,second,scope", cases("alignment"))
+async def test_question_order_is_independent_of_story_order(
+    story_session, early, late, question, a, b, first, second, scope,
+):
+    def decision(ids):
+        return [scope, ["转述", "成立", ids[late], b, second], ["转述", "成立", ids[early], a, first]]
+
+    evidence, _ = await _review_exchange(story_session, early, late, question, False, decision)
+    assert [(e["quote"], e["提问顺序"]) for e in evidence] == [(a, 2), (b, 1)]
+    if scope == "含来源":
+        assert [e["传话人"] for e in evidence] == [first, second]
+    else:
+        assert all("传话人" not in e for e in evidence)
