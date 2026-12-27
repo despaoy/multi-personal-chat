@@ -27,7 +27,9 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
         secret = "夜子离开后，我把密信交给了白鹭。"
         repo.commit_turn(session, "first", secret, "白鹭收起密信。", "fixture", input_kind="story")
         question = "夜子知道谁收到了密信吗？"
-        request = prepare_request(*repo.snapshot("1", session["id"]), question, input_kind=kind)
+        session, turns = repo.snapshot("1", session["id"])
+        session["state"]["relationship"].update(origin="user", dimensions={"tone": "playful"})
+        request = prepare_request(session, turns, question, input_kind=kind)
         messages = build_generation_request(request).messages
     finally:
         db.close_connection()
@@ -37,6 +39,8 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
     assert any("【剧情输入】" + secret in m["content"] for m in messages[1:-1])
     roleplay = mode == "roleplay" and kind == "story"
     assert ("扮演以下角色" in system) == roleplay
+    assert ("用角色口吻表达意愿" in system) == roleplay
+    assert system.count(request.creative_task.instructions()) == 1
     assert ("玩家直接对话" in system) == roleplay
     assert ("戏外讨论" in system) == (kind == "discussion")
     assert ("他人心声" in system) == (kind != "discussion")

@@ -369,7 +369,7 @@ def _system_prompt(request: GenerationRequest) -> str:
     # 3.3.0 起改由 build_grounded_user_message 放入用户消息的
     # <speaker_label> 不可信参考区。
     if request.creative_prose:
-        return prompt + STORY_POLICY
+        return prompt + STORY_POLICY + request.creative_task.instructions()
     if context is not None and context.branch_context:
         prompt += (
             "\n当前处于反事实分支。人物画像与原作引用描述原作背景；当前分支显式改变的事实仅在本分支成立。"
