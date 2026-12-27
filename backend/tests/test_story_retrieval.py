@@ -97,3 +97,17 @@ async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
     monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
     hits = story_candidates(question, indexed, 4, 0, {}, limit=48, semantic=True)
     assert await select_story(question, hits, None, 8192, True) == [{"role": "assistant", "quote": fact}]
+
+
+def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
+    from services.character_chat_recall import story_candidates
+
+    fact = "阿明将写好的书信寄往了远在山南的外婆家，附上了十个纸鹤和一串珠子。"
+    lines = [fact, *(f"阿明刚刚记完第{i}卷游记。" for i in range(60))]
+    indexed = [
+        (dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+        for i, line in enumerate(lines)
+    ]
+    hits = story_candidates("阿明那封家书寄给谁了？", indexed, len(lines), 0, {}, limit=48, semantic=True)
+    assert len(hits) == 48
+    assert any(item["quote"] == fact for _, item in hits)

@@ -293,7 +293,12 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     key = (turn["session_id"], role, line)
                     extra.setdefault(key, ({**location, "semantic_only": True}, _quote(turn, role, line, dates)))
 
-    # Reciprocal ranks avoid comparing unlike scores. Recent mentions win ties.
+    # When repeated names crowd the embedding pool, prefer lexical ties sharing more query characters.
+    if semantic and len(rows) > limit:
+        chars = set("".join(terms))
+        rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
+
+    # Reciprocal ranks avoid comparing unlike scores. Recent mentions win remaining ties.
     scores = [0.0] * len(rows)
     for field in (2, 3):
         for rank, i in enumerate(sorted(range(len(rows)), key=lambda i: -rows[i][field])):
