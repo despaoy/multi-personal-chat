@@ -113,12 +113,14 @@ def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     assert any(item["quote"] == fact for _, item in hits)
 
 
-def test_crowded_story_keeps_both_sides_of_a_matched_exchange():
+@pytest.mark.parametrize("matches", [10, 60])
+def test_crowded_story_keeps_both_sides_of_a_matched_exchange(matches):
     from services.character_chat_recall import STORY_READER_LIMIT, story_candidates
 
     call = "我隔着院墙喊给夜子听，明早六点出发，在旧戏台碰头。"
     heard = "夜子听清了出发时间，后半句却被一阵爆竹声盖了过去。"
-    rows = [(call, heard), *((f"夜子写完了第{i}页日记。", "嗯。") for i in range(60))]
+    rows = [(call, heard), *((f"夜子写完了第{i}页日记。", "嗯。") for i in range(matches))]
+    rows.extend((f"街对面第{i}家店亮起了灯。", "嗯。") for i in range(48))
     indexed = [
         (dict(session_id="s", position=i, input_kind="story", message=m, reply=r), True, False, i)
         for i, (m, r) in enumerate(rows)

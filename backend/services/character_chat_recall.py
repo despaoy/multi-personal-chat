@@ -307,8 +307,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
     # Preserve one exchange among the direct matches passed to the reader. A role's
     # reply can explain what they heard even when it shares only their name.
-    if semantic and len(ranked) > STORY_READER_LIMIT:
-        direct = STORY_READER_LIMIT // 2
+    direct = STORY_READER_LIMIT // 2
+    if semantic and len(ranked) > direct:
         by_turn = {}
         for i in ranked:
             location, item = rows[i][:2]
