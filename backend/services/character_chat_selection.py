@@ -26,7 +26,7 @@ _ROLEPLAY = f"""character 是角色名，role 只是执笔方。综合全部候�
 人物明确不知用 ["不知"]，证据不足用 ["不明"]。续写或其他任务只返回编号数组，如 [2,5]。"""
 
 
-def _shortlist(question, hits, vectors):
+def _shortlist(question, hits, vectors, *, roleplay=False):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -42,7 +42,12 @@ def _shortlist(question, hits, vectors):
         elif scores[order[0]] - scores[order[1]] > 0.15 and scores[order[0]] >= 0.45:
             order = [i for i in order if i < direct or i == order[0]]
         indices = dict.fromkeys([*range(min(direct, limit // 2)), *order])
-        hits = [hits[i] for i in list(indices)[:limit]]
+        if roleplay and len(hits) <= limit:
+            # The other side of a matched exchange may explain what the character heard.
+            positions = {hits[i][0]["position"] for i in indices}
+            hits = [hit for hit in hits if hit[0]["position"] in positions]
+        else:
+            hits = [hits[i] for i in list(indices)[:limit]]
 
     def chronology(hit):
         turn, item = hit
@@ -51,18 +56,25 @@ def _shortlist(question, hits, vectors):
     return [item for _, item in sorted(hits, key=chronology)]
 
 
-async def select_story(question, hits, generate, window, vectors, *, character=None):
+async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None):
     if not hits:
         return None
     try:
-        candidates = await asyncio.to_thread(_shortlist, question, hits, vectors)
+        candidates = await asyncio.to_thread(_shortlist, question, hits, vectors, roleplay=bool(character))
     except Exception as exc:
         raise StorySelectionError() from exc
-    if len(candidates) <= MAX_RECOVERED_QUOTES:
-        # A small pool fits directly. None keeps the lexical-only path.
-        return candidates if vectors and candidates else None
-    if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
+    # Even a single matching line may contain information the character never learned.
+    if not candidates:
         return None
+    if not character:
+        if len(candidates) <= MAX_RECOVERED_QUOTES:
+            return candidates if vectors else None
+        if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
+            return None
+    if reviewed is not None:
+        # Identical text can occur at different points in the story.
+        sent = {id(item) for item in candidates}
+        reviewed.update((loc["position"], item["role"], loc["sequence"]) for loc, item in hits if id(item) in sent)
     return await select_evidence(question, candidates, generate, window, character=character)
 
 

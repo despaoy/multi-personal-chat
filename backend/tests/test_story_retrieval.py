@@ -98,6 +98,71 @@ async def test_semantic_recall_keeps_only_authorized_originals(monkeypatch):
     hits = story_candidates(question, indexed, 4, 0, {}, limit=48, semantic=True)
     assert await select_story(question, hits, None, 8192, True) == [{"role": "assistant", "quote": fact}]
 
+    async def check(*, messages, **kwargs):
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        assert [item["quote"] for item in pool] == [fact]
+        return '["不明"]'
+
+    assert await select_story(question, hits, check, 8192, True, character="妃") == [{"角色视角": "不明"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vectors", [False, True])
+@pytest.mark.parametrize("informed", [False, True])
+async def test_small_roleplay_pool_checks_knowledge_before_returning_quotes(vectors, informed):
+    from services.character_chat_selection import select_story
+
+    secret = {"role": "user", "quote": "夜子走后我才把信交给了青竹。"}
+    report = {"role": "assistant", "quote": "第二天我告诉夜子信已经交给了青竹。"}
+    lines = [secret, report] if informed else [secret]
+    hits = [({"position": i, "sequence": 0}, line) for i, line in enumerate(lines)]
+    question = "夜子，信交给谁了？"
+    calls = []
+
+    async def generate(*, messages, **kwargs):
+        body = json.loads(messages[-1]["content"])
+        assert body["character"] == "夜子"
+        calls.append([item["quote"] for item in body["candidates"]])
+        return '["转述",2]' if informed else '["不知"]'
+
+    result = await select_story(question, hits, generate, 8192, vectors, character="夜子")
+    assert calls == [[line["quote"] for line in lines]]
+    assert result == ([{**report, "角色视角": "转述"}] if informed else [{"角色视角": "不知"}])
+    assert await select_story(question, hits, None, 8192, vectors) == (lines if vectors else None)
+
+
+@pytest.mark.asyncio
+async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import select_story
+
+    question = "夜子，明早几点在哪儿碰头来着？"
+    call = "我隔墙喊明早六点在旧戏台碰头。"
+    hearing = "她只听清了前半句。"
+    hits = [
+        (dict(position=i, sequence=0, semantic_only=True), dict(role=role, quote=text))
+        for i, role, text in [(0, "assistant", hearing), (1, "user", call), (1, "assistant", hearing)]
+    ]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1, 0] if t in (question, call) else [0, 1] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+
+    async def generate(*, messages, **kwargs):
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        assert [item["quote"] for item in pool] == [call, hearing]
+        return '["部分",1,"明早六点"]'
+
+    reviewed = set()
+    result = await select_story(question, hits, generate, 8192, True, character="夜子", reviewed=reviewed)
+    assert reviewed == {(1, "user", 0), (1, "assistant", 0)}
+    assert result == [{"role": "user", "quote": "明早六点", "角色视角": "部分"}]
+    assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
+
 
 def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     from services.character_chat_recall import story_candidates
