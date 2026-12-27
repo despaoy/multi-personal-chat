@@ -340,23 +340,42 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         ranked = list(distinct.values()) if semantic else list(dict.fromkeys([*distinct.values(), *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
 
-    # A follow-up may refer to an object from the hit without repeating the question.
-    for turn, anchor in hits.copy():
-        if len(hits) >= limit:
-            break
+    def following(pair, excluded=None):
+        turn, anchor = pair
         other = omitted.get(turn["position"] + 1)
         if not other or other["session_id"] != turn["session_id"]:
-            continue
+            return None
+        previous = anchor["quote"].casefold()
         for role, key in (("user", "message"), ("assistant", "reply")):
             if not plot_line(other, role):
                 continue
             line = next(quote_lines(other[key]), "")
-            if 3 <= len(line) <= 140 and not line.endswith(("?", "？")) and grams(line) & grams(anchor["quote"]):
-                location = dict(session_id=other["session_id"], position=other["position"], sequence=0)
-                pair = (location, _quote(other, role, line, dates))
-                if pair not in hits:
-                    hits.append(pair)
-                break
+            if not 3 <= len(line) <= 140 or line.endswith(("?", "？")) or not grams(line) & grams(previous):
+                continue
+            if excluded is not None and not any(
+                word in previous and word not in excluded for word in _recall_terms(line, None)
+            ):
+                continue
+            location = dict(session_id=other["session_id"], position=other["position"], sequence=0)
+            return location, _quote(other, role, line, dates)
+        return None
+
+    for hit in hits.copy():
+        if len(hits) >= limit:
+            break
+        pair = following(hit)
+        if pair and pair not in hits:
+            hits.append(pair)
+
+    # A correction may travel through an intermediary. Follow only the strongest
+    # hit and require a new shared term at each step, beyond the query itself.
+    if semantic and len(hits) > MAX_RECOVERED_QUOTES:
+        head = hits[0]
+        prompt = question.casefold()
+        bridge = following(head, prompt)
+        end = bridge and following(bridge, prompt + " " + head[1]["quote"].casefold())
+        if end and head[1].get("阶段") == bridge[1].get("阶段") == end[1].get("阶段"):
+            hits = [head, bridge, end] + [pair for pair in hits[1:] if pair not in (bridge, end)]
     if extra and len(hits) < limit:
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
         hits.extend(pair for key, pair in extra.items() if key not in direct)

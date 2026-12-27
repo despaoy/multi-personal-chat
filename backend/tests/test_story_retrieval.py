@@ -193,3 +193,31 @@ def test_crowded_story_keeps_both_sides_of_a_matched_exchange(matches):
     hits = story_candidates("夜子，明早几点在哪儿碰头来着？", indexed, len(rows), 0, {}, limit=48, semantic=True)
     assert len(hits) == 48
     assert {call, heard} <= {item["quote"] for _, item in hits[:STORY_READER_LIMIT // 2]}
+
+
+@pytest.mark.parametrize("boundary", ["none", "gap", "stage", "session", "discussion", "repeated"])
+def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
+    from services.character_chat_recall import story_candidates
+
+    head = "小凡告诉夜子，今晚接站的车是蓝色。"
+    bridge = "小凡翻到新照片，转给阿凤核对。"
+    end = "阿凤当面纠正她，那辆是橙色的。"
+    if boundary == "repeated":
+        end = "小凡回家吃饭了。"
+    lines = [head, bridge, end, *(f"夜子写完了第{i}页日记。" for i in range(60))]
+    turns = [dict(session_id="s", position=i, message=line, reply="嗯。") for i, line in enumerate(lines)]
+    if boundary == "gap":
+        turns[2]["position"] = 100
+    elif boundary == "stage":
+        turns[2]["plot_stage"] = "剧情阶段1"
+    elif boundary == "session":
+        turns[2]["session_id"] = "other"
+    elif boundary == "discussion":
+        turns[1]["input_kind"] = "discussion"
+    indexed = [(turn, True, False, i) for i, turn in enumerate(turns)]
+    hits = story_candidates("夜子，今晚接站的车是什么颜色？", indexed, len(lines), 0, {}, limit=48, semantic=True)
+    assert len(hits) == 48
+    if boundary == "none":
+        assert [item["quote"] for _, item in hits[:3]] == [head, bridge, end]
+    else:
+        assert end not in {item["quote"] for _, item in hits}
