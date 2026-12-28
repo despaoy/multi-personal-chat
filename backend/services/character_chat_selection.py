@@ -58,7 +58,9 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
         return turn["position"], item["role"] == "assistant", turn["sequence"]
 
     if reviewed is not None:
-        reviewed.update((loc["position"], item["role"], loc["sequence"]) for loc, item in hits)
+        for loc, item in hits:
+            reviewed.add((loc["position"], item["role"], loc["sequence"]))
+            reviewed.update(loc.get("occurrences", ()))
     return [item for _, item in sorted(hits, key=chronology)]
 
 

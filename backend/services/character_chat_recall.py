@@ -1,6 +1,7 @@
 """Select authorized original dialogue omitted by the generation context budget."""
 
 import re
+from functools import lru_cache
 from itertools import pairwise
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
@@ -257,7 +258,29 @@ def _quote(turn, role, line, dates):
 STORY_READER_LIMIT = 16
 
 
-def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False):
+def _track_story_copies(hits, turns, dates):
+    """Deduplication saves reader space, but every copy still needs its own history mask."""
+    @lru_cache(maxsize=64)
+    def sentences(text):
+        return tuple(quote_lines(text))
+
+    groups = {}
+    for location, item in hits:
+        scope = location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"]
+        lines = groups.setdefault(scope, {})
+        location["occurrences"] = lines.setdefault(item["quote"], set())
+    for turn in turns:
+        day = dates.get(turn["id"]) if dates else None
+        for role, field in (("user", "message"), ("assistant", "reply")):
+            lines = groups.get((turn["session_id"], turn.get("plot_stage"), day, role))
+            if not lines or not plot_line(turn, role) or not any(line in turn[field] for line in lines):
+                continue
+            for sequence, line in enumerate(sentences(turn[field])):
+                if line in lines:
+                    lines[line].add((turn["position"], role, sequence))
+
+
+def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False, track_copies=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     if not (primary or folded) or not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question):
         return []
@@ -405,7 +428,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     if extra and len(hits) < limit:
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
         hits.extend(pair for key, pair in extra.items() if key not in direct)
-    return hits[:limit]
+    hits = hits[:limit]
+    if track_copies and hits:
+        _track_story_copies(hits, omitted.values(), dates)
+    return hits
 
 
 def paired_evidence(candidates, quotes):

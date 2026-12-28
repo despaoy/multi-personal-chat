@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from character.library import CharacterSettings
+from db.character_chat_history import fingerprint
 from db.database import SQLiteDB
 from inference.generation_request import generate_character_response
 from repositories.character_chat import CharacterChatRepository
@@ -311,6 +312,38 @@ def story_session(tmp_path):
         ))
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct", [False, True])
+async def test_roleplay_hides_all_copies_of_a_reviewed_sentence(story_session, direct):
+    _, session = story_session
+    secret = "夜子离开后，我们把蓝门信号改成寒鸦。"
+    question = "夜子，蓝门信号是什么？" if direct else "谜底是什么？"
+    # Direct matches are deduplicated under pressure, semantic neighbors even in a small pool.
+    lines = [secret, *(["蓝门前挂着灯。"] * (15 if direct else 0)), secret]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    turns[0]["reply"] = "你冷吗？"
+    if direct:
+        session["state"]["summaries"] = [{
+            "summary": "蓝门信号是寒鸦。",
+            "sources": [{"turn_id": "0", "fingerprint": fingerprint(turns[0])}],
+            "evidence": [{"role": "user", "turn_id": "0", "quote": secret}],
+        }]
+    request = prepare_request(session, turns, question, complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "我不清楚。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        assert sum(c["quote"] == secret for c in pool) == 1
+        return '["不明"]'
+
+    result = await generate_character_response(request, generate)
+    content = "".join(m["content"] for m in result.plan.messages)
+    assert "寒鸦" not in content
+    assert "你冷吗？" in content
 
 
 async def _review_exchange(story_session, early, late, question, trimmed, decision, premise="-"):
