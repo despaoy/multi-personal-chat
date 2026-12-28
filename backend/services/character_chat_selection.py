@@ -94,7 +94,7 @@ def _relay_origin(candidates, source, span):
 
 
 def _question_hints(question, candidates, selected):
-    """Label short values only with question terms unique to their source."""
+    """Use one unambiguous phrase shared by the question and the source clause."""
     terms = recall_terms(question, None)
     lines = [c["quote"].casefold() for c in candidates]
     unique = {t for t in terms if sum(t in line for line in lines) == 1}
@@ -102,12 +102,14 @@ def _question_hints(question, candidates, selected):
     for (source, offset), item in selected.items():
         if item["事实状态"] == "不明" or sources.count(source) != 1:
             continue
-        # Do not associate a value with a separate clause or the user's guessed answer.
-        before = candidates[source - 1]["quote"][:offset]
-        prefix = re.split(r"[，,；;。！？!?]", before)[-1].casefold()
-        matches = [t for t in unique if t in prefix and t not in item["quote"].casefold()]
-        if matches:
-            item["问题线索"] = sorted(matches, key=lambda t: (prefix.index(t), t))
+        original = candidates[source - 1]["quote"]
+        if original.rfind(item["quote"]) != offset:
+            continue
+        prefix = re.split(r"[，,；;。！？!?]", original[:offset])[-1].casefold()
+        matches = sorted((t for t in unique if t in prefix and t not in item["quote"].casefold()), key=prefix.index)
+        phrase = "".join(matches)
+        if phrase and phrase in prefix and phrase in question.casefold():
+            item["问题线索"] = matches
 
 
 def _known_facts(scope, facts, candidates, question):
@@ -191,7 +193,7 @@ def _selected(items, candidates, character, question=None):
     if not items:
         return []
     if character:
-        return _known_facts(items[0], items[1:], candidates, question)
+        return _known_facts(items[0], items[1:], candidates, question.replace(character, " ") if question else None)
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")

@@ -1139,3 +1139,19 @@ def test_question_hints_distinguish_similar_values_without_copying_other_clauses
     evidence = _selected(decision, candidates, "夜子", "晚间场、午间场和儿童场票价多少？备用场地是花园吗？")
     assert [(item["提问顺序"], item["问题线索"]) for item in evidence] == [(3, ["儿童"]), (1, ["晚间"])]
     assert all("花园" not in str(item) for item in evidence)
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("夜子知道蓝色工具箱的旧号七三一已作废，红色工具箱才是七三一。", None),
+    ("夜子在绿色工具箱旁捡到蓝色工具箱贴着的编号七三一。", None),
+    ("夜子记下红色工具箱编号七三一。", ["红色"]),
+])
+def test_ambiguous_question_hints_never_replace_verified_values(line, expected):
+    from services.character_chat_selection import _selected
+
+    candidates = [{"quote": line}, {"quote": "黄色工具箱编号三五八。"}]
+    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
+    first, last = _selected(decision, candidates, "夜子", "夜子，红色、绿色、蓝色和黄色工具箱各是多少号？")
+    assert first["quote"] == "七三一"
+    assert first.get("问题线索") == expected
+    assert last["问题线索"] == ["黄色"]
