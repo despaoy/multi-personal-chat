@@ -353,12 +353,29 @@ def story_session(tmp_path):
         db.close_connection()
 
 
+def test_unpunctuated_questions_only_expand_roleplay_review():
+    from services.character_chat_recall import story_candidates
+
+    turn = dict(session_id="s", position=0, message="夜子走后才决定红布用四米。", reply="嗯。")
+
+    def hits(message, perspective=True):
+        return story_candidates(message, [(turn, True, False, 0)], 1, 0, {}, limit=16,
+                                semantic=True, perspective=perspective)
+
+    for question in ("夜子，红布定了多少米", "夜子，定下来了吗", "夜子，车是几点走的呀"):
+        assert hits(question)
+        assert not hits(question, perspective=False)
+    for line in ("“定下来了吗”", "我拿了几米红布", "我在等你呢", "有多少拿多少", "不知道多少钱", "没啥"):
+        assert not hits(line)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("direct", [False, True])
-async def test_roleplay_hides_all_copies_of_a_reviewed_sentence(story_session, direct):
+@pytest.mark.parametrize(("direct", "question"), [
+    (False, "谜底是什么？"), (True, "夜子，蓝门信号是什么？"), (True, "夜子，蓝门信号改了吗"),
+])
+async def test_roleplay_hides_all_copies_of_a_reviewed_sentence(story_session, direct, question):
     _, session = story_session
     secret = "夜子离开后，我们把蓝门信号改成寒鸦。"
-    question = "夜子，蓝门信号是什么？" if direct else "谜底是什么？"
     # Direct matches are deduplicated under pressure, semantic neighbors even in a small pool.
     lines = [secret, *(["蓝门前挂着灯。"] * (15 if direct else 0)), secret]
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")

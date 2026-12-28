@@ -313,13 +313,36 @@ def _track_story_copies(hits, turns, dates):
                     lines[line].add((turn["position"], role, sequence))
 
 
-def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False, track_copies=False):
+def _spoken_question(outside):
+    """Only extend perspective review to clear, unquoted question endings."""
+    clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…"))[-1].strip()
+    if re.search(r"吗[啊呀]?$", clause):
+        return True
+    # Bare 几 and 呢 are common in narration. A quantity inside a statement
+    # (不知多少钱, 有多少给多少) is not enough to request another model call.
+    if re.search(r"不知|别问|(?<!你)(?:知道|记得)", clause):
+        return False
+    if re.search(r"(?:了没(?:有)?|([\u3400-\u9fff])[不没]\1)[啊呀]?$", clause):
+        return True
+    if "不" in clause or "没" in clause:
+        return False
+    if re.search(r"[几哪]", clause) and clause.endswith("来着"):
+        return True
+    parts = re.split(r"多少|(?<![十百\d])几[点号]|多久|啥", clause)
+    return len(parts) == 2 and bool(re.fullmatch(r"[^都就也\s]{0,2}(?:的|了)?(?:来着|啊|呀|呢)?", parts[1]))
+
+
+def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False, perspective=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
-    if not (primary or folded) or not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question):
+    if not (primary or folded):
         return []
     try:
-        masked_quotes(question)
+        outside, _ = masked_quotes(question)
     except ValueError:
+        return []
+    if not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
+        perspective and _spoken_question(outside)
+    ):
         return []
     terms = recall_terms(question, None)
     if not terms and not semantic:
@@ -463,7 +486,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
         hits.extend(pair for key, pair in extra.items() if key not in direct)
     hits = hits[:limit]
-    if track_copies and hits:
+    if perspective and hits:
         _track_story_copies(hits, omitted.values(), dates)
     return hits
 

@@ -520,7 +520,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 primary = folded = len(indexed)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             hits = story_candidates(message, indexed, primary, folded, dates, limit=limit,
-                                    semantic=story_vectors or perspective, track_copies=perspective)
+                                    semantic=story_vectors or perspective, perspective=perspective)
             if not perspective or story_vectors:
                 return hits
             # Supply both sides of a matched exchange, even without an encoder.
