@@ -314,22 +314,29 @@ def _track_story_copies(hits, turns, dates):
 
 
 def _spoken_question(outside):
-    """Only extend perspective review to clear, unquoted question endings."""
-    clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…"))[-1].strip()
-    if re.search(r"吗[啊呀]?$", clause):
+    """Prefer a direct question in the last unquoted clause over embedded speech."""
+    clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…啊呀"))[-1].strip()
+    if clause.endswith("吗"):
         return True
-    # Bare 几 and 呢 are common in narration. A quantity inside a statement
-    # (不知多少钱, 有多少给多少) is not enough to request another model call.
-    if re.search(r"不知|别问|(?<!你)(?:知道|记得)", clause):
+    if re.search(r"不知|^别|(?<![你您])(?:知道|记[下得了])", clause):
         return False
-    if re.search(r"(?:了没(?:有)?|([\u3400-\u9fff])[不没]\1)[啊呀]?$", clause):
+    if re.search(r"了没(?:有)?$|([\u3400-\u9fff])[不没]\1$", clause):
         return True
-    if "不" in clause or "没" in clause:
+    # A report like 我问她几点走的 embeds a question without asking it.
+    if re.search(r"[不没]|[问说][了过我他她]", clause):
         return False
-    if re.search(r"[几哪]", clause) and clause.endswith("来着"):
-        return True
+    if clause.endswith("来着"):
+        return bool(re.search(r"[几哪啥]|多少|多久", clause))
+    # Require one focus. Bare 几 and repeated quantities also occur in narration.
     parts = re.split(r"多少|(?<![十百\d])几[点号]|多久|啥", clause)
-    return len(parts) == 2 and bool(re.fullmatch(r"[^都就也\s]{0,2}(?:的|了)?(?:来着|啊|呀|呢)?", parts[1]))
+    if len(parts) != 2 or re.search(r"[都就也\s]", parts[1]):
+        return False
+    if re.fullmatch(r".{0,2}[了呢]?|.*的.?", parts[1]):
+        return True
+    # A quantity can govern a longer noun phrase, e.g. 多少束康乃馨.
+    from jieba.posseg import cut
+
+    return all(token.flag.startswith(("n", "m", "q")) for token in cut(parts[1]))
 
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False, perspective=False):
