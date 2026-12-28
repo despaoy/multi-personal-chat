@@ -21,13 +21,13 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 优先保留能直接回答问题的依据，需要前后文时一并选取。
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
-_ROLEPLAY = f"""character 是角色名，role 只是执笔方。以问题所指时点为界。选此前最后传到本人的版本，已收到的更正取代旧说法，之后才收到的更正不算。只输出一个 JSON 数组。
-逐项判断事件本身。问句猜错时摘出已知的正确事实，状态按原文判断。原文明确发生用“成立”，明确没发生用“否定”。只有准备、承诺或旁人描述，不能证明本人做过或没做过。亲眼看别人做用“目睹”，本人经历用“亲历”，别人告知用“转述”，核对传话是否到本人。
-首项是字符串，缺项用“部分”，每个未知问题在原位置填 ["不明"]，不附原文。都能答时按问题选：只问事实用“仅结果”；还问谁做、谁告诉本人或如何得知，用“含来源”。按问题中各件事的提问顺序列出 [获知方式,事实状态,编号,答案值]，最多 {MAX_RECOVERED_QUOTES} 条事实，占位不计。每件事的答案和来源放在同一项。
-答案值必须是 quote 的连续原文，不改写、不删中间字。多问要连同对象摘出结论，保留条件和否定。问谁做的保留施事和动作；含来源时，在传话人后逐字摘送达句里的渠道名称，不加动词，如 ["转述","成立",1,"八点","小齐","电报"]。
-目睹和亲历用事实编号。转述从本人收到这条消息的那一步往回看，取实际送达句的编号，答案值后附该句中直接传给本人的人。委托未送达不算获知。从该句摘具体答案；该句只写传话动作时，才从更早的候选中唯一定位答案。传话人不明则仅用事实编号和答案值。
-例：1「老师托班长转告比赛改到周五，班长当面通知了小安」2「小安看到老师把赛场改到南馆」。问小安地点和日期，返回 ["仅结果",["目睹","成立",2,"赛场改到南馆"],["转述","成立",1,"比赛改到周五","班长"]]。问日期和谁通知的，返回 ["含来源",["转述","成立",1,"周五","班长","当面"]]。
-未能证明结果的线索标为“不明”，不算已知事实。没有可确认的事实时只返回 ["不知"]（明确未获知）或 ["不明"]（证据不足），不附原句。仅当无需剧情事实、可自由创作时返回 []。"""
+_ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，最多 {MAX_RECOVERED_QUOTES} 条事实。
+若只问结果且相关记录先后变动，按时间摘出【原始记录】和【更新记录】，让回答者自己核对最终结果。用 ["沿革",[编号,已知原文],...]。仅逐字摘取对应 quote 中本人已知的相关连续片段，排除同句中未告知的事。原先知道、后来没变的值必须保留。此格式按记录排列，未知项跳过。若从未获悉原值，不能因“照旧”补出它。
+例：1「小安查到初赛周一，决赛周四」2「老师通知小安决赛改到周五，初赛照旧」。问初赛、复赛、决赛各哪天，返回 ["沿革",[1,"初赛周一，决赛周四"],[2,"决赛改到周五，初赛照旧"]]。
+其他情况按提问顺序找答案。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。每问一项 [方式,状态,编号,答案原文]，未知填 ["不明"]。方式选“亲历”“目睹”“转述”。按事件本身选“成立”或“否定”。保留对象、条件和否定，必须逐字摘自该编号 quote。转述用本人收到的编号，附直接传话人、渠道原词；仅送达句未复述内容时从更早的唯一原文摘答案。
+例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
+例：1「老师托班长传话说集合在北门」2「班长用电话把地点告诉小安」。问地点和谁通知的，输出 ["含来源",["转述","成立",2,"北门","班长","电话"]]。
+全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
 
 
 def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
@@ -207,12 +207,36 @@ def _known_facts(scope, facts, candidates, question):
     return known
 
 
+def _timeline(records, candidates):
+    """Keep successive, explicitly selected statements in their original order."""
+    records = [r for r in records if r not in (["不知"], ["不明"])]
+    if not 1 <= len(records) <= MAX_RECOVERED_QUOTES:
+        raise ValueError("Invalid story timeline")
+    selected = {}
+    for record in records:
+        if not isinstance(record, list) or len(record) != 2:
+            raise ValueError("Invalid story record")
+        source, span = record
+        if type(source) is not int or not 1 <= source <= len(candidates):
+            raise ValueError("Invalid story source")
+        if not isinstance(span, str) or not span.strip():
+            raise ValueError("Invalid story excerpt")
+        candidate = candidates[source - 1]
+        key = (source, candidate["quote"].index(span))
+        if key in selected:
+            raise ValueError("Duplicate story record")
+        selected[key] = {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}
+    return [selected[key] for key in sorted(selected)]
+
+
 def _selected(items, candidates, character, question=None):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
     if character:
+        if items[0] == "沿革":
+            return _timeline(items[1:], candidates)
         return _known_facts(items[0], items[1:], candidates, question.replace(character, " ") if question else None)
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
@@ -221,7 +245,7 @@ def _selected(items, candidates, character, question=None):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis=""):
-    body = {"question": question}
+    body = {} if character else {"question": question}
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         body["character"] = character
@@ -232,6 +256,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "开场中明确转告了结果，就从对应事件的 quote 选具体结果。开场只帮助判断，不可摘录。旁白不算告知。"
             )
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
+    if character:
+        body["question"] = question
     messages = [
         {"role": "system", "content": instruction},
         {"role": "user", "content": json.dumps(body, ensure_ascii=False)},

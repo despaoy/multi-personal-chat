@@ -48,6 +48,11 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
+        if scope == "沿革":
+            return (
+                "\n按原文先后分别核对每个对象，只改动明确更新的项。问当前结果就说出具体值，"
+                "没变的沿用原值，缺少依据的直说不清楚。用自己的口吻回答，不复述核对过程。"
+            )
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = (

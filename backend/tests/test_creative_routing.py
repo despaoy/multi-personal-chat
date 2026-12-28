@@ -923,6 +923,21 @@ def test_relay_distinguishes_original_event_and_receipt(late, expected):
     assert {k: v for k, v in fact.items() if k.endswith("阶段")} == expected
 
 
+def test_story_timeline_requires_exact_bounded_records():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "原来八点，后来改到七点。"}, {"quote": "另一场照旧。"}]
+    earlier, later = [1, "原来八点"], [1, "后来改到七点"]
+    selected = _selected(["沿革", later, earlier], lines, "夜子")
+    assert [item["quote"] for item in selected] == [earlier[1], later[1]]
+    for invalid in ([], [["不明"]], [[True, "八点"]], [[0, "照旧"]], [[2, "八点"]], [[1, ""]],
+                    [[1, "原来七点"]], [earlier, earlier], [earlier, later, [2, "另一场"], [2, "照旧"]]):
+        with pytest.raises(ValueError):
+            _selected(["沿革", *invalid], lines, "夜子")
+    with pytest.raises(ValueError):
+        _selected(["沿革", earlier], lines, None)
+
+
 def test_relay_sources_share_the_original_quote_limit():
     from services.character_chat_selection import _selected
 

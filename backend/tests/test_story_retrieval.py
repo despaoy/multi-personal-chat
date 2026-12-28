@@ -364,6 +364,27 @@ async def test_rejected_premise_preserves_the_original_answer(story_session, tri
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [False, True])
+@pytest.mark.parametrize("premise", ["-", "假如今晚多演一场。"])
+async def test_roleplay_timeline_keeps_original_value_and_change(story_session, trimmed, premise):
+    early = "夜子对过节目单，木偶剧晚上七点开演，皮影戏晚上八点半开演。"
+    late = "团长告诉夜子木偶剧推迟到晚上七点半，皮影戏照旧，没透露相声定在九点。"
+    original = "木偶剧晚上七点开演，皮影戏晚上八点半开演"
+    update = "木偶剧推迟到晚上七点半，皮影戏照旧"
+
+    def decision(ids):
+        return ["沿革", [ids[late], update], ["不明"], [ids[early], original]]
+
+    evidence, text = await _review_exchange(
+        story_session, early, late, "夜子，皮影戏和木偶剧分别几点开场？相声呢？", trimmed, decision, premise,
+    )
+    assert [e["quote"] for e in evidence] == [original, update]
+    assert "九点" not in text
+    if premise != "-":
+        assert [e["阶段"] for e in evidence] == ["剧情阶段0", "剧情阶段1"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope,status,trimmed", list(_mixed_cases()))
 async def test_mixed_story_sources(story_session, early, late, question, a, method, b, hidden, scope, status, trimmed):
     """Check projection independently of model quality, including reversed reader order."""
