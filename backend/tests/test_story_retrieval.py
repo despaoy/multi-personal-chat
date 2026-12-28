@@ -169,6 +169,45 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
 
+def test_common_name_does_not_hide_short_subjects_in_a_price_change():
+    from services.character_chat_recall import story_candidates
+
+    facts = [
+        "我告诉夜子，春班的课本每套四十五元，秋班每套五十元。",
+        "我给夜子看更正单，秋班降到四十五元，春班不变。",
+        "我又对夜子说，春班定价改成四十八元，秋班沿用更正单。",
+    ]
+    lines = [*facts, *(f"夜子写完了第{i}页日记。" for i in range(60))]
+    indexed = [(dict(session_id="s", position=i, message=t, reply="嗯。"), True, False, i)
+               for i, t in enumerate(lines)]
+    hits = story_candidates("夜子，两个班现在还是一个价吗？各是多少钱？", indexed,
+                            len(lines), 0, {}, limit=48, semantic=True)
+    assert len(hits) == 48
+    assert set(facts) <= {item["quote"] for _, item in hits}
+
+
+def test_shortlist_preserves_vector_only_slots_and_favors_joint_matches(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    # The two rankings share eight leaders. The ninth lexical hit is just below
+    # the vector cutoff, while two pure paraphrases have no lexical rank.
+    order = [*range(8), 19, 18, 17, 16, 15, 14, 13, 12, 8, 9, 10, 11]
+    hits = [(dict(position=i, sequence=0, semantic_only=i >= 18), dict(role="user", quote=str(i)))
+            for i in range(20)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1.0], *[[0.9 - order.index(int(t)) / 100] for t in texts[1:]]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    selected = _shortlist("问题", hits, True, roleplay=True)
+    assert len(selected) == 16
+    assert {*range(9), 18, 19} <= {int(item["quote"]) for item in selected}
+
+
 def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     from services.character_chat_recall import story_candidates
 

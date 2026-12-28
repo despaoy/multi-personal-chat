@@ -1,8 +1,10 @@
 """Select authorized original dialogue omitted by the generation context budget."""
 
 import re
+from collections import Counter
 from functools import lru_cache
 from itertools import pairwise
+from math import fsum, log
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
@@ -258,6 +260,37 @@ def _quote(turn, role, line, dates):
 STORY_READER_LIMIT = 16
 
 
+def _context_order(rows, question):
+    """Break lexical ties using rare cues from the question and the strongest local match."""
+    anchor = max(rows, key=lambda row: row[2:])
+    scope = anchor[0]["session_id"], anchor[1].get("阶段")
+    query = frozenset(c for c in question.casefold() if c.isalnum())
+    expanded = query.union(c for c in anchor[1]["quote"].casefold() if c.isalnum())
+    matches, shared, by_turn = [], {}, {}
+    for loc, item, *_ in rows:
+        key = loc["session_id"], item.get("阶段")
+        cues = expanded if key == scope else query
+        chars = cues.intersection(item["quote"].casefold())
+        # Reuse identical sets in a long story with many mentions of the same name.
+        match = shared.setdefault(chars, chars)
+        matches.append(match)
+        pos = (*key, loc["position"])
+        by_turn[pos] = by_turn[pos] | match if pos in by_turn else match
+
+    counts = Counter(c for match in matches for c in match)
+    weights = {c: log(len(rows) / count) for c, count in counts.items()}
+
+    def score(i):
+        # An unnamed detail can lie between two mentions of the same subject.
+        loc, item = rows[i][:2]
+        session, stage, pos = loc["session_id"], item.get("阶段"), loc["position"]
+        before = by_turn.get((session, stage, pos - 1), frozenset())
+        after = by_turn.get((session, stage, pos + 1), frozenset())
+        return fsum(weights[c] for c in matches[i] | (before & after))
+
+    return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
+
+
 def _track_story_copies(hits, turns, dates):
     """Deduplication saves reader space, but every copy still needs its own history mask."""
     @lru_cache(maxsize=64)
@@ -335,8 +368,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     key = (turn["session_id"], role, line)
                     extra.setdefault(key, ({**location, "semantic_only": True}, _quote(turn, role, line, dates)))
 
-    # When repeated names crowd the embedding pool, prefer lexical ties sharing more query characters.
-    if semantic and len(rows) > limit:
+    if semantic and limit > STORY_READER_LIMIT and len(rows) > STORY_READER_LIMIT:
+        rows = _context_order(rows, question)
+    elif semantic and len(rows) > limit:
         chars = set("".join(terms))
         rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
 

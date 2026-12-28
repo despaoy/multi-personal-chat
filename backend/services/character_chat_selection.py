@@ -46,7 +46,15 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
             order = [i for i in order if i < direct or scores[i] >= 0.45]
         elif scores[order[0]] - scores[order[1]] > 0.15 and scores[order[0]] >= 0.45:
             order = [i for i in order if i < direct or i == order[0]]
-        indices = dict.fromkeys([*range(min(direct, limit // 2)), *order])
+        protected = limit // 2
+        if len(hits) > limit and direct > protected:
+            # Keep both leaders and all vector-only slots. Rank the remaining
+            # lexical matches by the product of their two one-based ranks.
+            product = {i: rank * (i + 1) for rank, i in enumerate(order, 1)
+                       if rank > protected and protected <= i < direct}
+            lexical = iter(sorted(product, key=product.get))
+            order = [next(lexical) if i in product else i for i in order]
+        indices = dict.fromkeys([*range(min(direct, protected)), *order])
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
