@@ -48,10 +48,11 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
+        uncertain = "没把握的只点明哪一项不清楚，说到这里就收住。"
         if scope == "沿革":
             return (
                 "\n按原文先后分别核对每个对象，只改动明确更新的项。问当前结果就说出具体值，"
-                "没变的沿用原值，缺少依据的直说不清楚。用自己的口吻回答，不复述核对过程。"
+                "没变的沿用原值。用自己的口吻回答，不复述核对过程。" + uncertain
             )
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
@@ -60,10 +61,10 @@ class CreativeTask:
                 "像聊天一样只说答案，问到哪一项的来源才讲那一项的来历。"
             )
             if scope == "部分":
-                reply += "最后单独点明哪些不确定。"
+                reply += uncertain
             return reply
         if scope == "部分":
-            return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
+            return "\n已知答案仅限摘录。" + uncertain
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:
