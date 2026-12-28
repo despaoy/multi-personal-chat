@@ -2,13 +2,14 @@
 
 import asyncio
 import json
+import re
 
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.generation_request import ContextAuthorityChangedError
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
-from services.character_chat_recall import STORY_READER_LIMIT
+from services.character_chat_recall import STORY_READER_LIMIT, recall_terms
 
 
 class StorySelectionError(RuntimeError):
@@ -92,7 +93,24 @@ def _relay_origin(candidates, source, span):
     return matches[0]
 
 
-def _known_facts(scope, facts, candidates):
+def _question_hints(question, candidates, selected):
+    """Label short values only with question terms unique to their source."""
+    terms = recall_terms(question, None)
+    lines = [c["quote"].casefold() for c in candidates]
+    unique = {t for t in terms if sum(t in line for line in lines) == 1}
+    sources = [i for i, _ in selected]
+    for (source, offset), item in selected.items():
+        if item["事实状态"] == "不明" or sources.count(source) != 1:
+            continue
+        # Do not associate a value with a separate clause or the user's guessed answer.
+        before = candidates[source - 1]["quote"][:offset]
+        prefix = re.split(r"[，,；;。！？!?]", before)[-1].casefold()
+        matches = [t for t in unique if t in prefix and t not in item["quote"].casefold()]
+        if matches:
+            item["问题线索"] = sorted(matches, key=lambda t: (prefix.index(t), t))
+
+
+def _known_facts(scope, facts, candidates, question):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1) if fact in (["不知"], ["不明"])}
     ordered = scope in ("仅结果", "含来源") and len(facts) > 1
@@ -162,16 +180,18 @@ def _known_facts(scope, facts, candidates):
         return [{"知情范围": "不明", "事实状态": "未知"}]
     if scope in ("不知", "不明") or (scope == "全部" and len(known) != len(facts)):
         raise ValueError("Inconsistent knowledge scope")
+    if question and len(known) > 1 and (ordered or gaps):
+        _question_hints(question, candidates, selected)
     return known
 
 
-def _selected(items, candidates, character):
+def _selected(items, candidates, character, question=None):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
     if character:
-        return _known_facts(items[0], items[1:], candidates)
+        return _known_facts(items[0], items[1:], candidates, question)
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")
@@ -200,7 +220,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        return _selected(json.loads(result), candidates, character)
+        return _selected(json.loads(result), candidates, character, question)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

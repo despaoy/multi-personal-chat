@@ -1128,3 +1128,14 @@ def test_unknown_slot_cannot_bypass_evidence_limit():
     facts = [["亲历", "成立", 1, value] for value in "甲乙丙丁"]
     with pytest.raises(ValueError):
         _selected(["部分", ["不知"], *facts], lines, "夜子")
+
+
+def test_question_hints_distinguish_similar_values_without_copying_other_clauses():
+    from services.character_chat_selection import _selected
+
+    candidates = [{"quote": "备用场地是花园，儿童场票价是三十五元。"},
+                  {"quote": "晚间场票价是五十五元。"}]
+    decision = ["仅结果", ["亲历", "成立", 2, "五十五元"], ["不明"], ["亲历", "成立", 1, "三十五元"]]
+    evidence = _selected(decision, candidates, "夜子", "晚间场、午间场和儿童场票价多少？备用场地是花园吗？")
+    assert [(item["提问顺序"], item["问题线索"]) for item in evidence] == [(3, ["儿童"]), (1, ["晚间"])]
+    assert all("花园" not in str(item) for item in evidence)

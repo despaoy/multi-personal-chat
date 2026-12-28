@@ -131,7 +131,7 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
     return selected
 
 
-def _recall_terms(query, earliest):
+def recall_terms(query, earliest):
     from knowledge.retrieval_core.tokenization import segment
 
     terms = {t for t in segment(query.casefold()) if len(t) > 1 and t.isalnum()} - {
@@ -257,7 +257,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         masked_quotes(question)
     except ValueError:
         return []
-    terms = _recall_terms(question, None)
+    terms = recall_terms(question, None)
     if not terms and not semantic:
         return []
 
@@ -371,7 +371,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if not 3 <= len(line) <= 140 or line.endswith(("?", "？")) or not grams(line) & grams(previous):
                 continue
             if excluded is not None and not any(
-                word in previous and word not in excluded for word in _recall_terms(line, None)
+                word in previous and word not in excluded for word in recall_terms(line, None)
             ):
                 continue
             location = dict(session_id=other["session_id"], position=other["position"], sequence=0)
@@ -455,7 +455,7 @@ _NAMING = re.compile(r"[取起]了?个?名|命名|改名|名字[是为叫，,]|�
 
 
 def _naming_terms(question):
-    terms = _recall_terms(question, None) - {"名字"}
+    terms = recall_terms(question, None) - {"名字"}
     # Keep the single-character object in “给船取名” even if segmented as “船取”.
     terms.update(t for t in re.findall(r"给([\u4e00-\u9fff])[取起]", question) if t not in "我你他她它")
     # “桂花酒的酒名” may have been written as “用桂花酿的酒”.
@@ -534,7 +534,7 @@ def _recover_statements(
     if naming:
         terms = _naming_terms(question_text)
     else:
-        terms = {t.casefold() for t in subject} if subject else _recall_terms(query, earliest)
+        terms = {t.casefold() for t in subject} if subject else recall_terms(query, earliest)
     if not terms:
         return []
 
