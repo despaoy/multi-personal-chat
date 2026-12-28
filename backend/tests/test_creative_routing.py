@@ -938,6 +938,21 @@ def test_story_timeline_requires_exact_bounded_records():
         _selected(["沿革", earlier], lines, None)
 
 
+def test_timeline_requires_one_possible_order_within_the_source():
+    from services.character_chat_selection import _selected
+
+    def ordered(text, *spans):
+        decision = ["沿革", *([1, span] for span in spans)]
+        return [q["quote"] for q in _selected(decision, [{"quote": text}], "夜子")]
+
+    text = "甲组限额五十，随后改为七十，最后复核甲组限额五十。"
+    with pytest.raises(ValueError):
+        ordered(text, "改为七十", "甲组限额五十")
+    assert ordered(text, "复核甲组限额五十", "改为七十") == ["改为七十", "复核甲组限额五十"]
+    assert ordered("七点半开场，原定七点。", "七点", "七点半") == ["七点半", "七点"]
+    assert ordered("五十，重申五十，再改七十。", "七十", "五十") == ["五十", "七十"]
+
+
 def test_relay_sources_share_the_original_quote_limit():
     from services.character_chat_selection import _selected
 

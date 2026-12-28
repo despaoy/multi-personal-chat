@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from itertools import permutations
 
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
@@ -22,7 +23,7 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，最多 {MAX_RECOVERED_QUOTES} 条事实。
-若只问结果且相关记录先后变动，按时间摘出【原始记录】和【更新记录】，让回答者自己核对最终结果。用 ["沿革",[编号,已知原文],...]。仅逐字摘取对应 quote 中本人已知的相关连续片段，排除同句中未告知的事。原先知道、后来没变的值必须保留。此格式按记录排列，未知项跳过。若从未获悉原值，不能因“照旧”补出它。
+若只问结果且相关记录先后变动，按时间摘出【原始记录】和【更新记录】，让回答者自己核对最终结果。用 ["沿革",[编号,已知原文],...]。仅逐字摘取对应 quote 中本人已知的相关连续片段，排除同句中未告知的事。原先知道、后来没变的值必须保留。同句多摘时保留能区分先后的原词，摘录不要重叠。此格式按记录排列，未知项跳过。若从未获悉原值，不能因“照旧”补出它。
 例：1「小安查到初赛周一，决赛周四」2「老师通知小安决赛改到周五，初赛照旧」。问初赛、复赛、决赛各哪天，返回 ["沿革",[1,"初赛周一，决赛周四"],[2,"决赛改到周五，初赛照旧"]]。
 其他情况按提问顺序找答案。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。每问一项 [方式,状态,编号,答案原文]，未知填 ["不明"]。方式选“亲历”“目睹”“转述”。按事件本身选“成立”或“否定”。保留对象、条件和否定，必须逐字摘自该编号 quote。转述用本人收到的编号，附直接传话人、渠道原词；仅送达句未复述内容时从更早的唯一原文摘答案。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
@@ -209,12 +210,30 @@ def _known_facts(scope, facts, candidates, question):
     return known
 
 
+def _ordered_spans(text, spans):
+    """Find the unique readable order, without assuming the first occurrence is the right one."""
+    def matches(order):
+        start = 0
+        for span in order:
+            offset = text.find(span, start)
+            if offset < 0:
+                return False
+            start = offset + len(span)
+        return True
+
+    # At most three excerpts, so at most six orders even in a repetitive passage.
+    valid = [order for order in permutations(spans) if matches(order)]
+    if len(valid) != 1:
+        raise ValueError("Missing or ambiguous story timeline")
+    return valid[0]
+
+
 def _timeline(records, candidates):
     """Keep successive, explicitly selected statements in their original order."""
     records = [r for r in records if r not in (["不知"], ["不明"])]
     if not 1 <= len(records) <= MAX_RECOVERED_QUOTES:
         raise ValueError("Invalid story timeline")
-    selected = {}
+    by_source = {}
     for record in records:
         if not isinstance(record, list) or len(record) != 2:
             raise ValueError("Invalid story record")
@@ -223,12 +242,13 @@ def _timeline(records, candidates):
             raise ValueError("Invalid story source")
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
+        by_source.setdefault(source, []).append(span)
+    selected = []
+    for source in sorted(by_source):
         candidate = candidates[source - 1]
-        key = (source, candidate["quote"].index(span))
-        if key in selected:
-            raise ValueError("Duplicate story record")
-        selected[key] = {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}
-    return [selected[key] for key in sorted(selected)]
+        for span in _ordered_spans(candidate["quote"], by_source[source]):
+            selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
+    return selected
 
 
 def _selected(items, candidates, character, question=None):
