@@ -48,7 +48,7 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
-        uncertain = "没把握的只点明哪一项不清楚，说到这里就收住。"
+        uncertain = "没把握的那一项，用自己的口吻说“我不清楚”。别推断事情有没有结果，也不用解释原因。"
         if scope == "沿革":
             return (
                 "\n按原文先后分别核对每个对象，只改动明确更新的项。问当前结果就说出具体值，"
