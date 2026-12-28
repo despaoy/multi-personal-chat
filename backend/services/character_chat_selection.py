@@ -115,16 +115,17 @@ def _question_hints(question, candidates, selected):
 def _known_facts(scope, facts, candidates, question):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1) if fact in (["不知"], ["不明"])}
-    ordered = scope in ("仅结果", "含来源") and len(facts) > 1
+    infer_scope = scope in ("仅结果", "含来源")
+    ordered = infer_scope and len(facts) > 1
     allow_full_line = scope == "全部"  # Legacy reader format.
     results_only = scope == "仅结果"
-    if results_only or scope == "含来源":
-        scope = "部分" if gaps else "全部"
-    if gaps and scope != "部分":
+    if gaps and not infer_scope and scope != "部分":
         raise ValueError("Unexpected unknown answer")
     if scope in ("不知", "不明") and not facts:
         return [{"知情范围": scope, "事实状态": "未知"}]
-    if scope not in ("全部", "部分", "不知", "不明") or not 1 <= len(facts) - len(gaps) <= MAX_RECOVERED_QUOTES:
+    if not infer_scope and scope not in ("全部", "部分", "不知", "不明"):
+        raise ValueError("Invalid knowledge scope")
+    if not 1 <= len(facts) - len(gaps) <= MAX_RECOVERED_QUOTES:
         raise ValueError("Invalid knowledge scope")
 
     selected = {}
@@ -165,7 +166,7 @@ def _known_facts(scope, facts, candidates, question):
         if key in selected:
             raise ValueError("Duplicate story fact")
         # Verify the delivery path even when the answer only needs the result.
-        item = {**candidate, "quote": span, "知情范围": scope, "事实状态": status}
+        item = {**candidate, "quote": span, "事实状态": status}
         # Keep the question order even when the timeline below reverses it.
         if ordered or gaps:
             item["提问顺序"] = position
@@ -182,6 +183,10 @@ def _known_facts(scope, facts, candidates, question):
         return [{"知情范围": "不明", "事实状态": "未知"}]
     if scope in ("不知", "不明") or (scope == "全部" and len(known) != len(facts)):
         raise ValueError("Inconsistent knowledge scope")
+    if infer_scope:
+        scope = "全部" if len(known) == len(facts) else "部分"
+    for item in known:
+        item["知情范围"] = scope
     if question and len(known) > 1 and (ordered or gaps):
         _question_hints(question, candidates, selected)
     return known

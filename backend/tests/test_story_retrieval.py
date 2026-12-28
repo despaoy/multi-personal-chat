@@ -485,8 +485,11 @@ async def test_question_order_is_independent_of_story_order(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("row", cases("compound") + cases("fourfold") + cases("adjacent"))
-async def test_compound_question_keeps_known_slots_and_excludes_private_values(story_session, row):
+@pytest.mark.parametrize("row, indirect", [
+    *((row, False) for row in cases("compound") + cases("fourfold") + cases("adjacent")),
+    *((row, True) for row in cases("indirect")),
+])
+async def test_compound_question_keeps_known_slots_and_excludes_private_values(story_session, row, indirect):
     # First column maps question positions to the original turns (one-based).
     _, session = story_session
     order, *data, hidden = row
@@ -498,8 +501,14 @@ async def test_compound_question_keeps_known_slots_and_excludes_private_values(s
         if stream:
             return "嗯。"
         ids = {c["quote"]: c["id"] for c in json.loads(messages[-1]["content"])["candidates"]}
-        facts = [["不明"] if a == "-" else ["转述", "成立", ids[line], a]
-                 for line, a in zip(lines, answers, strict=True)]
+        facts = []
+        for line, answer in zip(lines, answers, strict=True):
+            if answer != "-":
+                facts.append(["转述", "成立", ids[line], answer])
+            elif indirect:
+                facts.append(["目睹", "不明", ids[line], hidden])
+            else:
+                facts.append(["不明"])
         return json.dumps(["仅结果", *(facts[int(i) - 1] for i in order)])
 
     request = prepare_request(session, turns, question, complete_path=True)
