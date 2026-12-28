@@ -49,8 +49,9 @@ class CreativeTask:
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         if "提问顺序" in evidence[0]:
+            count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = (
-                f"\n用问句里的称呼说全已知的{len(evidence)}项结果，按摘录和问题线索配对，缺少对象名时看提问顺序。"
+                f"\n用问句里的称呼说全已知的{count}项结果，按摘录和问题线索配对，缺少对象名时看提问顺序。"
                 "像聊天一样只说答案，问到哪一项的来源才讲那一项的来历。"
             )
             if scope == "部分":

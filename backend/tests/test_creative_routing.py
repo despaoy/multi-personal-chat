@@ -1125,6 +1125,36 @@ def test_unknown_slot_does_not_consume_a_quote(scope, gap):
     assert [item["提问顺序"] for item in evidence] == [i + (i > gap) for i in (2, 3, 1)]
 
 
+@pytest.mark.parametrize("mode", ["仅结果", "含来源", "部分"])
+def test_shared_excerpt_keeps_separate_question_positions(mode):
+    from services.character_chat_selection import _selected
+
+    quote = "杏仁饼和燕麦饼的烤箱都设为一百七十度"
+    candidates = [{"quote": f"夜子看到烘焙师把{quote}。"}]
+    correction = ["目睹", "否定", 1, quote]
+    answer = ["目睹", "成立", 1, quote]
+    evidence = _selected([mode, correction, ["不明"], answer], candidates, "夜子")
+    assert len(evidence) == 1
+    assert evidence[0]["提问顺序"] == [1, 3]
+    assert evidence[0]["quote"] == quote
+    assert evidence[0]["事实状态"] == "以原文为准"
+    assert evidence[0]["知情范围"] == "部分"
+    for invalid in (["目睹", "不明", 1, quote], ["亲历", "成立", 1, quote], ["目睹", "成立", 1, "杏仁饼"]):
+        with pytest.raises(ValueError, match="Duplicate story fact"):
+            _selected([mode, correction, ["不明"], invalid], candidates, "夜子")
+
+
+def test_one_excerpt_can_cover_all_three_questions():
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    quote = "三支队伍都住在南楼"
+    fact = ["转述", "成立", 1, quote]
+    evidence = _selected(["仅结果", fact, fact, fact], [{"quote": quote}], "夜子")
+    assert evidence == [{"quote": quote, "提问顺序": [1, 2, 3], "事实状态": "成立", "知情范围": "全部"}]
+    assert "3项结果" in CreativeTask.answer_boundary(evidence)
+
+
 def test_unknown_slot_cannot_bypass_evidence_limit():
     from services.character_chat_selection import _selected
 

@@ -100,7 +100,7 @@ def _question_hints(question, candidates, selected):
     unique = {t for t in terms if sum(t in line for line in lines) == 1}
     sources = [i for i, _ in selected]
     for (source, offset), item in selected.items():
-        if item["事实状态"] == "不明" or sources.count(source) != 1:
+        if item["事实状态"] == "不明" or sources.count(source) != 1 or isinstance(item["提问顺序"], list):
             continue
         original = candidates[source - 1]["quote"]
         if original.rfind(item["quote"]) != offset:
@@ -116,7 +116,7 @@ def _known_facts(scope, facts, candidates, question):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1) if fact in (["不知"], ["不明"])}
     infer_scope = scope in ("仅结果", "含来源")
-    ordered = infer_scope and len(facts) > 1
+    ordered = bool(gaps) or (infer_scope and len(facts) > 1)
     allow_full_line = scope == "全部"  # Legacy reader format.
     results_only = scope == "仅结果"
     if gaps and not infer_scope and scope != "部分":
@@ -129,6 +129,7 @@ def _known_facts(scope, facts, candidates, question):
         raise ValueError("Invalid knowledge scope")
 
     selected = {}
+    excerpts = {}
     sources = set()
     for position, fact in enumerate(facts, 1):
         if position in gaps:
@@ -162,13 +163,24 @@ def _known_facts(scope, facts, candidates, question):
                 relay["获知阶段"] = received
             sources.add(i)
         candidate = candidates[i - 1]
-        key = (i, candidate["quote"].index(span))
+        offset = candidate["quote"].index(span)
+        # Two questions can share a quote but differ in whether their premise was right.
+        key = (i, offset)
+        source = (method, fact[2:]) if status != "不明" else None
         if key in selected:
-            raise ValueError("Duplicate story fact")
+            if not ordered or source is None or source != excerpts[key]:
+                raise ValueError("Duplicate story fact")
+            shared = selected[key]
+            first = shared["提问顺序"]
+            shared["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
+            if shared["事实状态"] != status:
+                shared["事实状态"] = "以原文为准"
+            continue
+        excerpts[key] = source
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "事实状态": status}
         # Keep the question order even when the timeline below reverses it.
-        if ordered or gaps:
+        if ordered:
             item["提问顺序"] = position
         if not results_only:
             item.update({"获知方式": method, **relay})
@@ -184,10 +196,10 @@ def _known_facts(scope, facts, candidates, question):
     if scope in ("不知", "不明") or (scope == "全部" and len(known) != len(facts)):
         raise ValueError("Inconsistent knowledge scope")
     if infer_scope:
-        scope = "全部" if len(known) == len(facts) else "部分"
+        scope = "部分" if gaps or len(known) < len(selected) else "全部"
     for item in known:
         item["知情范围"] = scope
-    if question and len(known) > 1 and (ordered or gaps):
+    if question and len(known) > 1 and ordered:
         _question_hints(question, candidates, selected)
     return known
 
