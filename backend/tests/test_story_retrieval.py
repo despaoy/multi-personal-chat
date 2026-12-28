@@ -342,6 +342,28 @@ async def _review_exchange(story_session, early, late, question, trimmed, decisi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [False, True])
+@pytest.mark.parametrize("line, question, excerpt", [
+    ("夜子听柜员说，寄往南浦的包裹重六公斤。", "南浦那件是四公斤吧？", "寄往南浦的包裹重六公斤"),
+    ("柜员告诉夜子，南浦那件没有寄出。", "南浦那件寄出了吧？", "南浦那件没有寄出"),
+])
+async def test_rejected_premise_preserves_the_original_answer(story_session, trimmed, line, question, excerpt):
+    late = "夜子核对了寄件单，寄往岚港的包裹重四公斤。"
+
+    def decision(ids):
+        assert late in ids, ids
+        return ["仅结果", ["转述", "否定", ids[line], excerpt], ["不明"],
+                ["目睹", "成立", ids[late], "寄往岚港的包裹重四公斤"]]
+
+    evidence, _ = await _review_exchange(
+        story_session, line, late, question + "沙洲和岚港的包裹各有多重？", trimmed, decision,
+    )
+    assert [(q["提问顺序"], q["quote"], q["事实状态"]) for q in evidence] == [
+        (1, excerpt, "以原文为准"), (3, "寄往岚港的包裹重四公斤", "成立")
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("early,late,question,a,method,b,hidden,scope,status,trimmed", list(_mixed_cases()))
 async def test_mixed_story_sources(story_session, early, late, question, a, method, b, hidden, scope, status, trimmed):
     """Check projection independently of model quality, including reversed reader order."""

@@ -182,6 +182,9 @@ def _known_facts(scope, facts, candidates, question):
         # Keep the question order even when the timeline below reverses it.
         if ordered:
             item["提问顺序"] = position
+            # A reader may reject the player's premise while quoting the correct result.
+            if status == "否定":
+                item["事实状态"] = "以原文为准"
         if not results_only:
             item.update({"获知方式": method, **relay})
         selected[key] = item
