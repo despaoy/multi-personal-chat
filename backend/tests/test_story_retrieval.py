@@ -351,12 +351,12 @@ async def test_rejected_premise_preserves_the_original_answer(story_session, tri
     late = "夜子核对了寄件单，寄往岚港的包裹重四公斤。"
 
     def decision(ids):
-        assert late in ids, ids
+        assert set(ids) == {line, late}
         return ["仅结果", ["转述", "否定", ids[line], excerpt], ["不明"],
                 ["目睹", "成立", ids[late], "寄往岚港的包裹重四公斤"]]
 
     evidence, _ = await _review_exchange(
-        story_session, line, late, question + "沙洲和岚港的包裹各有多重？", trimmed, decision,
+        story_session, line, late, question + "沙洲和岚港那两件各有多重？", trimmed, decision,
     )
     assert [(q["提问顺序"], q["quote"], q["事实状态"]) for q in evidence] == [
         (1, excerpt, "以原文为准"), (3, "寄往岚港的包裹重四公斤", "成立")

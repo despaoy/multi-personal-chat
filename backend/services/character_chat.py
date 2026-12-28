@@ -45,6 +45,7 @@ from services.character_chat_policy import (
 from services.character_chat_recall import (
     STORY_READER_LIMIT,
     paired_evidence,
+    parallel_terms,
     quote_spans,
     requests_original_words,
     story_candidates,
@@ -529,7 +530,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if len(direct) > MAX_RECOVERED_QUOTES:
                 return direct
             anchors = {loc["position"] for loc, _ in direct}
-            return [hit for hit in hits if hit[0]["position"] in anchors]
+            # Only reconsider already shortlisted lines, never displace a direct match.
+            terms = parallel_terms(message)
+            return [hit for hit in hits if hit[0]["position"] in anchors
+                    or any(term in hit[1]["quote"].casefold() for term in terms)]
 
         def recover(primary, folded):
             quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)

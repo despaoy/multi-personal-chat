@@ -51,6 +51,14 @@ def _different_subject_statement(text, question):
     return named(subject) and named(query_subject)
 
 
+def parallel_terms(question):
+    """Recover terms fused with a conjunction without weakening ordinary matches."""
+    separated = re.sub(r"(?<=\w\w)[和与及跟、](?=\w\w)", " ", question)
+    if separated == question:
+        return set()
+    return recall_terms(separated, None) - recall_terms(question, None)
+
+
 def _parallel_subjects(question):
     """Only split a list of named objects, never a clause joined by '和'."""
     if not re.search(r"[和与及跟、]", question) or not re.search(r"[？?吗呢]|什么|哪|是否", question):
