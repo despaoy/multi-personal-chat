@@ -48,13 +48,15 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
-        if "提问顺序" in evidence[0]:
-            boundary = "\n按摘录中的对象对应各问，短答案参考问题线索和提问顺序。像聊天一样答全，不念编号；只在问到来源时才说各自是谁告诉你的。"
-            if scope == "部分":
-                boundary += "没把握的那一问就说不确定，不猜也不否认。"
-            return boundary
+        if scope == "部分" and "提问顺序" in evidence[0]:
+            return (
+                f"\n先用一句话说全已知的{len(evidence)}项结果，按对象和问题线索配对。"
+                "只在追问来源时说明来历。最后点明哪些不确定就好。"
+            )
         if scope == "部分":
             return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
+        if "提问顺序" in evidence[0]:
+            return "\n按摘录中的对象对应各问，短答案参考问题线索和提问顺序。像聊天一样答全，不念编号；只在问到来源时才说各自是谁告诉你的。"
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:

@@ -485,7 +485,7 @@ async def test_question_order_is_independent_of_story_order(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("row", cases("compound") + cases("fourfold"))
+@pytest.mark.parametrize("row", cases("compound") + cases("fourfold") + cases("adjacent"))
 async def test_compound_question_keeps_known_slots_and_excludes_private_values(story_session, row):
     # First column maps question positions to the original turns (one-based).
     _, session = story_session
