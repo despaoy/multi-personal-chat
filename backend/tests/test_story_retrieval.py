@@ -482,3 +482,31 @@ async def test_question_order_is_independent_of_story_order(
         assert [e["传话人"] for e in evidence] == [first, second]
     else:
         assert all("传话人" not in e for e in evidence)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row", cases("compound") + cases("fourfold"))
+async def test_compound_question_keeps_known_slots_and_excludes_private_values(story_session, row):
+    # First column maps question positions to the original turns (one-based).
+    _, session = story_session
+    order, *data, hidden = row
+    lines, question, answers = data[:len(order)], data[len(order)], data[len(order) + 1:]
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        ids = {c["quote"]: c["id"] for c in json.loads(messages[-1]["content"])["candidates"]}
+        facts = [["不明"] if a == "-" else ["转述", "成立", ids[line], a]
+                 for line, a in zip(lines, answers, strict=True)]
+        return json.dumps(["仅结果", *(facts[int(i) - 1] for i in order)])
+
+    request = prepare_request(session, turns, question, complete_path=True)
+    result = await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+    evidence = _answer_evidence(result)
+    assert [(e["quote"], e["提问顺序"]) for e in evidence] == [
+        (a, order.index(str(i)) + 1) for i, a in enumerate(answers, 1) if a != "-"
+    ]
+    assert all(e["知情范围"] == ("部分" if hidden != "-" else "全部") for e in evidence)
+    assert hidden == "-" or all(hidden not in m["content"] for m in result.plan.messages)
