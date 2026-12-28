@@ -49,6 +49,8 @@ class CreativeTask:
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         if scope == "部分":
+            if "提问顺序" in evidence[0]:
+                return "\n按提问顺序逐项回答，缺位的那一问就说不确定。只说台词，不念编号。"
             return "\n已知答案仅限摘录，剩下的追问说不确定，不作肯定或否定。"
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"

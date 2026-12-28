@@ -951,7 +951,7 @@ def test_explicit_unknown_subquestion_carries_no_evidence(marker):
     candidates = [{"quote": "班长转告夜子合唱在礼堂举行，夜子还不知道抽签顺序。"}]
     fact = ["转述", "成立", 1, "礼堂"]
     assert _selected(["部分", fact, [marker]], candidates, "夜子") == [
-        {"quote": "礼堂", "知情范围": "部分", "事实状态": "成立", "获知方式": "转述"}
+        {"quote": "礼堂", "知情范围": "部分", "事实状态": "成立", "获知方式": "转述", "提问顺序": 1}
     ]
 
 
@@ -1105,3 +1105,26 @@ def test_results_only_still_checks_messenger_and_source():
     for invalid in ([*relay, "短信"], relay[:-1], [*relay[:-1], "老师"], ["目睹", "成立", 1], ["亲历", "成立", 1]):
         with pytest.raises(ValueError):
             _selected(["仅结果", invalid], lines, "夜子")
+
+
+@pytest.mark.parametrize("scope", ["部分", "含来源", "仅结果"])
+@pytest.mark.parametrize("gap", range(4))
+def test_unknown_slot_does_not_consume_a_quote(scope, gap):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": value} for value in ("北楼", "南楼", "西楼")]
+    facts = [["亲历", "成立", i, lines[i - 1]["quote"]] for i in (3, 1, 2)]
+    facts.insert(gap, ["不明"])
+    evidence = _selected([scope, *facts], lines, "夜子")
+    assert all(item["知情范围"] == "部分" for item in evidence)
+    assert [item["quote"] for item in evidence] == ["北楼", "南楼", "西楼"]
+    assert [item["提问顺序"] for item in evidence] == [i + (i > gap) for i in (2, 3, 1)]
+
+
+def test_unknown_slot_cannot_bypass_evidence_limit():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "甲乙丙丁"}]
+    facts = [["亲历", "成立", 1, value] for value in "甲乙丙丁"]
+    with pytest.raises(ValueError):
+        _selected(["部分", ["不知"], *facts], lines, "夜子")
