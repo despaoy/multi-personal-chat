@@ -888,11 +888,22 @@ class CharacterChatRepository:
             raise ValueError("模型回复为空")
         state = copy.deepcopy(session["state"] if state is None else state)
         state.pop("enrichment_failed_stage", None)
+        turn_id = uuid.uuid4().hex
+        if replace_turn_id:
+            excluded = state.get("summary_excluded_turn_ids", ())
+            if "creative" in state and replace_turn_id in excluded:
+                previous = self.require_latest_turn(owner, session_id, replace_turn_id)
+                replace_position = previous["position"]
+                # A new reply does not grant permission to summarize the same input.
+                if previous["message"] == message:
+                    state["summary_excluded_turn_ids"] = sorted((set(excluded) - {replace_turn_id}) | {turn_id})
+                    enqueue_enrichment = False
+            else:
+                replace_position = self._active_position(owner, session_id, replace_turn_id)
         if "creative" in state:
             finish_pending_processing(state, "skipped")
             if enqueue_enrichment:
                 state["summary_processing"] = "pending"
-        turn_id = uuid.uuid4().hex
         relationship = state["relationship"]
         if relationship.get("source_request_id") == request_id and relationship.get("source_session_id") == session_id:
             relationship["source_turn_id"] = turn_id
@@ -922,7 +933,6 @@ class CharacterChatRepository:
                 session_id, request_id, generation_token, turn_id
             ))
         if replace_turn_id:
-            replace_position = self._active_position(owner, session_id, replace_turn_id)
             statements.extend(self.deactivate_after(session_id, replace_position))
         position = self.database.execute_sql(
             "SELECT COALESCE(MAX(position),0)+1 AS next_position FROM character_chat_turns WHERE session_id=:id",
@@ -1022,6 +1032,9 @@ class CharacterChatRepository:
     def before_turn(self, owner, session_id, turn_id, *, include_history=True, evidence: EvidenceScope = "all"):
         session = self.get(owner, session_id)
         position, previous_id, state = self._rewind_point(session, turn_id)
+        # Repeated revisions can have newer exclusions than the preceding checkpoint.
+        if "creative" in state and turn_id in session["state"].get("summary_excluded_turn_ids", ()):
+            state["summary_excluded_turn_ids"] = session["state"]["summary_excluded_turn_ids"]
         earlier = []
         if previous_id and include_history:
             earlier = self._active_turns(owner, session_id, include_states=False, through_turn=previous_id,

@@ -182,6 +182,44 @@ async def test_rewind_preserves_only_summaries_of_surviving_turns(story, action,
     assert json.loads(repo.turns("u", sid)[-1]["state_after_json"]) == state
 
 
+@pytest.mark.asyncio
+async def test_deleted_memory_stays_excluded_across_reply_versions_and_forks(story):
+    repo, _, _, template = story
+    character = template["character_id"]
+    session = repo.create("u", character, "花店", creative=dict(CONFIG, mode="roleplay"))
+    sid = session["id"]
+    fact = "旅人知道花店搬到了北街。"
+    first = repo.commit_turn(session, "one", fact, "我看见了。", "test")
+    added = repo.manage_memory("u", sid, repo.current_revision("u", sid), content=fact)
+    deleted = repo.manage_memory("u", sid, added["revision"], memory_id=added["state"]["memories"][0]["id"])
+    assert not creative_summary_segment(deleted, repo.local_story_turns("u", sid))
+
+    edited = revise_reply(repo, "u", sid, first["id"], revision=deleted["revision"],
+                          request_id="edit", reply="我看见过。")
+    current, turns = repo.snapshot("u", sid)
+    assert not creative_summary_segment(current, turns)
+    restored = revise_reply(repo, "u", sid, edited["id"], revision=current["revision"],
+                            request_id="restore", restore_turn_id=first["id"])
+    current, turns = repo.snapshot("u", sid)
+    assert not creative_summary_segment(current, turns)
+    child = repo.create("u", character, "岔路", source_session_id=sid,
+                        source_revision=current["revision"], source_turn_id=restored["id"])
+    assert restored["id"] in child["state"]["summary_excluded_turn_ids"]
+
+    async def complete(request, session, request_id):
+        return "嗯。", "test"
+
+    service = CharacterChatService(repo.database, complete)
+    again = await service.generate("u", sid, revision=current["revision"], request_id="again",
+                                   message=fact, replace_turn_id=restored["id"])
+    current, turns = repo.snapshot("u", sid)
+    assert not creative_summary_segment(current, turns)
+    await service.generate("u", sid, revision=current["revision"], request_id="rewrite",
+                           message="旅人看见新开的书店。", replace_turn_id=again["id"])
+    current, turns = repo.snapshot("u", sid)
+    assert [t["message"] for t in creative_summary_segment(current, turns)] == ["旅人看见新开的书店。"]
+
+
 def test_local_story_only_reads_current_prose(story):
     repo, _, _, session = story
     sid = session["id"]
