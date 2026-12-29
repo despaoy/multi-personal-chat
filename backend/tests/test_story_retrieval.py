@@ -1194,6 +1194,22 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+@pytest.mark.parametrize("count", [1, 3, 4, 5])
+def test_many_marked_disclosures_keep_the_latest_correction(count):
+    from services.character_chat_recall import story_candidates
+
+    lines = [f"夜子，红布订了米色款{i}。" for i in range(60)]
+    lines[1:5] = [f"夜子，红布订了{n}米。" for n in "一三五七"]
+    lines[7] = "青竹向夜子更正，红布订了九米。"
+    indexed = [(dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", lines[i]) for i in (*range(1, count), 7)}
+    for question in ("夜子，红布订了多少米？", "夜子，红布最初和更正后分别订了多少米？"):
+        hits = story_candidates(question, indexed, len(lines), 0, {}, limit=16, semantic=True, perspective=True, hints=hints)
+        assert len(hits) == 16
+        assert {lines[1], lines[7]} <= {item["quote"] for _, item in hits}
+
+
 @pytest.mark.parametrize(("question", "first"), [
     ("夜子，红布订了多少米？", "夜子，红布订了七米。"),
     ("夜子，红布最初和更正后分别订了多少米？", "小满告诉夜子，红布订了七米。"),

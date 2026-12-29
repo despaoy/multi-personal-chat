@@ -11,7 +11,13 @@ from inference.creative_task import ACTOR_IDENTITY
 from inference.generation_request import ContextAuthorityChangedError
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
-from services.character_chat_recall import MIXED_FACT_BUDGET, STORY_QUOTE_CHARS, STORY_READER_LIMIT, recall_terms
+from services.character_chat_recall import (
+    MIXED_FACT_BUDGET,
+    STORY_QUOTE_CHARS,
+    STORY_READER_LIMIT,
+    recall_terms,
+    story_position,
+)
 
 
 class StorySelectionError(RuntimeError):
@@ -88,19 +94,15 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=()):
         else:
             hits = [hits[i] for i in indices[:limit]]
 
-    def chronology(hit):
-        turn, item = hit
-        return turn["position"], item["role"] == "assistant", turn["sequence"]
-
     if scenes:
         # Keep the strongest fact matches before adding recent scene evidence.
         merged = {}
         for hit in [*hits[:MIXED_FACT_BUDGET], *scenes, *hits[MIXED_FACT_BUDGET:]]:
-            merged.setdefault(chronology(hit), hit)
+            merged.setdefault(story_position(hit), hit)
         hits = list(merged.values())[:limit]
     candidates = []
     previous = None
-    for loc, item in sorted(hits, key=chronology):
+    for loc, item in sorted(hits, key=story_position):
         if roleplay and "session_id" in loc:
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))

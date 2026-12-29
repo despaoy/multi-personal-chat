@@ -265,6 +265,11 @@ def _knowledge_note(anchor, turn):
     return None
 
 
+def story_position(hit):
+    location, item = hit[:2]
+    return location["position"], item["role"] == "assistant", location["sequence"]
+
+
 def _quote(turn, role, line, dates):
     item = {"role": role, "quote": line}
     if dates and turn["id"] in dates:
@@ -494,16 +499,21 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     # Keep independently matching disclosures together. An early hit must not hide a later correction.
     if hints and len(ranked) > fact_budget:
         protected = direct if diversify and not mixed_scene else fact_budget
-        disclosures = {}
+        disclosures = []
         for i in ranked:
             location, item = rows[i][:2]
             if (location["position"], item["role"], item["quote"]) in hints:
-                disclosures.setdefault((location["session_id"], item["role"], item["quote"]), i)
-                if len(disclosures) == MAX_RECOVERED_QUOTES:
-                    break
-        if not set(disclosures.values()).issubset(ranked[:protected]):
+                disclosures.append(i)
+        if len(disclosures) > MAX_RECOVERED_QUOTES:
+            # Preserve the initial account and the latest update alongside the best lexical match.
+            def chronology(i):
+                return story_position(rows[i])
+
+            ends = min(disclosures, key=chronology), max(disclosures, key=chronology)
+            disclosures = list(dict.fromkeys([*ends, *disclosures]))[:MAX_RECOVERED_QUOTES]
+        if not set(disclosures).issubset(ranked[:protected]):
             prefix = min(direct, protected - len(disclosures))
-            ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures.values(), *ranked]))
+            ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     if len(ranked) > STORY_READER_LIMIT:
