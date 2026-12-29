@@ -716,6 +716,13 @@ async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(st
     assert calls == [True]
 
 
+def test_mixed_review_keeps_decimal_values_and_sentence_boundaries():
+    from services.character_chat_recall import quote_lines
+
+    text = "上次重21.5千克。今天重22.3千克.差0.8千克！"
+    assert list(quote_lines(text, dialogue=True)) == ["上次重21.5千克。", "今天重22.3千克.", "差0.8千克！"]
+
+
 def test_mixed_review_splits_only_oversized_passages_between_speeches():
     from services.character_chat_recall import quote_lines
 

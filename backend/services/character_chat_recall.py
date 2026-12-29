@@ -20,6 +20,9 @@ def quote_spans(original, *, dialogue=False):
         masked, quotes = masked_quotes(original)
     except ValueError:
         return
+    if dialogue:
+        # Keep decimal measurements in one excerpt without shifting original offsets.
+        masked = re.sub(r"(?<=\d)\.(?=\d)", "·", masked)
     # A sentence ending inside a closing quote can join several speeches into
     # one oversized passage. Keep short passages and individual quotes intact.
     endings = set()
