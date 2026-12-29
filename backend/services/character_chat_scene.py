@@ -39,7 +39,8 @@ _OTHER_QUESTION = re.compile(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]
 _PRESENT = rf"(?:{_NOW}|此时|正)(?:具体|实际|本人|人)?"
 _POST = r"(?:哪边的)?(?:哪[个号]|几号)(?:窗口|检票口|岗亭?|摊位?)"
 _CURRENT_LOCATION = re.compile(
-    rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_PRESENT}[坐站守住停]?在"
+    rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_PRESENT}"
+    r"(?:[坐站守住停]?|(?!(?:想|要|打算|计划|准备|考虑))[\u3400-\u9fff]{1,10}的地方(?:具体)?)在"
     r"(?:(?:哪里|哪儿|何处|什么地方)[\u3400-\u9fff]*"
     r"|哪(?:扇门[边旁口]?|[个座处扇]\w{1,7}(?:值班|值守|验票|站岗))[呢啊呀]*"
     r"|(?P<venue>[\u3400-\u9fff]{1,10})(?:什么位置|哪个位置|哪一头|哪里|哪儿)[呢啊呀]*)"
@@ -68,7 +69,7 @@ _MIXED_SCENE = re.compile(
     rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_PRESENT})?)"
     rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站守住停]?在|[走回]?到)(?:哪边|{_WHERE})"
     rf"|(?:[站守]?在|守(?:着|的是)?){_POST}|{_DESTINATION}|[搬跑躲]哪儿去了"
-    r"|在(?:哪儿|哪里)[\u3400-\u9fff]+[呢呀]|(?P<topic>的位置))"
+    r"|[坐站守住停]?在(?:哪儿|哪里)(?:来着|[\u3400-\u9fff]+[呢呀])|(?P<topic>的位置))"
     r"[了呢啊呀啦吗呗]*"
 )
 
@@ -85,7 +86,8 @@ def _within_venue(text):
     # Distinguish 在图书馆的哪个位置 from 在考虑明天去哪里.
     from jieba.posseg import cut
 
-    return all(tag.startswith("n") for _, tag in cut(text.removesuffix("的"), HMM=False))
+    # Jieba also groups fixed expressions such as 活动中心 under “l”.
+    return all(tag.startswith(("n", "l")) for _, tag in cut(text.removesuffix("的"), HMM=False))
 
 
 def _checks_location(clause, question):
