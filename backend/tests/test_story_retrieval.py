@@ -458,6 +458,32 @@ async def test_location_and_private_fact_share_one_review(story_session, trimmed
 
 
 @pytest.mark.asyncio
+async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(story_session):
+    _, session = story_session
+    report = "老板告诉夜子，红布四百二十米。"
+    update = "两位经理私下又多加了九十米，没有对外公布。"
+    checks = [f"夜子正在给{team}组核对红布定了多少米的记录。" for team in "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥"]
+    lines = [report, update, *checks, "夜子留在东站候车厅。"]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    question = "夜子，你现在在哪儿，红布定了多少米，后来又加了多少？"
+    request = prepare_request(session, turns, question, complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "我在东站候车厅，只知道订了四百二十米。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        ids = {c["quote"]: c["id"] for c in pool}
+        assert len(pool) <= 16
+        return json.dumps(["含来源", ["亲历", "成立", ids[lines[-1]], "东站候车厅"],
+                           ["转述", "成立", ids[report], "四百二十米", "老板"], ["不明"]])
+
+    result = await generate_character_response(request, generate)
+    prompt = str(result.plan.messages)
+    assert "东站候车厅" in prompt and "四百二十米" in prompt and "九十米" not in prompt
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("arrival, question", [
     ("咱俩抵达了青石镇。", "红布定了多少米，我们现在在哪儿？"),
     ("夜子进了西翼展厅。", "咱俩现在各在哪儿，你能说得准吗？"),

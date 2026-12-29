@@ -43,6 +43,7 @@ from services.character_chat_policy import (
     require_local_provider,
 )
 from services.character_chat_recall import (
+    MIXED_FACT_BUDGET,
     STORY_READER_LIMIT,
     paired_evidence,
     parallel_terms,
@@ -559,7 +560,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             path = allowed_scene_path(indexed[start:])
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
-                                     semantic=True, perspective=True)
+                                     semantic=True, perspective=True, fact_budget=MIXED_FACT_BUDGET)
             return facts, scene_hits(path, dates, character)
 
         def recover(primary, folded):
@@ -586,9 +587,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
-                # Isolate one complete report from unrelated events. Multiple reports
-                # may still need the surrounding story to distinguish their subjects.
-                if CreativeTask.single_report(quotes):
+                # Unreviewed history can reveal the missing part of a mixed answer.
+                incomplete = quotes[0]["知情范围"] in ("部分", "不知", "不明")
+                if (mixed_scene and incomplete) or CreativeTask.single_report(quotes):
                     return StoryView(quotes, [], reference_context([]))
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.

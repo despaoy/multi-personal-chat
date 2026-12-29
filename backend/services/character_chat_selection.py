@@ -10,7 +10,7 @@ from inference.context_budget import ReviewContextBudget
 from inference.generation_request import ContextAuthorityChangedError
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
-from services.character_chat_recall import STORY_READER_LIMIT, recall_terms
+from services.character_chat_recall import MIXED_FACT_BUDGET, STORY_READER_LIMIT, recall_terms
 
 
 class StorySelectionError(RuntimeError):
@@ -69,7 +69,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
     if scenes:
         # Keep the strongest fact matches before adding recent scene evidence.
         merged = {}
-        for hit in [*hits[:limit // 2], *scenes, *hits[limit // 2:]]:
+        for hit in [*hits[:MIXED_FACT_BUDGET], *scenes, *hits[MIXED_FACT_BUDGET:]]:
             merged.setdefault(chronology(hit), hit)
         hits = list(merged.values())[:limit]
     if reviewed is not None:

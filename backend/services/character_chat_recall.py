@@ -258,6 +258,7 @@ def _quote(turn, role, line, dates):
 
 
 STORY_READER_LIMIT = 16
+MIXED_FACT_BUDGET = STORY_READER_LIMIT // 2
 
 
 def _context_order(rows, question):
@@ -339,7 +340,8 @@ def _spoken_question(outside):
     return all(token.flag.startswith(("n", "m", "q")) for token in cut(parts[1]))
 
 
-def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False, perspective=False):
+def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
+                     perspective=False, fact_budget=STORY_READER_LIMIT):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     if not (primary or folded):
         return []
@@ -411,10 +413,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if rows[i][field]:
                 scores[i] += 1 / (1 + rank)
     ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
-    direct = STORY_READER_LIMIT // 2
+    direct = fact_budget // 2
     # Repeated mentions of the same query terms can crowd out other parts of a question.
     # Keep the strongest matches, then give each different overlap a place before repeats.
-    if semantic and len(ranked) > STORY_READER_LIMIT:
+    if semantic and len(ranked) > fact_budget:
         coverage = {}
         for i in ranked:
             matched = frozenset(query & grams(rows[i][1]["quote"]))
