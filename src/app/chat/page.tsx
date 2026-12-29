@@ -475,6 +475,22 @@ function ChatWorkspace() {
     messageInput.current?.focus();
   }, [confirmDraftChange, latestInput, resetDraft]);
 
+  const refreshAfterChange = useCallback(async (sessionId: string, reason: string, {
+    sharesMayChange = true, applied = false,
+  } = {}) => {
+    const [chat, list, shared] = await Promise.allSettled([
+      open(sessionId), refreshSessions(characterId), sharesMayChange && refreshShared(),
+    ]);
+    if (!applied && chat.status === 'rejected') invalidateSnapshot(reason);
+    if (shared.status === 'rejected') {
+      setSharedMemories(items => items.filter(item => item.source_session_id !== sessionId));
+      setSelectedShared([]);
+    }
+    const failed = [applied && chat.status === 'rejected' && '会话', list.status === 'rejected' && '会话列表',
+      shared.status === 'rejected' && '共享列表'].filter(Boolean);
+    if (failed.length && activeChat.current) setError(`${reason}，${failed.join('和')}刷新失败，请刷新相应内容，无需重复操作。`);
+  }, [open, refreshSessions, characterId, refreshShared, invalidateSnapshot]);
+
   const retractTurn = useCallback((turnId: string) => {
     if (!session || !snapshot || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
     void run(async () => {
@@ -482,22 +498,17 @@ function ChatWorkspace() {
       const start = snapshot.turns.findIndex(turn => turn.id === turnId);
       if (start >= 0 && editing && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
       // Only a single revision advance guarantees the retained prefix still matches the receipt.
-      if (start >= 0 && saved.id === session.id && saved.revision === session.revision + 1) {
+      const applied = start >= 0 && saved.id === session.id && saved.revision === session.revision + 1;
+      if (applied) {
         applySnapshot({
           session: saved, turns: snapshot.turns.slice(0, start),
           generation: null, enrichment_pending: false, enrichment_retryable: false,
         });
         setSourceExcerpt(undefined);
       }
-      try {
-        await open(session.id);
-        await refreshSessions(characterId);
-        await refreshShared();
-      } catch (error) {
-        setError(`已撤回，刷新失败。请刷新会话，无需重复撤回。${error instanceof Error ? error.message : error}`);
-      }
+      await refreshAfterChange(session.id, '已撤回', { applied });
     });
-  }, [session, snapshot, editing, run, open, applySnapshot, refreshSessions, characterId, refreshShared, resetDraft]);
+  }, [session, snapshot, editing, run, applySnapshot, refreshAfterChange, resetDraft]);
 
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
   const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
@@ -600,20 +611,6 @@ function ChatWorkspace() {
     }
   }
 
-  const refreshMemories = useCallback(async (sessionId: string, sharesMayChange = true, reason = '记忆已更新') => {
-    const [, list, shared] = await Promise.allSettled([
-      open(sessionId).catch(() => invalidateSnapshot(reason)),
-      refreshSessions(characterId),
-      sharesMayChange && refreshShared(),
-    ]);
-    if (shared.status === 'rejected') {
-      setSharedMemories(items => items.filter(item => item.source_session_id !== sessionId));
-      setSelectedShared([]);
-    }
-    const failed = [list.status === 'rejected' && '会话列表', shared.status === 'rejected' && '共享列表'].filter(Boolean);
-    if (failed.length && activeChat.current) setError(`${reason}，请刷新${failed.join('和')}。`);
-  }, [open, refreshSessions, characterId, refreshShared, invalidateSnapshot]);
-
   const saveMemory = useCallback(async (session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) => {
     const save = (ids?: string[]) => api.saveCharacterChatMemory(session.id, session.revision, content, memoryId, ids);
     if (!replaceIds?.length) {
@@ -634,17 +631,17 @@ function ChatWorkspace() {
       await save(replaceIds);
     }
     if (!memoryId) setMemoryTurn(undefined);
-    await refreshMemories(session.id, Boolean(memoryId || replaceIds?.length));
-  }, [refreshMemories]);
+    await refreshAfterChange(session.id, '记忆已更新', { sharesMayChange: Boolean(memoryId || replaceIds?.length) });
+  }, [refreshAfterChange]);
 
   const renderMemoryActions = useCallback((memory: CharacterChatSession['state']['memories'][number]) => {
     if (!snapshot) return null;
     const { session, turns } = snapshot;
     const sourceTurn = memory.source_turn_id;
     const shareDisabled = busy || snapshot.enrichment_pending || snapshot.enrichment_retryable;
-    const update = (action: () => Promise<unknown>, reason?: string) => run(async () => {
+    const update = (action: () => Promise<unknown>, reason = '记忆已更新') => run(async () => {
       await action();
-      await refreshMemories(session.id, true, reason);
+      await refreshAfterChange(session.id, reason);
     });
     return <>
       {sourceTurn && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
@@ -683,7 +680,7 @@ function ChatWorkspace() {
         void update(() => api.deleteCharacterChatMemory(session.id, session.revision, memory.id));
       }}>删除</Button>
     </>;
-  }, [snapshot, busy, run, saveMemory, refreshMemories]);
+  }, [snapshot, busy, run, saveMemory, refreshAfterChange]);
 
   function clearDeletionPreview() {
     setDeletionPreview(undefined);

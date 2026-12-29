@@ -566,6 +566,7 @@ test('retraction clears only removed edit targets, even when the session list fa
     mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
   let turns = ['红茶', '花茶', '绿茶'].map(id => ({ id, message: id, reply: '好' }));
   let fail = false;
+  let concurrent = false;
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterChats: async () => {
@@ -575,13 +576,13 @@ test('retraction clears only removed edit targets, even when the session list fa
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
     getCharacterChat: async () => {
-      if (turns.length === 2) throw new Error('会话刷新失败');
+      if (turns.length === 2 || concurrent) throw new Error('会话刷新失败');
       return { session: { ...session }, turns };
     },
     retractCharacterChat: async (_, id) => {
       if (fail) throw new Error('撤回失败');
       turns = turns.slice(0, turns.findIndex(turn => turn.id === id));
-      session.revision++;
+      session.revision += concurrent ? 2 : 1;
       return { ...session };
     },
   });
@@ -612,6 +613,20 @@ test('retraction clears only removed edit targets, even when the session list fa
     await retract(0);
     assert.match(text(renderer.root), /列表刷新失败/);
     assert.equal(input().props.value, '');
+    assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
+    turns = ['乌龙', '白茶', '普洱'].map(id => ({ id, message: id, reply: '好' }));
+    session.revision += turns.length;
+    await click(renderer, '刷新会话');
+    await change(input(), '下一壶');
+    concurrent = true;
+    await retract(0);
+    assert.match(text(renderer.root), /已撤回，暂时无法读取最新会话/);
+    assert.doesNotMatch(text(renderer.root), /白茶|从此处撤回/);
+    assert.equal(button(renderer, '发送').props.disabled, true);
+    concurrent = false;
+    await click(renderer, '刷新会话');
+    assert.equal(input().props.value, '下一壶');
+    assert.equal(button(renderer, '发送').props.disabled, false);
     assert.doesNotMatch(text(renderer.root), /编辑消息并替换后续走向/);
   } finally {
     if (renderer) await unmount(renderer);
