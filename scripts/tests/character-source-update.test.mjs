@@ -1059,6 +1059,52 @@ test('creative ending changes confirm only manual records anchored to this turn 
   }
 });
 
+test('saved memory deletion hides stale story evidence during a failed refresh without losing the draft', async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
+  const turn = { id: 'last', input_kind: 'story', message: '开门', reply: '门开了。' };
+  let session = { id: 'room', character_id: character.id, character, title: '海岛', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' },
+      memories: [{ id: 'key', content: '共用铜钥匙', origin: 'user', status: 'confirmed' }],
+      summaries: [{ summary: '旧的约定', source_request_id: 'a', evidence: [] }],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  let failRead = false;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => {
+      if (failRead) throw new Error('会话暂时不可读');
+      return { session, turns: [turn] };
+    },
+    deleteCharacterChatMemory: async () => {
+      session = { ...session, revision: 5, state: { ...session.state, memories: [], summaries: [] } };
+      failRead = true;
+      return session;
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
+    const draft = () => renderer.root.findByProps({ id: 'chat-message' });
+    await change(draft(), '下楼');
+    assert.match(text(renderer.root), /共用铜钥匙/);
+    assert.match(text(renderer.root), /旧的约定/);
+    await act(async () => buttons(renderer).find(node => text(node) === '删除').props.onClick());
+    assert.match(text(renderer.root), /记忆已更新/);
+    assert.doesNotMatch(text(renderer.root), /共用铜钥匙|旧的约定/);
+    assert.equal(button(renderer, '发送').props.disabled, true);
+    failRead = false;
+    await click(renderer, '刷新会话');
+    assert.doesNotMatch(text(renderer.root), /共用铜钥匙|旧的约定|记忆已更新/);
+    assert.equal(draft().props.value, '下楼');
+    assert.equal(button(renderer, '发送').props.disabled, false);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('creative revisions preserve the next draft, retry safely and follow the current input kind', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const previous = globalThis.window;

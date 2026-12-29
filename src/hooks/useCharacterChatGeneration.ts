@@ -72,12 +72,12 @@ export function useCharacterChatGeneration(
   const pending = useRef<PendingMessage | null>(null);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   // The server committed a newer version. Draft changes and polling timeouts cannot undo that.
-  const [invalidated, setInvalidated] = useState<{ id: string; revision: number }>();
-  const staleSnapshot = !!invalidated && snapshot?.session.id === invalidated.id
-    && snapshot.session.revision === invalidated.revision;
-  function invalidateSnapshot() {
-    if (snapshot) setInvalidated({ id: snapshot.session.id, revision: snapshot.session.revision });
-  }
+  const [invalidated, setInvalidated] = useState<{ id: string; revision: number; reason: string }>();
+  const staleSnapshot = invalidated && snapshot?.session.id === invalidated.id
+    && snapshot.session.revision === invalidated.revision ? invalidated.reason : undefined;
+  const invalidateSnapshot = useCallback((reason = '回复已保存') => {
+    if (snapshot) setInvalidated({ id: snapshot.session.id, revision: snapshot.session.revision, reason });
+  }, [snapshot]);
   const sessionId = snapshot?.session.id;
   const generation = snapshot?.generation;
   const pendingGeneration = generationPending(snapshot);

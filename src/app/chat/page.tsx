@@ -236,8 +236,11 @@ function ChatWorkspace() {
     return true;
   }, [onMissing, resetDraft]);
 
+  const sharedRequest = useRef(0);
   const refreshShared = useCallback(async () => {
+    const request = ++sharedRequest.current;
     const result = await api.listSharedChatMemories();
+    if (request !== sharedRequest.current) return;
     setSharedMemories(result.memories); setMoreShared(result.memories.length === 100); setSelectedShared([]);
   }, []);
 
@@ -597,11 +600,19 @@ function ChatWorkspace() {
     }
   }
 
-  const refreshMemories = useCallback(async (sessionId: string, sharesMayChange = true) => {
-    await open(sessionId);
-    await refreshSessions(characterId);
-    if (sharesMayChange) await refreshShared();
-  }, [open, refreshSessions, characterId, refreshShared]);
+  const refreshMemories = useCallback(async (sessionId: string, sharesMayChange = true, reason = '记忆已更新') => {
+    const [, list, shared] = await Promise.allSettled([
+      open(sessionId).catch(() => invalidateSnapshot(reason)),
+      refreshSessions(characterId),
+      sharesMayChange && refreshShared(),
+    ]);
+    if (shared.status === 'rejected') {
+      setSharedMemories(items => items.filter(item => item.source_session_id !== sessionId));
+      setSelectedShared([]);
+    }
+    const failed = [list.status === 'rejected' && '会话列表', shared.status === 'rejected' && '共享列表'].filter(Boolean);
+    if (failed.length && activeChat.current) setError(`${reason}，请刷新${failed.join('和')}。`);
+  }, [open, refreshSessions, characterId, refreshShared, invalidateSnapshot]);
 
   const saveMemory = useCallback(async (session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) => {
     const save = (ids?: string[]) => api.saveCharacterChatMemory(session.id, session.revision, content, memoryId, ids);
@@ -631,9 +642,9 @@ function ChatWorkspace() {
     const { session, turns } = snapshot;
     const sourceTurn = memory.source_turn_id;
     const shareDisabled = busy || snapshot.enrichment_pending || snapshot.enrichment_retryable;
-    const update = (action: () => Promise<unknown>) => run(async () => {
+    const update = (action: () => Promise<unknown>, reason?: string) => run(async () => {
       await action();
-      await refreshMemories(session.id);
+      await refreshMemories(session.id, true, reason);
     });
     return <>
       {sourceTurn && <Button variant="link" size="sm" disabled={busy} onClick={() => void run(async () => {
@@ -665,7 +676,7 @@ function ChatWorkspace() {
       }}>纠正</Button>
       {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={shareDisabled} onClick={() => {
         if (!window.confirm('将这条记忆加入账号内共享列表，供其他角色的新会话选择带入？')) return;
-        void update(() => api.shareChatMemory(session.id, memory.id, session.revision));
+        void update(() => api.shareChatMemory(session.id, memory.id, session.revision), '记忆已共享');
       }}>共享给其他角色</Button>}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
         if (!window.confirm('从当前会话及其状态快照中删除这条记忆？已有分支不受影响。')) return;
@@ -968,7 +979,7 @@ function ChatWorkspace() {
           <Button disabled={!canStart}>{creation ? '开始创作' : '开始聊天'}</Button>
         </form> : session && <>
           {staleSnapshot ? <div className="space-y-2">
-            <p role="alert">{polling && pollError ? pollError : '回复已保存，暂时无法读取最新会话。请刷新会话，无需重复保存。'}</p>
+            <p role="alert">{polling && pollError ? pollError : `${staleSnapshot}，暂时无法读取最新会话。请刷新会话，无需重复操作。`}</p>
             <Button disabled={busy} onClick={() => void run(() => refreshSession(session.id))}>刷新会话</Button>
           </div> : <>
           <div className="flex flex-wrap items-center justify-between gap-2">
