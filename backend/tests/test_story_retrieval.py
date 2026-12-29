@@ -267,8 +267,11 @@ def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
     from services.character_chat_recall import story_candidates
 
     change = "售票员在后台悄悄把票价调为十五元，还没挂牌也没通知任何人。"
-    lines = ["旧账本记着底价。", "此处禁止回看。", change, *(f"我翻到画册第{i}页。" for i in range(60)),
-             "今天的报价是12元。", "今天的报价是15元。"]
+    prices = ["今天的报价是12元。", "今天的报价是15元。", "今天的报价是11元。"]
+    recent = [f"今天的运费是{n}元。" for n in range(4)]
+    lines = ["旧账本记着底价。", "此处禁止回看。", change,
+             *(f"我在纸上画下了{c}字。" for c in "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏"),
+             *prices, *(f"我翻到画册第{i}页。" for i in range(60)), *recent]
     indexed = [
         (dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), i != 1, False, i)
         for i, line in enumerate(lines)
@@ -276,7 +279,7 @@ def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
     hits = story_candidates("渡船票现在实际多少钱一张？", indexed, len(lines), 0, {},
                             limit=48, semantic=True, perspective=True)
     assert len(hits) == 48
-    assert {change, *lines[-2:]} <= {item["quote"] for _, item in hits}
+    assert {change, *prices, *recent} <= {item["quote"] for _, item in hits}
     assert all(loc["position"] > 1 for loc, _ in hits)
 
 

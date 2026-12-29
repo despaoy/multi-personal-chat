@@ -384,7 +384,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     needles = terms | query | topics
     extra = {}
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
-    patterns = set()
+    patterns = Counter()
     repeats = set()
     rows = []
     omitted = {}
@@ -425,13 +425,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     if key in extra:
                         continue
                     if diversify:
-                        # Keep recent values verbatim, but don't let numbered filler exhaust the encoder batch.
+                        # Protect a recent reader window and enough distinct values per pattern for one answer.
                         pattern = (turn["session_id"], role, re.sub(r"\d+", "#", line))
-                        if pattern in patterns and len(extra) >= limit // 2:
+                        patterns[pattern] += 1
+                        if len(extra) >= STORY_READER_LIMIT and patterns[pattern] > MAX_RECOVERED_QUOTES:
                             if len(extra) >= limit:
                                 continue
                             repeats.add(key)
-                        patterns.add(pattern)
                     extra[key] = ({**location, "semantic_only": True}, _quote(turn, role, line, dates))
 
     if semantic and limit > STORY_READER_LIMIT and len(rows) > STORY_READER_LIMIT:
