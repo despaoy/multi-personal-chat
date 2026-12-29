@@ -76,7 +76,17 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
         for loc, item in hits:
             reviewed.add((loc["position"], item["role"], loc["sequence"]))
             reviewed.update(loc.get("occurrences", ()))
-    return [item for _, item in sorted(hits, key=chronology)]
+    candidates = []
+    previous = None
+    for loc, item in sorted(hits, key=chronology):
+        if scenes:
+            # Consecutive reader IDs alone cannot establish continuity in the original text.
+            scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
+            if previous == (scope, loc["sequence"]):
+                item = {**item, "同条上句": len(candidates)}
+            previous = scope, loc["sequence"] + 1
+        candidates.append(item)
+    return candidates
 
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None,
@@ -101,14 +111,22 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  branch_hypothesis=branch_hypothesis, scene=bool(scenes), opening=opening)
 
 
-def _relay_origin(candidates, source, span):
-    """Prefer direct evidence at delivery. Only resolve indirect references backwards."""
-    if span in candidates[source - 1]["quote"]:
-        return source
+def _relay_sources(candidates, source, span, relay):
+    """Return the fact and delivery IDs, validating each against its own sentence."""
+    item = candidates[source - 1]
+    if not all(isinstance(v, str) and v.strip() for v in relay.values()):
+        raise ValueError("Invalid relay excerpt")
+    if not all(v in item["quote"] for v in relay.values()):
+        if (source > 1 and item.get("同条上句") == source - 1 and span in item["quote"]
+                and all(v in candidates[source - 2]["quote"] for v in relay.values())):
+            return source, source - 1
+        raise ValueError("Invalid relay excerpt")
+    if span in item["quote"]:
+        return source, source
     matches = [i for i, item in enumerate(candidates[:source - 1], 1) if span in item["quote"]]
     if len(matches) != 1:
         raise ValueError("Expected a unique relay fact")
-    return matches[0]
+    return matches[0], source
 
 
 def _question_hints(question, candidates, selected):
@@ -175,28 +193,25 @@ def _known_facts(scope, facts, candidates, question, opening=""):
         span = excerpt[0] if excerpt else original
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
-        sources.add(i)
         relay = {}
+        delivery = i
         if len(excerpt) >= 2:
             if method != "转述" or status == "不明":
                 raise ValueError("Invalid story relay")
-            for field, value in zip(("传话人", "传递方式"), excerpt[1:], strict=False):
-                if not isinstance(value, str) or not value.strip() or value not in original:
-                    raise ValueError("Invalid relay excerpt")
-                relay[field] = value
+            relay = dict(zip(("传话人", "传递方式"), excerpt[1:], strict=False))
+            i, delivery = _relay_sources(candidates, i, span, relay)
             if len(excerpt) == 3:
-                deliveries.add((i, relay["传话人"], relay["传递方式"]))
-            received = candidates[i - 1].get("阶段")
-            i = _relay_origin(candidates, i, span)
+                deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
+            received = candidates[delivery - 1].get("阶段")
             origin = candidates[i - 1].get("阶段")
             if received and origin and received != origin:
                 relay["获知阶段"] = received
-            sources.add(i)
+        sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = candidate["quote"].index(span)
         # Two questions can share a quote but differ in whether their premise was right.
         key = (i, offset)
-        source = (fact[2], method, *fact[3:]) if status != "不明" else None
+        source = (delivery, method, *fact[3:]) if status != "不明" else None
         if key in selected:
             if not ordered or source is None or source != excerpts[key]:
                 raise ValueError("Duplicate story fact")
@@ -292,9 +307,13 @@ def _selected(items, candidates, character, question=None, *, opening=""):
         return []
     if character:
         if items[0] == "沿革":
-            return _timeline(items[1:], candidates)
-        question = question.replace(character, " ") if question else None
-        return _known_facts(items[0], items[1:], candidates, question, opening)
+            selected = _timeline(items[1:], candidates)
+        else:
+            question = question.replace(character, " ") if question else None
+            selected = _known_facts(items[0], items[1:], candidates, question, opening)
+        for item in selected:
+            item.pop("同条上句", None)
+        return selected
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")
@@ -314,6 +333,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "摘录要能辨认所在场所，同句中已知的具体落脚点也一并保留。其余各问分别核对知情范围。"
             )
         body["character"] = character
+        if any("同条上句" in c for c in candidates):
+            instruction += (
+                "\n同条上句只表示同一发言中紧邻的前一句。若上句明确转告、下句接着给出内容，"
+                "用下句编号和原文，传话人及渠道从上句摘取。换人、旁白或未送达的变更不能这样接续。"
+            )
         if branch_hypothesis:
             body["branch_hypothesis"] = branch_hypothesis
             instruction += (

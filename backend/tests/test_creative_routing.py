@@ -953,6 +953,33 @@ def test_timeline_requires_one_possible_order_within_the_source():
     assert ordered("五十，重申五十，再改七十。", "七十", "五十") == ["五十", "七十"]
 
 
+def test_split_relay_requires_adjacent_sentences_in_one_utterance():
+    from services.character_chat_selection import _selected, _shortlist
+
+    def hit(text, index, *, role="user", turn=1, session="s", stage="剧情阶段1"):
+        return (dict(session_id=session, position=turn, sequence=index),
+                {"role": role, "quote": text, "阶段": stage})
+
+    first = hit("船夫亲口告诉夜子末班船的时间。", 0)
+    line = "傍晚六点半就走。"
+    facts = ["含来源", ["转述", "成立", 2, "六点半", "船夫", "亲口"]]
+
+    def pool(second, *more):
+        return _shortlist("末班船几点开？", [second, *more], False, roleplay=True, scenes=[first])
+
+    candidates = pool(hit(line, 1))
+    report, = _selected(facts, candidates, "夜子")
+    assert (report["quote"], report["传话人"], report["传递方式"]) == ("六点半", "船夫", "亲口")
+    assert "同条上句" not in report
+    for other in (hit(line, 2), hit(line, 1, role="assistant"), hit(line, 1, turn=2),
+                  hit(line, 1, session="other"), hit(line, 1, stage="剧情阶段2")):
+        with pytest.raises(ValueError, match="Invalid relay excerpt"):
+            _selected(facts, pool(other), "夜子")
+    with pytest.raises(ValueError, match="Too many story sources"):
+        _selected([*facts, ["亲历", "成立", 3, "北岸"], ["亲历", "成立", 4, "码头"]],
+                  pool(hit(line, 1), hit("北岸。", 2), hit("码头。", 3)), "夜子")
+
+
 def test_relay_sources_share_the_original_quote_limit():
     from services.character_chat_selection import _selected
 
