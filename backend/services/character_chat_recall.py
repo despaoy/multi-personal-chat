@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from itertools import islice, pairwise
 from math import fsum, log
+from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
@@ -419,7 +420,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
             collect = semantic and len(extra) - len(repeats) < limit
-            check_hint = len(hinted) < STORY_READER_LIMIT and (turn["position"], role) in hinted_turns
+            check_hint = len(hinted) < limit and (turn["position"], role) in hinted_turns
             if not plot_line(turn, role) or (not collect and not check_hint and not any(t in text for t in needles)):
                 continue
             lines = quote_lines(turn[key], dialogue=perspective or mixed_scene)
@@ -443,7 +444,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     key = (turn["session_id"], role, line)
                     if key in extra:
                         continue
-                    if check_hint and len(hinted) < STORY_READER_LIMIT and (turn["position"], role, line) in hints:
+                    if check_hint and len(hinted) < limit and (turn["position"], role, line) in hints:
                         hinted.append(key)
                     elif len(extra) - len(repeats) >= limit:
                         continue
@@ -612,7 +613,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             reserve = min(len(marked), MAX_RECOVERED_QUOTES, limit - STORY_READER_LIMIT)
             hits = hits[:limit - reserve]
             split = max(0, STORY_READER_LIMIT - len(hits))
-            keys = dict.fromkeys([*keys[:split], *marked, *keys[split:]])
+            leading = dict.fromkeys([*keys[:split], *marked[:STORY_READER_LIMIT]])
+            tail = [key for key in keys if key not in leading]
+            if len(marked) > STORY_READER_LIMIT and len(leading) < limit - len(hits) < len(keys):
+                # Prefer distinct phrasing over repeated boilerplate in the remaining
+                # embedding slots. Equal frequencies keep the more recent line first.
+                words = {key: grams(key[2]) for key in keys}
+                frequency = Counter(word for group in words.values() for word in group)
+                tail.sort(key=lambda key: median([frequency[w] for w in words[key]] or [1]))
+            keys = [*leading, *tail]
         hits.extend(extra[key] for key in keys)
     return hits[:limit]
 

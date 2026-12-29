@@ -1236,6 +1236,51 @@ def test_saturated_lexical_pool_still_scores_marked_paraphrases(position):
     assert lines[position] not in str(pool(hints))
 
 
+def test_dense_hints_share_embedding_slots_with_unmarked_history():
+    from services.character_chat_recall import story_candidates
+
+    old = "我在南岸书店当过店员。"
+    update = "后来搬去海边开渔具铺了。"
+    lines = [old] + [f"我读到第{i}页的公告。" for i in range(25)]
+    lines += [f"墙上挂着写有{chr(0x4e00 + i)}字的纸条。" for i in range(70)]
+    lines[-24] = update
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", lines[i]) for i in range(26)}
+
+    def pool():
+        hits = story_candidates("你以前在哪儿工作过？", indexed, len(lines), 0, {}, limit=48,
+                                semantic=True, perspective=True, hints=hints)
+        return [item["quote"] for _, item in hits]
+
+    quotes = pool()
+    assert len(quotes) == 48 and quotes[:16] == list(reversed(lines[-16:]))
+    assert old in quotes and update in quotes
+    turn, _, folded, pos = indexed[1]
+    indexed[1] = turn, False, folded, pos
+    assert old not in pool()
+
+
+def test_semantic_leader_can_be_the_envelope_instead_of_its_contents(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    lines = ["我刚签收了红色信封。", "我从信件中得知实验取消了。", "雨停了。", "风吹过。"]
+    hits = [(dict(position=i, sequence=0, semantic_only=True), dict(role="user", quote=line))
+            for i, line in enumerate(lines)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1], [0.59], [0.42], [0], [-0.1]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    question = "那封邮件里写的是什么？"
+    assert [item["quote"] for item in _shortlist(question, hits, True, roleplay=True)] == lines[:2]
+    assert [item["quote"] for item in _shortlist(question, hits, True)] == lines[:1]
+
+
 def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
     from services.character_chat_recall import story_candidates
 

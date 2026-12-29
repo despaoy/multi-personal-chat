@@ -67,8 +67,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=()):
         order = sorted(range(len(hits)), key=lambda i: -scores[i])
         small = len(order) <= MAX_RECOVERED_QUOTES
         if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
-            if roleplay and direct:
-                # A strong match can cover only one fact. Let the reader check the other leaders too.
+            if roleplay and (direct or not small):
+                # A strong match may identify only the topic, not its answer.
                 leaders = {i for i in order[:MAX_RECOVERED_QUOTES] if scores[i] > 0}
             elif small:
                 leaders = {i for i in order if scores[i] >= 0.45}
