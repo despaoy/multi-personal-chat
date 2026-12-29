@@ -64,6 +64,13 @@ _VENUE_QUESTION = re.compile(
     rf"你(?:{_NOW})?(?:[坐站守住停]?在|靠近)"
     rf"(?:{_VENUE_POINT}|(?P<venue>[\u3400-\u9fff]{{1,10}}?)(?:{_VENUE_POINT}|什么地方|哪儿|哪里))"
 )
+_STAY = r"(?:落脚|借宿|借?住)"
+_LODGING = re.compile(
+    rf"(?:(?:{_GROUP})?|(?P<person>[你我]))(?:{_PRESENT}|这(?:两天|阵子|趟))?(?:已经)?"
+    rf"(?:在(?:哪[家间]\w{{0,5}}|谁家){_STAY}"
+    rf"|{_STAY}(?:在|进|的是)?(?:哪[儿里]|谁家|哪[家栋间座](?P<venue>\w{{1,5}}?)?)"
+    rf"|{_STAY}的(?:地方叫(?:啥|什么)|\w{{1,6}}在哪条街))[了呢呀啊啦]*"
+)
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
     rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_PRESENT})?)"
@@ -137,7 +144,7 @@ def asks_mixed_scene(message, character):
         outside = re.sub(r"[^。！？!?；;\n]+[？?]?",
                          lambda m: "你在哪儿？" if _visit_route(m[0], character) else m[0], outside)
     locations = re.findall(_WHERE, outside)
-    if not locations and not re.search(r"还在|位置|定位|地点|怎么走|几号", outside) and not _LANDMARK.search(outside):
+    if not locations and not re.search(r"还在|位置|定位|地点|怎么走|几号|谁家|地方叫", outside) and not _LANDMARK.search(outside):
         return False
     subjects, implicit_location, other = set(), False, False
     # A particle can separate two location questions written without punctuation.
@@ -151,7 +158,7 @@ def asks_mixed_scene(message, character):
         match = _MIXED_SCENE.fullmatch(clause)
         if match and (not match["topic"] or match["request"]):
             subjects.add(match["person"])
-        elif (current := _CURRENT_LOCATION.fullmatch(clause)) and (
+        elif (current := _CURRENT_LOCATION.fullmatch(clause) or _LODGING.fullmatch(clause)) and (
             not current["venue"] or _within_venue(current["venue"])
         ):
             subjects.add(current["person"])
