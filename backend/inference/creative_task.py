@@ -6,6 +6,17 @@ from typing import Literal
 InputKind = Literal["story", "author", "discussion", "source"]
 
 _PLAYER_VOICE = "玩家直接对话中的‘我’指玩家，‘你’指角色。"
+ACTOR_IDENTITY = (
+    "character 是当前扮演的人物。遇到同名时按身份、视角和实际送达区分；"
+    "同名人物卡可能描述本人或另一人。不能仅凭同名合并经历，保留明确属于本人的事实。"
+)
+
+
+def has_actor_card(settings, name):
+    return any(card["enabled"] and card["kind"] == "character"
+               and card["title"].strip().casefold() == name.strip().casefold() for card in settings)
+
+
 _CREATIVE_MODES = {
     "roleplay": (
         f"以角色本人的口吻接戏，不替玩家做决定。{_PLAYER_VOICE}"

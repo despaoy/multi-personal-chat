@@ -456,6 +456,40 @@ def story_session(tmp_path):
         db.close_connection()
 
 
+@pytest.mark.asyncio
+async def test_namesake_identity_disambiguates_without_becoming_a_citable_source(story_session):
+    from services.character_chat_selection import StorySelectionError
+
+    _, session = story_session
+    card = dict(id="other", kind="character", title=" 夜子 ", content="另一位夜子住在隔壁。", enabled=True)
+    session["state"]["creative"]["settings"] = [card]
+    turn = dict(id="1", session_id=session["id"], message="船长夜子独自看见蓝旗。", reply="海风吹过。")
+    seen = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "蓝旗" not in str(messages)
+            return "不知道。"
+        data = json.loads(messages[-1]["content"])
+        seen.append(data.get("identity"))
+        if len(seen) == 4:
+            return '["仅结果",["资料",1,"琴师"]]'
+        return '["不明"]'
+
+    async def review(persona, enabled=True):
+        session["character"]["settings"]["persona"] = persona
+        card["enabled"] = enabled
+        req = prepare_request(session, [turn], "夜子，你看到什么颜色的旗子？", complete_path=True)
+        await generate_character_response(req, generate)
+
+    await review("琴师", False)
+    await review("船长")
+    await review("琴师")
+    with pytest.raises(StorySelectionError):
+        await review("琴师")
+    assert seen == [None, "船长", "琴师", "琴师"]
+
+
 def test_unpunctuated_questions_only_expand_roleplay_review():
     from services.character_chat_recall import story_candidates
 

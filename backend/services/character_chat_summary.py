@@ -18,7 +18,7 @@ from character.memory_extractor import memory_evidence_allowed, memory_write_all
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
-from inference.creative_task import plot_line
+from inference.creative_task import ACTOR_IDENTITY, has_actor_card, plot_line
 from infra.environment import read_bool
 from services.character_chat_policy import (
     chat_task_config,
@@ -94,7 +94,7 @@ def knowledge_cast(state, character_name):
     }
 
 
-async def _eligible_cast(session, history, segment, database, cast, name):
+async def _turn_identities(session, history, segment, database, cast, name):
     if database is not None:
         from repositories.character_chat import CharacterChatRepository
 
@@ -108,11 +108,15 @@ async def _eligible_cast(session, history, segment, database, cast, name):
                 starts[turn["id"]] = checkpoint
                 checkpoint = turn.get("state_after") or {}
     eligible = {}
+    ambiguous = set()
     for turn in segment:
-        previous = knowledge_cast(starts.get(turn["id"], {}), name)
+        start = starts.get(turn["id"], {})
+        if has_actor_card(start.get("creative", {}).get("settings", ()), name):
+            ambiguous.add(turn["id"])
+        previous = knowledge_cast(start, name)
         eligible[turn["id"]] = [i for i, (title, actor) in enumerate(cast.items(), 1)
                                 if previous.get(title) == actor]
-    return eligible
+    return eligible, ambiguous
 
 
 def _knowledge_spans(items, originals, character_id, cast_ids, eligible):
@@ -381,7 +385,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
                 )
                 instruction += KNOWLEDGE_INSTRUCTION
                 if "character" in context:
-                    instruction += "\ncharacter 是当前扮演的人物名。"
+                    instruction += "\n" + ACTOR_IDENTITY
                 if cast:
                     context["cast"] = list(cast)
                     instruction += (
@@ -404,8 +408,12 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             state["summary_policy_reason"] = "local_only"
             return state
+        eligible, ambiguous = {}, set()
+        if schema is KnowledgeSummary:
+            eligible, ambiguous = await _turn_identities(session, history, segment, database, cast, name)
+            if ambiguous and "character" in context:
+                instruction += "同名卡表示该轮有与角色同名的人物卡，无法辨认本人的原句不标注给主角。"
         instruction = INSTRUCTION % knowledge_format + instruction
-        eligible = await _eligible_cast(session, history, segment, database, cast, name) if "cast" in context else {}
         max_tokens = 2048
         # Budget locally before calling the writer. Only the accepted prefix becomes a source.
         while True:
@@ -413,6 +421,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             payload = json.dumps({**context, "turns": [
                 {"turn_id": ref, **({"user": turn["message"]} if plot_line(turn, "user") else {}),
                  **({"allowed_cast": eligible.get(turn["id"], [])} if "cast" in context else {}),
+                 **({"同名卡": True} if "character" in context and turn["id"] in ambiguous else {}),
                  "assistant": turn["reply"]} for ref, turn in sources.items()
             ]}, ensure_ascii=False)
             try:

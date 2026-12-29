@@ -204,6 +204,29 @@ async def test_cast_requires_an_available_actor_and_verified_source(branch, fiel
 
 
 @pytest.mark.asyncio
+async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card(branch):
+    repo, session = branch
+    card = dict(id="a", kind="character", title=" 司书 ", content="未公开的船长设定",
+                enabled=True, locked=False, track_knowledge=True)
+    config = {**session["state"]["creative"], "mode": "roleplay"}
+    session = repo.update_creative("1", session["id"], session["revision"], {**config, "settings": [card]})
+    repo.commit_turn(session, "first", "另一位司书独自看到蓝旗。", "船长离港。", "test")
+    session = repo.get("1", session["id"])
+    session = repo.update_creative("1", session["id"], session["revision"], config)
+    last = repo.commit_turn(session, "next", "信使当面通知司书八点开船。", "我点点头。", "test")
+    session, history = repo.snapshot("1", session["id"], include_active_states=False)
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(last, "T2", scene=None, knowledge=[
+        dict(turn_id="T2", role="user", quote=last["message"], method="转述"),
+    ])
+    state = await enrich_summary(session, history, "job", database=repo.database, config=CONFIG, completion=writer)
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    assert [turn.get("同名卡") for turn in payload["turns"]] == [True, None]
+    assert "cast" not in payload and card["content"] not in str(payload)
+    assert state["summaries"][0]["knowledge"][0]["turn_id"] == last["id"]
+
+
+@pytest.mark.asyncio
 async def test_delayed_summary_does_not_assign_old_turns_to_a_recreated_namesake(branch):
     repo, session = branch
     card = dict(id="a", kind="character", title="小满", content="船长", enabled=True, locked=False, track_knowledge=True)

@@ -19,7 +19,7 @@ from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
-from inference.creative_task import CreativeTask, plot_line
+from inference.creative_task import CreativeTask, has_actor_card, plot_line
 from inference.generation_options import read_generation_options
 from inference.generation_request import (
     ContextAuthorityChangedError,
@@ -487,8 +487,11 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         openings = tuple((back, voice + text) for back, text in openings)
         premise = "\n后续调整：".join(text for _, text in openings) if openings else voice + premise
     review_notes = ()
+    identity = None
     reviewed_reference = {}
     if review_role:
+        if has_actor_card(creative["settings"], settings["name"]):
+            identity = settings["persona"]
         review_notes = _roleplay_references(creative["settings"], confirmed_memories, relationship_summary)
         # Keep style preferences, never free-text relationship evidence or manual edits.
         style = {k: relationship[k] for k in ("stage", "origin", "dimensions", "当前相处方式")
@@ -635,7 +638,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     ]
                     hypothesis = {"更早背景": parts[:-len(names)], **dict(zip(names, parts[-len(names):], strict=True))}
                 quotes = await select_story(message, hits, generate, window, story_vectors,
-                                            character=character, scenes=scenes,
+                                            character=character, scenes=scenes, identity=identity,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
                 if mixed_scene and (indexed or review or review_notes):
