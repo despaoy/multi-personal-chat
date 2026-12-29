@@ -1191,6 +1191,24 @@ def test_verified_number_uses_its_actual_position_after_a_longer_number():
     assert [(item["quote"], item["提问顺序"]) for item in evidence] == [("50元", 2), ("25元", 1)]
 
 
+def test_quoted_continuation_requires_the_reader_to_link_both_sources():
+    from services.character_chat_selection import _selected
+
+    pool = [
+        {"quote": "乔羽给夜子打电话，说六点开船。"},
+        {"quote": "林深私下对阿竹说：“八点开船。”", "同条上句": 1},
+        {"quote": "乔羽给夜子发了短信。"},
+        {"quote": "短信全文是：“从北桥上船。”", "同条上句": 3},
+    ]
+    with pytest.raises(ValueError, match="explicit"):
+        _selected(["含来源", ["转述", "成立", 2, "八点", "乔羽", "电话"]], pool, "夜子")
+    evidence = _selected(["含来源", ["转述", "成立", [1, 1], "六点开船", "乔羽", "电话"],
+                          ["转述", "成立", [4, 3], "从北桥上船", "乔羽", "短信"]], pool, "夜子")
+    assert [(item["quote"], item["传递方式"]) for item in evidence] == [
+        ("六点开船", "电话"), ("从北桥上船", "短信"),
+    ]
+
+
 def test_mixed_review_splits_oversized_passages_between_speeches():
     from services.character_chat_recall import quote_lines
 

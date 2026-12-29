@@ -309,6 +309,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
             i, delivery = _relay_sources(candidates, i, span, relay)
             if expected and expected != (i, delivery):
                 raise ValueError("Relay references do not match the verified sources")
+            # A quotation with its own introduction may address a different listener.
+            if not expected and i > delivery and attributed_speech(candidates[i - 1]["quote"]):
+                raise ValueError("Quoted continuation requires explicit fact and delivery IDs")
             if len(excerpt) == 3:
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
         sources.update((i, delivery))
@@ -518,7 +521,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         if any("同条上句" in c for c in candidates):
             instruction += (
                 "\n同条上句只表示同一发言中紧邻的前一句。若上句明确转告、下句接着给出内容，"
-                "用下句编号和原文，传话人及渠道从上句摘取。换人、旁白或未送达的变更不能这样接续。"
+                "用[下句编号,上句编号]，原文取下句，传话人及渠道取上句。换人、换听者或未送达不能接续。"
             )
         if branch_hypothesis:
             body["branch_hypothesis"] = branch_hypothesis
