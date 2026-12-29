@@ -241,6 +241,31 @@ def test_shortlist_preserves_vector_only_slots_and_favors_joint_matches(monkeypa
     assert {*range(9), 18, 19} <= {int(item["quote"]) for item in selected}
 
 
+def test_vector_ranking_keeps_reactions_to_repeated_notices(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    notice = "广播通知：演出改为周五，在西厅集合。"
+    hits = []
+    for i in range(8):
+        loc = dict(session_id="story", position=i, sequence=0)
+        hits.append((loc, dict(role="user", quote=notice)))
+        reply = "我只听清了前半句。" if i == 6 else f"我在第{i}间屋子，什么都没听到。"
+        hits.append((loc, dict(role="assistant", quote=reply)))
+    hits.extend((dict(session_id="story", position=i, sequence=0, semantic_only=True),
+                 dict(role="user", quote=f"第{i}次排练结束。")) for i in range(8, 40))
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1], *[[0.7 if t == notice else 0.4 if "排练" in t else 0.1] for t in texts[1:]]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    pool = _shortlist("夜子，演出改到周几，在哪个厅集合？", hits, True, roleplay=True)
+    assert [item["quote"] for item in pool] == [item["quote"] for _, item in hits[:16]]
+
+
 def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):
     import numpy as np
 

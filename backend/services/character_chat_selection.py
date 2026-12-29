@@ -56,6 +56,25 @@ def _mixed_fact_order(order, scores, documents):
     return chosen + remaining
 
 
+def _paired_order(hits, indices, budget):
+    """Rank repeated notices with their reactions, which rarely resemble the question."""
+    reports = {}
+    replies = {}
+    for i, (loc, item) in enumerate(hits[:budget]):
+        turn = loc.get("session_id"), loc["position"], item.get("阶段")
+        if item["role"] == "user":
+            reports.setdefault((turn[0], turn[2], item["quote"]), {})[turn] = i
+        else:
+            replies.setdefault(turn, []).append(i)
+    pairs = {}
+    for turns in reports.values():
+        reactions = {tuple(hits[j][1]["quote"] for j in replies[t]) for t in turns if t in replies}
+        if len(reactions) < 2:
+            continue
+        pairs.update((i, replies[t]) for t, i in turns.items() if t in replies)
+    return list(dict.fromkeys(j for i in indices for j in (i, *pairs.get(i, ()))))
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -88,6 +107,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if scenes and len(hits) > limit and direct >= MIXED_FACT_BUDGET:
             # Otherwise the protected lexical prefix fills every slot before the scene merge.
             indices = _mixed_fact_order(indices, scores, documents)
+        if roleplay and len(hits) > limit:
+            indices = _paired_order(hits, indices, min(direct, MIXED_FACT_BUDGET if scenes else limit))
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
