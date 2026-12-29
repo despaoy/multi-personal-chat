@@ -441,12 +441,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if matched:
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
                 elif semantic:
-                    key = (turn["session_id"], role, line)
-                    if key in extra:
-                        continue
+                    # Scan newest first. Keep the latest and earliest marked receipts separately
+                    # from unmarked repetitions, without letting boilerplate fill the batch.
+                    identity = (turn["session_id"], role, line)
+                    key = (*identity, None)
                     if check_hint and len(hinted) < limit and (turn["position"], role, line) in hints:
-                        hinted.append(key)
-                    elif len(extra) - len(repeats) >= limit:
+                        key = (*identity, "earliest" if (*identity, "latest") in extra else "latest")
+                        if key not in extra:
+                            hinted.append(key)
+                    elif key in extra or len(extra) - len(repeats) >= limit:
                         continue
                     elif diversify:
                         # Protect a recent reader window and enough distinct values per pattern for one answer.
@@ -535,16 +538,23 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
+    adjacent = {}
     if len(ranked) > STORY_READER_LIMIT:
         distinct = []
-        seen = set()
+        seen = {}
+        # A repeated sentence can introduce a different message or follow a different sender.
+        if perspective:
+            adjacent = {story_position(row): row[1]["quote"] for row in rows}
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
+            pos, speaker, seq = story_position(rows[i])
+            context = adjacent.get((pos, speaker, seq - 1)), adjacent.get((pos, speaker, seq + 1))
+            contexts = seen.setdefault(key, set())
             # A correction can restore the exact original wording at a later turn.
-            if key in seen and i not in disclosures:
+            if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
                 continue
-            seen.add(key)
+            contexts.add(context)
             distinct.append(i)
             if len(distinct) == limit:
                 break
@@ -575,7 +585,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if len(hits) >= limit:
             break
         pair = following(hit)
-        if pair and pair not in hits:
+        # A matched neighbor already competed above. Do not reinsert discarded duplicates.
+        if pair and story_position(pair) not in adjacent and pair not in hits:
             hits.append(pair)
 
     # A correction may travel through an intermediary. Follow only the strongest
@@ -604,7 +615,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             pair = ({**location, "sequence": sequence}, _quote(turn, role, line, dates))
             hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
     if extra and (hinted or len(hits) < limit):
-        direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
+        direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
+        positions = {story_position(hit) for hit in hits}
+        direct.update(key for key in hinted if story_position(extra[key]) in positions)
         keys = [key for key in extra if key not in direct]
         if repeats and len(hits) + len(keys) > limit:
             keys.sort(key=repeats.__contains__)

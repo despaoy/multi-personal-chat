@@ -1231,9 +1231,60 @@ def test_saturated_lexical_pool_still_scores_marked_paraphrases(position):
     assert hits[-1][0].get("semantic_only") and hits[-1][1]["quote"] == lines[position]
     assert pool(hints, 16) == pool((), 16)
     assert lines[position] not in str(direct)
+    if position == 7:
+        indexed[88][0]["message"] = lines[position]
+        repeated = pool(hints)
+        assert [loc["position"] for loc, item in repeated if item["quote"] == lines[position]] == [position]
+        indexed[88][0]["message"] = lines[88]
     turn, _, folded, pos = indexed[position]
     indexed[position] = turn, False, folded, pos
     assert lines[position] not in str(pool(hints))
+
+
+@pytest.mark.parametrize("repetitions", [1, 60])
+def test_marked_paraphrases_keep_returns_without_filling_the_embedding_batch(repetitions):
+    from services.character_chat_recall import story_candidates
+
+    first = "我接到通知，碰面推迟到傍晚六时。"
+    change = "我接到通知，碰面推迟到傍晚九时。"
+    lines = [first, change] + [first] * repetitions
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", line) for i, line in enumerate(lines)}
+    hits = story_candidates("集合时间变成几点了？", indexed, len(lines), 0, {}, limit=48,
+                            semantic=True, perspective=True, hints=hints)
+    assert sorted(loc["position"] for loc, _ in hits) == [0, 1, len(lines) - 1]
+
+
+@pytest.mark.parametrize("senders,gates", [(("西站", "东站"), ("北", "北")), (("", ""), ("北", "南"))])
+def test_crowded_relays_keep_matched_neighbors_from_the_same_speaker(senders, gates):
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "夜子，站长当面告诉你的集合地点先后改到哪里？"
+    lines = [f"{sender}站长当面告诉夜子。集合地点改到{gate}门。" for sender, gate in zip(senders, gates)]
+    lines += [f"第{i}本书是站长的。" for i in range(55)]
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates(question, indexed, len(lines), 0, {}, limit=16, semantic=True, perspective=True)
+    candidates = _shortlist(question, hits, False, roleplay=True)
+    assert len(candidates) == 16
+    assert [item.get("同条上句") for item in candidates[:4]] == [None, 1, None, 3]
+    assert "".join(item["quote"] for item in candidates[:4]) == "".join(lines[:2])
+
+
+@pytest.mark.parametrize("limit", [16, 48])
+def test_repeated_intro_cannot_fill_the_reader_with_different_neighboring_sentences(limit):
+    from services.character_chat_recall import story_candidates
+
+    intro = "站长当面告诉夜子。"
+    lines = ["集合地点改到北门。"] + [f"{intro}第{i}本书是站长的。" for i in range(30)]
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates("夜子，站长当面告诉你的集合地点先后改到哪里？", indexed, len(lines), 0, {},
+                            limit=limit, semantic=True, perspective=True)
+    quotes = [item["quote"] for _, item in hits]
+    assert lines[0] in quotes and quotes.count(intro) <= 3
 
 
 def test_dense_hints_share_embedding_slots_with_unmarked_history():
