@@ -437,7 +437,7 @@ def _between_matches(hits, omitted, dates, query):
     return match
 
 
-def _repeated_exchanges(rows, ranked, omitted, dates):
+def _repeated_exchanges(rows, ranked, omitted, dates, requested):
     """Keep contrasting reactions to the same report attached to their own turn."""
     groups = {}
     for i in ranked:
@@ -447,18 +447,30 @@ def _repeated_exchanges(rows, ranked, omitted, dates):
         if plot_line(turn, opposite):
             notice = report_key(item["quote"]) if item["role"] == "user" else item["quote"]
             key = loc["session_id"], item.get("阶段"), opposite, notice
-            groups.setdefault(key, {}).setdefault(turn[field], i)
+            groups.setdefault(key, {}).setdefault(turn[field], []).append(i)
     for (_, _, role, _), group in groups.items():
         if len(group) < 2:
             continue
         # A crowded semantic shortlist can omit the only early receipt. Resolve
         # both endpoints from the same already-authorized turns as the reports.
-        ordered = sorted(group.items(), key=lambda pair: story_position(rows[pair[1]]))
+        representatives = ((text, indices[0]) for text, indices in group.items())
+        ordered = sorted(representatives, key=lambda pair: story_position(rows[pair[1]]))
         # Numbered repetitions should not crowd out a different reaction in the middle.
         variants = {}
         for text, i in reversed(ordered):
             variants.setdefault(re.sub(r"\d+", "#", text), (text, i))
         priority = dict.fromkeys([ordered[-1], ordered[0], *variants.values(), *reversed(ordered)])
+        if dates:
+            for text, indices in group.items():
+                # Equal replies on different days can establish separate receipts.
+                first = min(indices, key=lambda i: story_position(rows[i]))
+                if rows[first][1].get("dialogue_date") != rows[indices[0]][1].get("dialogue_date"):
+                    priority[text, first] = None
+                if requested:
+                    for i in indices:
+                        day = rows[i][1].get("dialogue_date")
+                        if day and (day in requested or day[4:] in requested):
+                            priority[text, i] = None
         for text, i in priority:
             loc = rows[i][0]
             turn = omitted[loc["position"]]
@@ -721,8 +733,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     dated = {}
     restored = []
     exchanges = []
+    requested = _requested_dates(question) if perspective and dates else set()
     if perspective and len(ranked) >= 2:
-        exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates), fact_budget // 2))
+        exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates, requested), fact_budget // 2))
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
@@ -732,8 +745,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             adjacent = {story_position(row) for row in rows}
         name = name_key(actor) if actor else None
         repeats_by_actor = {}
-        group_dates = perspective and len(ranked) > fact_budget
-        requested = _requested_dates(question) if group_dates and dates else set()
+        group_dates = bool(exchanges) or (perspective and len(ranked) > fact_budget)
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item["role"], item["quote"])

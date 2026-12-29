@@ -518,6 +518,29 @@ def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
     assert len(hits) <= limit
 
 
+@pytest.mark.parametrize("missed", [0, 1, 23])
+def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed):
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _report_parts, _selected, _shortlist
+
+    notice = "广播通知：渡船六点离港，请到三号栈桥。"
+    dates = {str(i): f"2025-01-{i + 1:02}" for i in range(24)}
+    rows = [(dict(id=str(i), session_id="s", position=i, message=notice,
+                  reply="这次没听清。" if i == missed else "这次全听到了。"), True, False, i)
+            for i in range(24)]
+    question = "夜子，按记录你最早和最后哪天收到渡船通知，1月10日也收到了吗？"
+    hits = story_candidates(question, rows, len(rows), 0, dates, limit=16, semantic=True, perspective=True)
+    pool = _shortlist(question, hits, False, roleplay=True)
+    parts = _report_parts(pool)
+    receipts = {pool[i - 1]["dialogue_date"]: i for i in parts}
+    assert dates[str(missed)] in receipts
+    expected = [dates["1" if missed == 0 else "0"], dates["9"], dates["22" if missed == 23 else "23"]]
+    choices = ["无" if day == dates[str(missed)] else "全" for day in receipts]
+    facts = [["转述", "成立", receipts[day], "六点"] for day in expected]
+    result = _selected({"接收": choices, "依据": ["仅结果", *facts]}, pool, "夜子")
+    assert [item["dialogue_date"] for item in result] == expected
+
+
 @pytest.mark.asyncio
 async def test_sparse_replay_keeps_first_receipt_and_intervening_correction(story_session):
     _, session = story_session
