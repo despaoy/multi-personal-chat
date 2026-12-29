@@ -229,7 +229,8 @@ def _story_order(records, openings):
             stages = {items[0].get("阶段")}
             if source == -1 and "开场" in openings:
                 stages.add(openings["开场"][1])
-            pivot = next((i for i, event in enumerate(selected) if event.get("阶段") in stages), len(selected))
+            pivot = next((i for i, event in enumerate(selected)
+                          if event.get("获知阶段", event.get("阶段")) in stages), len(selected))
         selected[pivot:pivot] = items
     return selected
 
@@ -306,10 +307,6 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
                 raise ValueError("Relay references do not match the verified sources")
             if len(excerpt) == 3:
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
-            received = candidates[delivery - 1].get("阶段")
-            origin = candidates[i - 1].get("阶段")
-            if received and origin and received != origin:
-                relay["获知阶段"] = received
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = candidate["quote"].index(span)
@@ -343,6 +340,11 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         excerpts[key] = source
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "事实状态": status}
+        # Arrival is part of the timeline even when the messenger is omitted.
+        if i != delivery and candidate.get("阶段"):
+            received = candidates[delivery - 1].get("阶段")
+            if received and received != candidate["阶段"]:
+                item["获知阶段"] = received
         # Keep the question order even when the timeline below reverses it.
         if ordered:
             item["提问顺序"] = position
@@ -369,6 +371,15 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         if len(received) > 1:
             for key in notices:
                 selected[key]["获知顺序"] = received.index(key[3]) + 1
+    # Place the character's receipt against verified openings, not the earlier dispatch.
+    anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
+    if anchors:
+        verified.sort(key=lambda key: key[3])
+        for key in verified:
+            item = selected[key]
+            stage = item.get("获知阶段", item.get("阶段"))
+            if key[2] == "转述" and stage and stage in anchors:
+                item["获知时间"] = anchors[stage] + "之后"
     known = _story_order(((key[0], selected[key]) for key in verified), openings)
     if not known and scope != "全部":
         return [{"知情范围": "不明", "事实状态": "未知"}]

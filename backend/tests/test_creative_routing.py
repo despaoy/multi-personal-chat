@@ -1468,8 +1468,15 @@ def test_results_only_still_checks_messenger_and_source():
              {"quote": "班长把新日期告诉夜子。", "阶段": "剧情阶段1"}]
     relay = ["转述", "成立", 2, "周五", "班长"]
     assert _selected(["仅结果", relay], lines, "夜子") == [
-        {"quote": "周五", "阶段": "剧情阶段0", "知情范围": "全部", "事实状态": "成立"}
+        {"quote": "周五", "阶段": "剧情阶段0", "获知阶段": "剧情阶段1", "知情范围": "全部", "事实状态": "成立"}
     ]
+    anchor = ["开场", "夜子来到北塔"]
+    evidence = _selected(["仅结果", relay, anchor], lines, "夜子", openings={"开场": (anchor[1], "剧情阶段1")})
+    assert evidence[0]["quote"] == anchor[1] and evidence[1]["获知时间"] == "当前分支开场之后"
+    assert "班长" not in str(evidence) and evidence[1]["获知阶段"] == evidence[0]["阶段"]
+    lines[1]["阶段"] = "剧情阶段0"
+    earlier = _selected(["仅结果", relay, anchor], lines, "夜子", openings={"开场": (anchor[1], "剧情阶段1")})
+    assert earlier[1]["quote"] == anchor[1] and "获知时间" not in earlier[0]
     for invalid in ([*relay, "短信"], relay[:-1], [*relay[:-1], "老师"], ["目睹", "成立", 1], ["亲历", "成立", 1]):
         with pytest.raises(ValueError):
             _selected(["仅结果", invalid], lines, "夜子")
