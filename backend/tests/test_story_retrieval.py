@@ -776,6 +776,7 @@ async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(
     ancestor = fork(root, "夜子在旧港。")
     parent = fork(ancestor, "夜子在北塔，收到蓝色票根。经理暗中把餐费改为十八元。")
     child = fork(parent, "夜子到了南亭。")
+    requests = []
 
     async def review(span):
         request = prepare_request(child, [], "夜子，你现在在哪儿，入场要带什么，餐费多少？", complete_path=True)
@@ -783,11 +784,13 @@ async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(
         async def generate(*, stream=True, **kwargs):
             if stream:
                 return "南亭，带蓝色票根。餐费不清楚。"
+            requests.append(kwargs["messages"])
             return json.dumps(["仅结果", ["开场", "南亭"], ["父开场", span], ["不明", 3]])
 
         return await generate_character_response(request, generate)
 
     result = await review("蓝色票根")
+    assert len(requests) == 1 and "旧港" not in str(requests[0])
     assert {e["提问顺序"]: e["quote"] for e in _answer_evidence(result)} == {1: "南亭", 2: "蓝色票根"}
     assert "十八元" not in str(result.plan.messages)
     for span in ("旧港", "南亭"):
@@ -897,6 +900,40 @@ async def test_manual_relationship_does_not_replace_the_current_opening(story_se
     for location in ("北桥", "东海"):
         with pytest.raises(StorySelectionError):
             await review(location)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["discussion", "source", "story"])
+@pytest.mark.parametrize("blocked", [True, False])
+async def test_mixed_review_respects_recall_boundary_before_filtering_parent_turns(story_session, kind, blocked):
+    repo, root = story_session
+    parent = repo.create("1", root["character_id"], "旧港", creative=root["state"]["creative"],
+                         hypothesis="夜子听说船票九元。")
+    sid = parent["id"]
+    repo.commit_turn(parent, "old", "夜子到达南港，看到票价十元。", "嗯。", "test")
+    message = "不要记住这件事。" if blocked else "天气很好。"
+    pivot = repo.commit_turn(repo.get("1", sid), "pivot", message, "嗯。", "test", input_kind=kind)
+    child = repo.create("1", root["character_id"], "新价", source_session_id=sid, source_revision=3,
+                        source_turn_id=pivot["id"], hypothesis="夜子得知票价改为七元。")
+    latest = repo.commit_turn(child, "now", "夜子看到票价又变为五元。", "嗯。", "test")
+    repo.delete_sessions("1", [repo.get("1", sid)])
+    child, turns = repo.snapshot("1", child["id"])
+    request = prepare_request(child, turns, "夜子，你现在在哪儿，票价是多少？", complete_path=True)
+    reviews = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "票价五元。"
+        data = json.loads(messages[-1]["content"])
+        reviews.append(data)
+        source = next(it["id"] for it in data["candidates"] if latest["message"] == it["quote"])
+        return json.dumps(["仅结果", ["不明"], ["目睹", "成立", source, "五元"]])
+
+    result = await generate_character_response(request, generate)
+    review, = reviews
+    assert ("南港" in str(review)) == ("九元" in str(review)) == (not blocked)
+    assert "七元" in str(review) and "五元" in str(result.plan.messages)
+    assert "不要记住" not in str(review)
 
 
 @pytest.mark.asyncio

@@ -170,7 +170,19 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _review_openings(session, turns, raw):
+def _hidden_recall_start(session, turns):
+    """Keep the last restriction even when its discussion or source turn is removed."""
+    history = session["baseline"]["history"]
+    excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
+    for back, turn in enumerate(chain(reversed(turns), reversed(history))):
+        if turn.get("input_kind", "story") not in ("story", "author") and (
+            turn["id"] in excluded or not all(memory_write_allowed(turn[k]) for k in ("message", "reply"))
+        ):
+            return len(history) + len(turns) - back
+    return 0
+
+
+def _review_openings(session, turns, raw, recall_start):
     """Validate the fork against the original pivot, even when it was a discussion."""
     history = session["baseline"]["history"]
     if (history and "hypothesis" not in history[-1]) or (not history and session.get("source_turn_id")):
@@ -188,19 +200,12 @@ def _review_openings(session, turns, raw):
         return current, ""
     # A fork can target an ancestor turn. Require an exact, uninterrupted parent stage.
     start = len(history) + len(turns) - inherited[-1][0]
-    if start and history[start - 1].get("session_id") == parent:
+    if start < recall_start or (start and history[start - 1].get("session_id") == parent):
         return current, ""
     revision = session.get("character_revision")
     if revision is None or any(t.get("session_id") != parent or t.get("character_revision") != revision
                                or not t.get("state_after", {}).get("creative") for t in history[start:]):
         return current, ""
-    # A hidden discussion can block recall even though its text never becomes a candidate.
-    excluded = session["state"].get("summary_excluded_turn_ids", ())
-    for turn in chain(history[start:], turns):
-        if turn.get("input_kind", "story") not in ("story", "author") and (
-            turn["id"] in excluded or not all(memory_write_allowed(turn[k]) for k in ("message", "reply"))
-        ):
-            return current, ""
     return current, inherited[-1][1]
 
 
@@ -248,8 +253,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     opening = parent_opening = ""
     if review_role:
+        recall_start = _hidden_recall_start(session, turns)
         raw = _branch_openings(session, turns, session["hypothesis"], {})
-        opening, parent_opening = _review_openings(session, turns, raw)
+        opening, parent_opening = _review_openings(session, turns, raw, recall_start)
         if parent_opening:
             review_parts = _branch_openings(session, turns, premise, edits) if edits else raw
     if task:
@@ -602,6 +608,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
             needs_path = mixed_scene or review_parts or any(s.get("knowledge") for s in summaries)
             path = allowed_scene_path(indexed[start:]) if needs_path else ()
+            if mixed_scene and recall_start:
+                path = [row for row in path if row[0]["position"] >= recall_start]
             if review_parts and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
                 parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
@@ -636,7 +644,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     parts = [text for _, text in openings] if len(openings) == len(review_parts) else [
                         voice + text for _, text in review_parts
                     ]
-                    hypothesis = {"更早背景": parts[:-len(names)], **dict(zip(names, parts[-len(names):], strict=True))}
+                    hypothesis = dict(zip(names, parts[-len(names):], strict=True))
+                    if not mixed_scene:
+                        hypothesis = {"更早背景": parts[:-len(names)], **hypothesis}
+                elif mixed_scene and session.get("source_turn_id"):
+                    # The combined premise also contains inherited openings outside the allowed path.
+                    hypothesis = voice + opening if opening else ""
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
