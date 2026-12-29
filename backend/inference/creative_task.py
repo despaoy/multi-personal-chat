@@ -65,7 +65,7 @@ class CreativeTask:
         uncertain = "没把握的那一项，用自己的口吻说“我不清楚”。别推断事情有没有结果，也不用解释原因。"
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
-            uncertain = f"还要回应未知的第{positions}项。按人和事分别说清楚，谁的什么情况我不知道，不要报序号。"
+            uncertain = f"还要回应未知的第{positions}项。说清谁的什么情况不清楚，别用第几问代称。"
         if scope == "沿革":
             current = "问到现状时，按最后一次有效变更给出具体值。若通知和现状一致，直接说明。"
             if "未知项" in evidence[0]:
@@ -78,7 +78,7 @@ class CreativeTask:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = "\n逐人说清各自通知的内容，" if delivery else f"\n说全已知的{count}项结果，"
             reply += (
-                "按摘录和问题线索对应到各自的人或事物，缺少对象名时看提问顺序。"
+                "按提问顺序把摘录对应到人或事物，保留原文中的具体值。"
                 "自然说出所问事实，问到来源才讲来历。只有地点就只报地点，别补动作、对象或目的。"
                 "只有对方问到且条件充分时才给出推断。"
             )

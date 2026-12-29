@@ -15,7 +15,6 @@ from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
-    recall_terms,
     story_position,
 )
 
@@ -154,33 +153,6 @@ def _relay_sources(candidates, source, span, relay):
     return matches[0], source
 
 
-def _question_hints(question, candidates, selected):
-    """Use one unambiguous phrase shared by the question and the source clause."""
-    # Unselected lines and unrelated clauses must not change which subject looks unique.
-    prefixes = {}
-    for key in selected:
-        source, offset, *_ = key
-        if source > 0:
-            text = candidates[source - 1]["quote"][:offset]
-            prefixes[key] = re.split(r"[，,；;。！？!?]", text)[-1].casefold()
-    terms = recall_terms(question, None)
-    unique = {t for t in terms if sum(t in prefix for prefix in prefixes.values()) == 1}
-    sources = [key[0] for key in prefixes]
-    for key, prefix in prefixes.items():
-        source, offset, *_ = key
-        item = selected[key]
-        if sources.count(source) != 1 or isinstance(item["提问顺序"], list):
-            continue
-        original = candidates[source - 1]["quote"]
-        quote = item["quote"].casefold()
-        if original.rfind(item["quote"]) != offset or any(t in quote or prefix.count(t) > 1 for t in terms):
-            continue
-        matches = sorted((t for t in unique if t in prefix), key=prefix.index)
-        phrase = "".join(matches)
-        if phrase and phrase in prefix and phrase in question.casefold():
-            item["问题线索"] = matches
-
-
 def _background_excerpt(record, openings, references):
     """Keep non-dialogue sources separate from positive candidate and relay IDs."""
     if not isinstance(record, list) or not record or record[0] not in ("开场", "父开场", "资料"):
@@ -248,7 +220,7 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
-def _known_facts(scope, facts, candidates, question, openings=None, references=()):
+def _known_facts(scope, facts, candidates, openings=None, references=()):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
             if fact in (["不知"], ["不明"]) or (
@@ -407,8 +379,6 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         gaps.update(item["提问顺序"] for item in selected.values() if item["事实状态"] == "不明")
         if gaps:
             known[0]["未知项"] = sorted(gaps)
-    if question and len(known) > 1 and ordered:
-        _question_hints(question, candidates, {key: selected[key] for key in verified})
     return known
 
 
@@ -476,7 +446,7 @@ def _timeline(records, candidates, openings, limit, references):
     return selected
 
 
-def _selected(items, candidates, character, question=None, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES,
+def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES,
               references=()):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
@@ -486,8 +456,7 @@ def _selected(items, candidates, character, question=None, *, openings=None, tim
         if items[0] == "沿革":
             selected = _timeline(items[1:], candidates, openings, timeline_limit, references)
         else:
-            question = question.replace(character, " ") if question else None
-            selected = _known_facts(items[0], items[1:], candidates, question, openings, references)
+            selected = _known_facts(items[0], items[1:], candidates, openings, references)
         for item in selected:
             item.pop("同条上句", None)
         return selected
@@ -566,7 +535,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        return _selected(json.loads(result), candidates, character, question,
+        return _selected(json.loads(result), candidates, character,
                          openings=openings, timeline_limit=timeline_limit, references=references)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise

@@ -1132,7 +1132,7 @@ def test_two_deliveries_of_one_correction_keep_their_own_sources():
     )]
     first = ["转述", "成立", 2, "周五", "小满", "当面"]
     later = ["转述", "成立", 3, "周五", "青竹", "打电话"]
-    evidence = _selected(["含来源", later, first], lines, "夜子", "青竹和小满分别怎么告诉你的，改到周几？")
+    evidence = _selected(["含来源", later, first], lines, "夜子")
     assert [(e["quote"], e["传话人"], e["传递方式"], e["提问顺序"]) for e in evidence] == [
         ("周五", "小满", "当面", 2), ("周五", "青竹", "打电话", 1),
     ]
@@ -1557,7 +1557,7 @@ def test_shared_subject_preserves_distinct_experiences_and_observations(reverse)
     returned = arrival + "，当面把望远镜还给了林澈"
     lines = [{"quote": returned + "，林澈暗自记下了密码。"}]
     facts = [["亲历", "成立", 1, arrival], ["目睹", "成立", 1, returned]]
-    evidence = _selected(["含来源", *(facts[::-1] if reverse else facts)], lines, "夜子", "你在哪儿，谁还了望远镜？")
+    evidence = _selected(["含来源", *(facts[::-1] if reverse else facts)], lines, "夜子")
     assert [(e["quote"], e["获知方式"]) for e in evidence] == [(arrival, "亲历"), (returned, "目睹")]
     assert [e["提问顺序"] for e in evidence] == ([2, 1] if reverse else [1, 2])
     with pytest.raises(ValueError, match="Duplicate story fact"):
@@ -1596,57 +1596,19 @@ def test_unknown_slot_cannot_bypass_evidence_limit():
         _selected(["部分", ["不知"], *facts], lines, "夜子")
 
 
-def test_question_hints_distinguish_similar_values_without_copying_other_clauses():
-    from services.character_chat_selection import _selected
-
-    candidates = [{"quote": "备用场地是花园，儿童场票价是三十五元。"},
-                  {"quote": "晚间场票价是五十五元。"}]
-    decision = ["仅结果", ["亲历", "成立", 2, "五十五元"], ["不明"], ["亲历", "成立", 1, "三十五元"]]
-    evidence = _selected(decision, candidates, "夜子", "晚间场、午间场和儿童场票价多少？备用场地是花园吗？")
-    assert [(item["提问顺序"], item["问题线索"]) for item in evidence] == [(3, ["儿童"]), (1, ["晚间"])]
-    assert all("花园" not in str(item) for item in evidence)
-
-
-@pytest.mark.parametrize("extra", [["红色工具箱已经锁好了。"], []])
-@pytest.mark.parametrize("other", ["黄色工具箱编号三五八。", "红色箱子已锁好，黄色工具箱编号三五八。"])
-def test_other_clauses_cannot_assign_a_known_number_to_an_unknown_box(extra, other):
-    from services.character_chat_selection import _selected
-
-    question = "夜子，红色、绿色和黄色工具箱各是多少号？"
-    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
-    for prefix, expected in [("绿色工具箱旁边的", None), ("", ["红色"])]:
-        lines = [f"夜子抄下{prefix}红色工具箱编号七三一。", other, *extra]
-        first, last = _selected(decision, [{"quote": line} for line in lines], "夜子", question)
-        assert first["未知项"] == [2] and first["提问顺序"] == 1
-        assert first.get("问题线索") == expected and last["问题线索"] == ["黄色"]
-
-
-def test_repeated_subjects_in_both_clauses_leave_only_verified_positions():
-    from services.character_chat_selection import _selected
-
-    adjacent = [{"quote": f"夜子抄下{a}工具箱旁边的{b}工具箱编号{code}。"}
-                for a, b, code in (("绿色", "红色", "七三一"), ("红色", "黄色", "三五八"))]
-    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
-    evidence = _selected(decision, adjacent, "夜子", "红色、绿色和黄色工具箱各是多少号？")
-    assert [item["提问顺序"] for item in evidence] == [1, 3]
-    assert all("问题线索" not in item for item in evidence)
-    decision[1][-1] = "红色工具箱编号七三一"
-    decision[3][-1] = "黄色工具箱编号三五八"
-    first, last = _selected(decision, adjacent, "夜子", "红色、绿色和黄色工具箱各是多少号？")
-    assert "问题线索" not in first and "问题线索" not in last
-
-
-@pytest.mark.parametrize("line,expected", [
-    ("夜子知道蓝色工具箱的旧号七三一已作废，红色工具箱才是七三一。", None),
-    ("夜子在绿色工具箱旁捡到蓝色工具箱贴着的编号七三一。", None),
-    ("夜子记下红色工具箱编号七三一。", ["红色"]),
+@pytest.mark.parametrize("prefix", [
+    "夜子看向红色工具箱，那只靠近绿色货架的箱子编号",
+    "夜子抄下绿色工具箱旁边的红色工具箱编号",
+    "夜子知道蓝色工具箱的旧号七三一已作废，红色工具箱才是",
+    "夜子记下红色工具箱编号",
 ])
-def test_ambiguous_question_hints_never_replace_verified_values(line, expected):
+def test_unverified_context_cannot_relabel_answers_or_fill_unknown_slots(prefix):
     from services.character_chat_selection import _selected
 
-    candidates = [{"quote": line}, {"quote": "黄色工具箱编号三五八。"}]
-    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
-    first, last = _selected(decision, candidates, "夜子", "夜子，红色、绿色、蓝色和黄色工具箱各是多少号？")
-    assert first["quote"] == "七三一"
-    assert first.get("问题线索") == expected
-    assert last["问题线索"] == ["黄色"]
+    decision = ["仅结果", ["亲历", "成立", 2, "七三一"], ["不明"], ["亲历", "成立", 1, "三五八"]]
+    values = [{"quote": "三五八"}, {"quote": "七三一"}]
+    lines = [{"quote": "红色箱子已锁好，黄色工具箱编号三五八。"}, {"quote": f"{prefix}七三一。"}]
+    evidence = _selected(decision, lines, "夜子")
+    assert evidence == _selected(decision, values, "夜子")
+    assert [(item["提问顺序"], item["quote"]) for item in evidence] == [(3, "三五八"), (1, "七三一")]
+    assert evidence[0]["未知项"] == [2]
