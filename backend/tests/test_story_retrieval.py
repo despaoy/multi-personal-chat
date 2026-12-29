@@ -408,6 +408,24 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
         select(["前", "无"], "沿革", [1, "三号栈桥"])
 
 
+def test_unknown_timeline_question_can_only_quote_the_question():
+    from services.character_chat_selection import _selected
+
+    question = "你收到的安排是几点？值班长最后决定几点？"
+    pool = [{"quote": "收到通知九点交班。"}, {"quote": "私下改成十点。"}]
+
+    def review(fragment):
+        return _selected(["沿革", [1, "九点交班"], ["不明", 2, fragment]], pool, "夜子", question=question)
+
+    result = review("值班长最后决定")
+    assert result[0]["未知项"] == [2]
+    assert result[0]["未知问句"] == {2: "值班长最后决定"}
+    assert "十点" not in str(result)
+    for invalid in ("十点", "几点", "", None):
+        with pytest.raises(ValueError):
+            review(invalid)
+
+
 def test_timeline_links_only_unambiguous_fully_heard_repetitions():
     from services.character_chat_selection import _selected
 

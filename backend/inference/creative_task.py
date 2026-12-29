@@ -62,6 +62,8 @@ class CreativeTask:
             current = "问到现状时，按最后一次有效变更给出具体值。若通知和现状一致，直接说明。"
             if "未知项" in evidence[0]:
                 current = "不拿旧值代答现状。" + uncertain
+            if "未知问句" in evidence[0]:
+                current += "未知问句只标明哪部分无法确认，不用已知安排替它作答。"
             return (
                 "\n按原文先后核对已知项，结合原值和变更算出结果，明确照旧的沿用原值。"
                 "用自己的口吻只说结果，算出的数值别说成原文写的。" + current

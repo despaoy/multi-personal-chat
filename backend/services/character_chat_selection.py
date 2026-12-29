@@ -41,8 +41,8 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
 
 _TIMELINE = """
-若任一答案需要计算增减或追溯“照旧”，整轮改用 ["沿革",[编号,已知原文],...]，包括地点等其他已知项。按时间逐字摘取原值、变更和其他答案，同句多摘不重叠。只有增减量算不出结果。未知项另列 ["不明",第几问]，从1开始计，不摘原文，不凭“照旧”补出未知原值。
-例：1「小安读到限额八人」2「小安收到通知，限额减少两人」3「小安走进展厅」4「主办方私下改为五人」。问按通知限额多少、实际多少、人在哪，返回 ["沿革",[1,"限额八人"],[2,"限额减少两人"],[3,"小安走进展厅"],["不明",2]]。"""
+若任一答案需要计算增减或追溯“照旧”，整轮改用 ["沿革",[编号,已知原文],...]，包括地点等其他已知项。按时间逐字摘取原值、变更和其他答案，同句多摘不重叠。只有增减量算不出结果。未知项另列 ["不明",第几问,问句片段]，从1开始计。片段只从 question 逐字摘能定位该问的短语（最多24字），无法唯一定位就省略片段。不凭“照旧”补出未知原值。
+例：1「小安读到限额八人」2「小安收到通知，限额减少两人」3「小安走进展厅」4「主办方私下改为五人」。问按通知限额多少、实际多少、人在哪，返回 ["沿革",[1,"限额八人"],[2,"限额减少两人"],[3,"小安走进展厅"],["不明",2,"实际多少"]]。"""
 
 
 def _mixed_fact_order(order, scores, documents):
@@ -526,9 +526,10 @@ def _ordered_spans(text, spans):
     return valid.pop()
 
 
-def _timeline(records, candidates, openings, limit, references, full_reports=()):
+def _timeline(records, candidates, openings, limit, references, full_reports=(), *, question=""):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
+    unknowns = {}
     unnumbered = False
     by_source = {}
     backgrounds = {}
@@ -541,14 +542,21 @@ def _timeline(records, candidates, openings, limit, references, full_reports=())
         if record in (["不知"], ["不明"]):
             unnumbered = True
             continue  # Older readers gave no question number. Record order is chronological.
+        if isinstance(record, list) and len(record) in (2, 3) and record[0] == "不明":
+            position = record[1]
+            if type(position) is not int or position < 1 or position in gaps:
+                raise ValueError("Invalid unknown question number")
+            gaps.add(position)
+            if len(record) == 3:
+                fragment = record[2]
+                if (not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
+                        or question.find(fragment) < 0 or question.find(fragment) != question.rfind(fragment)):
+                    raise ValueError("Expected a unique question excerpt")
+                unknowns[position] = fragment
+            continue
         if not isinstance(record, list) or len(record) != 2:
             raise ValueError("Invalid story record")
         source, span = record
-        if source == "不明":
-            if type(span) is not int or span < 1 or span in gaps:
-                raise ValueError("Invalid unknown question number")
-            gaps.add(span)
-            continue
         if type(source) is not int or not 1 <= source <= len(candidates):
             raise ValueError("Invalid story source")
         if not isinstance(span, str) or not span.strip():
@@ -570,6 +578,8 @@ def _timeline(records, candidates, openings, limit, references, full_reports=())
         _link_repeated_reports(selected, records_in_order, candidates, full_reports)
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)
+    if unknowns:
+        selected[0]["未知问句"] = unknowns
     return selected
 
 
@@ -638,7 +648,7 @@ def _received_report(items, original, visible, parts):
 
 
 def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES,
-              references=()):
+              references=(), question=""):
     parts = _report_parts(candidates) if character else {}
     full_reports = set()
     report = None
@@ -659,7 +669,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         return []
     if character:
         if items[0] == "沿革":
-            selected = _timeline(items[1:], candidates, openings, timeline_limit, references, full_reports)
+            selected = _timeline(items[1:], candidates, openings, timeline_limit, references, full_reports, question=question)
         else:
             selected = report or _known_facts(items[0], items[1:], candidates, openings, references, original=original)
         for item in selected:
@@ -768,7 +778,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
         return _selected(json.loads(result), candidates, character,
-                         openings=openings, timeline_limit=timeline_limit, references=references)
+                         openings=openings, timeline_limit=timeline_limit, references=references, question=question)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:
