@@ -344,10 +344,17 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         method, status, i, *excerpt = fact
         expected = None
         if isinstance(i, list):
-            if (method != "转述" or len(excerpt) != 3 or len(i) != 2
+            if (method != "转述" or len(i) != 2
                     or any(type(n) is not int or not 1 <= n <= len(candidates) for n in i)):
                 raise ValueError("Invalid relay sources")
-            expected, i = tuple(i), max(i)
+            if len(excerpt) == 3:
+                expected, i = tuple(i), max(i)
+            elif (original and results_only and len(excerpt) == 1 and i[0] in _report_parts(original)
+                  and i[0] in candidates[i[1] - 1].get("同轮输入", ())):
+                # The reaction confirms receipt. Only the audible notice supplies the answer.
+                i = i[0]
+            else:
+                raise ValueError("Invalid report reaction")
         if status not in ("成立", "否定", "不明"):
             raise ValueError("Invalid fact status")
         if method not in ("亲历", "目睹", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
@@ -697,7 +704,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收按编号列出每次通知，同轮输入标出同轮通知编号，逐条判断。'
                 '角色直接回应中 assistant 的“我”指 character，引语、旁白或另有说话人时按原文区分。'
                 '接收数组按核对接收顺序逐次填“前”“后”“全”或“无”，以逗号或分号分前后。'
-                '没听到不抹掉上次已知的部分。依据只能摘当次收到的内容。\n以下规则仅用于“依据”数组：\n'
+                '把各次实际收到的部分合起来逐问找答案，某次没听见不影响其他次。只听到半句也要用该句编号摘出其中已知的值，剩余问题才填不明。\n以下规则仅用于“依据”数组：\n'
                 + instruction
                 + '\n最终格式示例：{"接收":["无","后"],"依据":["仅结果",["不明"],["转述","成立",3,"南楼"]]}'
             )

@@ -371,6 +371,13 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
 
     partial, = select(["前", "无"], "仅结果", time, ["不明"])
     assert partial["quote"] == "六点" and partial["未知项"] == [2]
+    receipt = ["转述", "成立", [1, 2], "六点"]
+    assert select(["前", "无"], "仅结果", receipt, ["不明"]) == [partial]
+    for ids, span in [([1, 4], "六点"), ([1, 2], "三号栈桥"), ([3, 4], "六点"), ([1, 2], "前半句")]:
+        with pytest.raises(ValueError):
+            select(["前", "无"], "仅结果", ["转述", "成立", ids, span])
+    with pytest.raises(ValueError):
+        select(["前", "无"], "含来源", receipt)
     entire = ["转述", "成立", [1, 1], "渡船六点离港，请到三号栈桥", "广播", "广播"]
     for part, expected in [("前", "广播通知：渡船六点离港"), ("后", "请到三号栈桥。")]:
         report, = select([part, "无"], "仅结果", entire)
