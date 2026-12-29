@@ -561,6 +561,30 @@ def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_inpu
             assert identity == ("沉着" if expected else None)
 
 
+@pytest.mark.parametrize("previous_card", [False, True])
+def test_fork_overrides_only_a_stale_namesake_checkpoint(story_session, previous_card):
+    from services.character_chat import _historical_identity
+
+    repo, session = story_session
+    sid = session["id"]
+    config = session["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子", content="船长", enabled=True, locked=False)
+    repo.commit_turn(session, "first", "启航。", "嗯。", "test")
+    before = repo.update_creative("1", sid, 2, {**config, "settings": [card] if previous_card else []})
+    old = repo.commit_turn(before, "old", "船长夜子看到蓝旗。", "嗯。", "test")
+    current = repo.update_creative("1", sid, 4, config)
+    new = repo.commit_turn(current, "new", "琴师夜子看到白旗。", "夜子上岸了。", "test", replace_turn_id=old["id"])
+    child = repo.create("1", session["character_id"], "改写后", source_session_id=sid,
+                        source_revision=6, source_turn_id=new["id"])
+    first, last = child["baseline"]["history"]
+    assert "namesake_roles" not in first
+    assert last.get("namesake_roles") == ([] if previous_card else None)
+    sources = [(1, "user", new["message"]), (1, "assistant", new["reply"])]
+    assert _historical_identity(child, [], None, sources) is None
+    last.pop("namesake_roles", None)  # Legacy snapshot
+    assert _historical_identity(child, [], None, sources) == ("沉着" if previous_card else None)
+
+
 def test_unpunctuated_questions_only_expand_roleplay_review():
     from services.character_chat_recall import story_candidates
 

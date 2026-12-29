@@ -545,14 +545,21 @@ class CharacterChatRepository:
         starts = {}
         for i in range(0, len(revised), 100):
             starts.update(self.story_start_states(source, revised[i:i + 100]))
+
+        def namesake(state):
+            return has_actor_card(state.get("creative", {}).get("settings", ()), name)
+
         previous = source["baseline"]["state"]
-        for turn in snapshots:
+        for index, turn in enumerate(snapshots):
             roles = []
             for role in ("user", "assistant"):
                 start = starts.get((turn["id"], role), previous)
-                if plot_line(turn, role) and has_actor_card(start.get("creative", {}).get("settings", ()), name):
+                if plot_line(turn, role) and namesake(start):
                     roles.append(role)
-            if roles:
+            # Missing roles on legacy snapshots mean "consult the previous checkpoint".
+            # A rewritten line can instead have a verified empty scope.
+            revised_line = (turn["id"], "assistant") in starts and plot_line(turn, "assistant")
+            if roles or (index and revised_line and namesake(previous)):
                 turn["namesake_roles"] = roles
             previous = turn["state_after"]
 
