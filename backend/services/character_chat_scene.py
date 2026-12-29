@@ -47,6 +47,7 @@ _CURRENT_LOCATION = re.compile(
 )
 _LANDMARK = re.compile(r"(?:[你我]身?)?(?:附近|旁边|周围)有什么(?:地标|好认的|显眼的)")
 _STILL_AT = re.compile(rf"(?:(?P<person>[你我])|{_GROUP})(?:是不是)?还在(?P<place>.+)")
+_WAITING_AT = re.compile(rf"(?P<person>[你我])?在{_WHERE}等(?!过|到|了)\w{{0,6}}(?<![的了])")
 _FIND_PERSON = re.compile(
     r"(?:找|接|见)(?:到|着)?(?:现在的)?你(?:们|俩)?(?=$|最方便|的地点|[呢呀啊])"
     r"|[跟和]你(?:碰|会|汇)|到你(?:跟前|手上)"
@@ -168,7 +169,7 @@ def asks_mixed_scene(message, character):
             not current["venue"] or _within_venue(current["venue"])
         ):
             subjects.add(current["person"])
-        elif check := _location_check(clause, part.rstrip()):
+        elif check := _WAITING_AT.fullmatch(clause) or _location_check(clause, part.rstrip()):
             subjects.add(check["person"])
         elif _LANDMARK.match(clause) or _seeks_person(clause):
             implicit_location = True
