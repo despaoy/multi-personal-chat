@@ -110,10 +110,13 @@ async def _turn_identities(session, history, segment, database, cast, name):
                     starts[turn["id"], role] = checkpoint
                 checkpoint = turn.get("state_after") or {}
     eligible = {}
-    ambiguous = set()
+    ambiguous = {}
+    originals = {turn["id"]: turn for turn in segment}
     for (turn_id, role), start in starts.items():
+        if turn_id not in originals or not plot_line(originals[turn_id], role):
+            continue
         if has_actor_card(start.get("creative", {}).get("settings", ()), name):
-            ambiguous.add(turn_id)
+            ambiguous.setdefault(turn_id, []).append(role)
         previous = knowledge_cast(start, name)
         eligible[turn_id, role] = [i for i, (title, actor) in enumerate(cast.items(), 1)
                                    if previous.get(title) == actor]
@@ -423,11 +426,11 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             state["summary_policy_reason"] = "local_only"
             return state
-        eligible, ambiguous = {}, set()
+        eligible, ambiguous = {}, {}
         if schema is KnowledgeSummary:
             eligible, ambiguous = await _turn_identities(session, history, segment, database, cast, name)
             if ambiguous and "character" in context:
-                instruction += "同名卡表示该轮有与角色同名的人物卡，无法辨认本人的原句不标注给主角。"
+                instruction += "同名卡列出写作时有同名人物卡的字段（user 或 assistant）。逐句辨认身份，无法确认是本人时不标注给主角。"
         instruction = INSTRUCTION % knowledge_format + instruction
         max_tokens = 2048
         # Budget locally before calling the writer. Only the accepted prefix becomes a source.
@@ -436,7 +439,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             payload = json.dumps({**context, "turns": [
                 {"turn_id": ref, **({"user": turn["message"]} if plot_line(turn, "user") else {}),
                  **(_cast_scope(eligible, turn["id"]) if "cast" in context else {}),
-                 **({"同名卡": True} if "character" in context and turn["id"] in ambiguous else {}),
+                 **({"同名卡": ambiguous[turn["id"]]} if "character" in context and turn["id"] in ambiguous else {}),
                  "assistant": turn["reply"]} for ref, turn in sources.items()
             ]}, ensure_ascii=False)
             try:

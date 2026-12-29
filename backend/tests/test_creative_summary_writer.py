@@ -221,9 +221,36 @@ async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card
     ])
     state = await enrich_summary(session, history, "job", database=repo.database, config=CONFIG, completion=writer)
     payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
-    assert [turn.get("同名卡") for turn in payload["turns"]] == [True, None]
+    assert [turn.get("同名卡") for turn in payload["turns"]] == [["user", "assistant"], None]
     assert "cast" not in payload and card["content"] not in str(payload)
     assert state["summaries"][0]["knowledge"][0]["turn_id"] == last["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("affected", ["user", "assistant"])
+async def test_summary_scopes_namesake_to_original_input_or_new_reply(branch, affected):
+    from services.character_chat import CharacterChatService
+
+    repo, session = branch
+    sid = session["id"]
+    card = dict(id="a", kind="character", title="司书", content="船长私事", enabled=True, locked=False)
+    config = {**session["state"]["creative"], "mode": "roleplay"}
+    def configure(role):
+        settings = [card] if role == affected else []
+        return repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": settings})
+
+    old = repo.commit_turn(configure("user"), "old", "司书看见蓝旗。", "我看见海鸥。", "test")
+    session = configure("assistant")
+    service = CharacterChatService(repo.database, AsyncMock(return_value=("司书看见红旗。", "test")))
+    new = await service.generate("1", sid, revision=session["revision"], request_id="new",
+                                 message=old["message"], replace_turn_id=old["id"])
+    session, history = repo.snapshot("1", sid, include_active_states=False)
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(new, scene=None, knowledge=[])
+    await enrich_summary(session, history, "job", database=repo.database, config=CONFIG, completion=writer)
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    assert payload["turns"][0]["同名卡"] == [affected]
+    assert card["content"] not in str(payload)
 
 
 @pytest.mark.asyncio
