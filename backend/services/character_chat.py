@@ -250,9 +250,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
     scene_question = input_kind == "story" and asks_current_scene(message)
-    roleplay = complete_path and prose and input_kind == "story" and task.mode == "roleplay"
+    story = complete_path and prose and input_kind == "story"
+    roleplay = story and task.mode == "roleplay"
     mixed_scene = roleplay and asks_mixed_scene(message, task.character)
-    review_role = roleplay and (not scene_question or mixed_scene)
+    # Free narration never asks the story reader to decide what the character knows.
+    review_role = mixed_scene or (
+        roleplay and not scene_question and story_question_text(message, perspective=True) is not None
+    )
+    choose_story = review_role if roleplay else story and not scene_question
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     opening = parent_opening = ""
@@ -576,7 +581,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             return replace(request.character_context, profile_context=reviewed_persona if reviewed else persona,
                            conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
-        choose_story = complete_path and prose and input_kind == "story" and (not scene_question or mixed_scene)
         if scene_question or review_role:
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
@@ -586,7 +590,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if prior.get("session_id") != parent or not prior.get("state_after", {}).get("creative"):
                     break
                 start -= 1
-        character = task.character if choose_story and task.mode == "roleplay" else None
+        character = task.character if review_role else None
         limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
 
         @lru_cache(maxsize=2)
@@ -660,7 +664,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             character=character, scenes=scenes, identity=identity,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
-                if quotes is None and recall_start and story_question_text(message, perspective=True) is not None:
+                if quotes is None and recall_start and not mixed_scene:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if mixed_scene and (indexed or review or review_notes):
                     # Even a complete answer can be contradicted by an undelivered update.
@@ -794,9 +798,11 @@ class CharacterChatService:
         branch_edits = ()
         if session["mode"] == "branch" and session["hypothesis"] and session["state"]["relationship"].get("origin") == "user":
             branch_edits = await asyncio.to_thread(self.repository.branch_relationship_edits, session, turns)
-        request = prepare_request(session, turns, message, memories, proactive_messages=outreach,
-                                  story_vectors=read_bool(self.startup_env or {}, "CHARACTER_CHAT_VECTORS_ENABLED", False),
-                                  branch_edits=branch_edits, input_kind=input_kind, complete_path=True)
+        request = await asyncio.to_thread(
+            prepare_request, session, turns, message, memories, proactive_messages=outreach,
+            story_vectors=read_bool(self.startup_env or {}, "CHARACTER_CHAT_VECTORS_ENABLED", False),
+            branch_edits=branch_edits, input_kind=input_kind, complete_path=True,
+        )
         if not creative and (self.background or self.enrich):
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))
         if self.sources and (not creative or creative["sources"] == "always" or input_kind == "source"):
