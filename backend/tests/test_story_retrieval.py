@@ -784,6 +784,38 @@ async def test_mixed_question_preserves_when_the_manual_relationship_changed(sto
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("edited_in", ["父分支", "当前分支"])
+@pytest.mark.parametrize("question", ["夜子，我叫什么名字？", "我们在哪里，我叫什么名字？"])
+async def test_nested_relationship_has_one_citable_source(story_session, edited_in, question):
+    repo, root = story_session
+    parent = repo.create("1", root["character_id"], "改称", hypothesis="夜子在西楼，称呼玩家青竹。",
+                         creative=root["state"]["creative"])
+    pivot = repo.commit_turn(parent, "one", "天亮了。", "嗯。", "test")
+    parent = repo.get("1", parent["id"])
+
+    def rename(session):
+        return repo.update_relationship("1", session["id"], session["revision"], "familiar", "夜子称呼玩家小兰。")
+
+    if edited_in == "父分支":
+        parent = rename(parent)
+    child = repo.create("1", root["character_id"], "远行", hypothesis="夜子抵达北塔。",
+                        source_session_id=parent["id"], source_revision=parent["revision"], source_turn_id=pivot["id"])
+    if edited_in == "当前分支":
+        child = rename(child)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "小兰" in str(messages) and "青竹" not in str(messages)
+            return "小兰。"
+        data = json.loads(messages[-1]["content"])
+        assert "小兰" not in str(data["branch_hypothesis"])
+        assert edited_in + "开场后" in data["references"][0]["kind"]
+        return json.dumps(["仅结果", ["资料", 1, "小兰"]])
+
+    await generate_character_response(prepare_request(child, [], question, complete_path=True), generate)
+
+
+@pytest.mark.asyncio
 async def test_namesake_identity_disambiguates_without_becoming_a_citable_source(story_session):
     from services.character_chat_selection import StorySelectionError
 

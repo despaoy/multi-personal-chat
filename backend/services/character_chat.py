@@ -99,12 +99,12 @@ def _memories_for_prompt(memories, scope: ModelHistoryScope):
     return records, revised_turns
 
 
-def _roleplay_references(settings, memories, relationship_summary, *, updated_after_opening=False):
+def _roleplay_references(settings, memories, relationship_summary, *, updated_after=None):
     """Only the perspective reviewer receives unfiltered branch notes."""
     notes = [dict(kind=_SETTING_LABELS[item["kind"]], title=item["title"], content=item["content"])
              for item in settings if item["enabled"]]
     if relationship_summary:
-        kind = "相处背景（当前分支开场后手动调整）" if updated_after_opening else "相处背景"
+        kind = f"相处背景（{updated_after}开场后手动调整）" if updated_after else "相处背景"
         notes.append(dict(kind=kind, content=relationship_summary))
     notes.extend(dict(kind="已确认记忆", content=item["content"]) for item in memories)
     return tuple(notes)
@@ -309,15 +309,20 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     choose_story = review_role if roleplay else story and not scene_question
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
+    updated_after = None
     opening = parent_opening = ""
     recall_start, sensitive = _review_recall_scope(session, turns) if review_role else (0, set())
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
-        raw = _branch_openings(session, turns, session["hypothesis"], {})
-        opening, parent_opening = _review_openings(session, turns, raw, recall_start)
-        if parent_opening:
-            review_parts = _branch_openings(session, turns, premise, edits) if edits else raw
+        review_parts = _branch_openings(session, turns, session["hypothesis"], {})
+        opening, parent_opening = _review_openings(session, turns, review_parts, recall_start)
+        if "summary" in edits:
+            offset = edits["summary"][0]
+            if opening and offset == len(session["hypothesis"]):
+                updated_after = "当前分支"
+            elif parent_opening and offset == len(inherited[-1]["hypothesis"]):
+                updated_after = "父分支"
     if task:
         if prose and complete_path:
             # Only a complete active path proves adjacency across retired rows. Number it
@@ -563,8 +568,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         # A scoped review may omit inherited premises. Keep the timing on the
         # relationship itself without copying it into the citable opening.
         review_notes = _roleplay_references(
-            creative["settings"], confirmed_memories, relationship_summary,
-            updated_after_opening=bool(opening and "summary" in edits and edits["summary"][0] == len(session["hypothesis"])),
+            creative["settings"], confirmed_memories, relationship_summary, updated_after=updated_after,
         )
         # Keep style preferences, never free-text relationship evidence or manual edits.
         style = {k: relationship[k] for k in ("stage", "origin", "dimensions", "当前相处方式")
@@ -676,8 +680,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if recall_start:
                 eligible = [row for row in indexed if row[0]["position"] >= recall_start]
             scoped = indexed[max(start, len(indexed) - len(eligible)):]
-            path = allowed_scene_path(scoped) if mixed_scene or review_parts else ()
-            if review_parts and len(path) == len(indexed) - start:
+            path = allowed_scene_path(scoped) if mixed_scene or parent_opening else ()
+            if parent_opening and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
                 parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
                 review["父开场"] = (parent_opening, parent_stage)
@@ -707,19 +711,22 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 return None
             if choose_story:
                 hits, scenes, review = await asyncio.to_thread(review_candidates, primary, folded)
-                hypothesis = premise if character else ""
+                # Only raw openings can be cited. Manual relationship text belongs to references.
+                numbered = starts and len(openings) == len(review_parts)
+                parts = [voice + (f"【剧情阶段{i}】" if numbered else "") + text
+                         for i, (_, text) in enumerate(review_parts, 1)]
+                hypothesis = ""
                 if "父开场" in review:
                     # Put source labels on the actual snapshots, never inside user-authored text.
                     names = ("父开场", "开场") if opening else ("父开场",)
-                    parts = [text for _, text in openings] if len(openings) == len(review_parts) else [
-                        voice + text for _, text in review_parts
-                    ]
                     hypothesis = dict(zip(names, parts[-len(names):], strict=True))
                     if not mixed_scene and not recall_start:
                         hypothesis = {"更早背景": parts[:-len(names)], **hypothesis}
                 elif (mixed_scene or recall_start) and session.get("source_turn_id"):
                     # The combined premise also contains inherited openings outside the allowed path.
                     hypothesis = voice + opening if opening else ""
+                elif character and session["hypothesis"]:
+                    hypothesis = "\n后续调整：".join(parts) if parts else voice + session["hypothesis"]
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
                                             identity_for=identity_for,
