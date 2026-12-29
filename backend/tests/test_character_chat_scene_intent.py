@@ -19,6 +19,7 @@ def test_scene_question_keeps_the_location_shortcut(message):
     "夜子，我们现在在哪儿，红布定了多少米",
     "旧约定还算数？我们现在在哪儿？",
     "现在在哪里？消息是谁告诉你的",
+    "我转晕了 我们现在在哪儿？包裹是谁签收的？",
 ])
 def test_scene_question_cannot_hide_another_question(message):
     assert asks_current_scene(message)
@@ -39,6 +40,19 @@ def test_destination_needs_another_question_and_current_perspective(location):
     assert not asks_mixed_scene(location, "夜子")
     assert not asks_mixed_scene(location.replace("你", "你昨天") + other, "夜子")
     assert not asks_mixed_scene(f"她问“{location}”{other}", "夜子")
+
+
+@pytest.mark.parametrize("location", [
+    "夜子你现在在哪呢？",
+    "你这会儿人在哪呀夜子，",
+    "跟我说说咱们现在在哪儿呗。",
+    "你知道我们现在在什么地方吗？",
+])
+def test_only_another_question_triggers_review_for_conversational_locations(location):
+    assert not asks_mixed_scene(location, "夜子")
+    assert not asks_mixed_scene(location + "我去找你。", "夜子")
+    assert asks_mixed_scene(location + "电影几点开始的呀，我忘了。", "夜子")
+    assert not asks_mixed_scene(f"她问“{location}”电影几点开始？", "夜子")
 
 
 def test_only_distinct_people_make_two_location_questions_compound():

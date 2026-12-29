@@ -43,7 +43,6 @@ from services.character_chat_policy import (
     require_local_provider,
 )
 from services.character_chat_recall import (
-    MIXED_FACT_BUDGET,
     STORY_READER_LIMIT,
     paired_evidence,
     parallel_terms,
@@ -562,7 +561,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             path = allowed_scene_path(indexed[start:])
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
-                                     semantic=True, perspective=True, fact_budget=MIXED_FACT_BUDGET)
+                                     semantic=True, perspective=True, mixed_scene=True)
             return facts, scene_hits(path, dates, character)
 
         def recover(primary, folded):

@@ -341,7 +341,7 @@ def _spoken_question(outside):
 
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
-                     perspective=False, fact_budget=STORY_READER_LIMIT):
+                     perspective=False, mixed_scene=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     if not (primary or folded):
         return []
@@ -349,7 +349,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         outside, _ = masked_quotes(question)
     except ValueError:
         return []
-    if not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
+    # A mixed question was already identified clause by clause, even without punctuation.
+    if not mixed_scene and not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
         perspective and _spoken_question(outside)
     ):
         return []
@@ -413,6 +414,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if rows[i][field]:
                 scores[i] += 1 / (1 + rank)
     ranked = sorted(range(len(rows)), key=lambda i: -scores[i])
+    fact_budget = MIXED_FACT_BUDGET if mixed_scene else STORY_READER_LIMIT
     direct = fact_budget // 2
     # Repeated mentions of the same query terms can crowd out other parts of a question.
     # Keep the strongest matches, then give each different overlap a place before repeats.

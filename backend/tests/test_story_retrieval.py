@@ -501,6 +501,7 @@ async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(stor
 @pytest.mark.parametrize("arrival, question", [
     ("咱俩抵达了青石镇。", "红布定了多少米，我们现在在哪儿？"),
     ("夜子进了西翼展厅。", "咱俩现在各在哪儿，你能说得准吗？"),
+    ("她推门走进侧厅。", "夜子你这会儿在哪呢，红布定了多少米，我给忘了。"),
 ])
 async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, arrival, question):
     _, session = story_session
