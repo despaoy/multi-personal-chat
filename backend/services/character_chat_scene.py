@@ -14,7 +14,6 @@ from services.character_chat_recall import (
     STORY_READER_LIMIT,
     _quote,
     _spoken_question,
-    _track_story_copies,
     quote_lines,
 )
 
@@ -138,13 +137,11 @@ def allowed_scene_path(indexed):
 
 def scene_hits(path, dates, character):
     rows = [(t, False) for t, *_ in path]
-    hits = [
+    return [
         (dict(session_id=t["session_id"], position=t["position"], sequence=seq),
          _quote(t, item["role"], item["quote"], dates))
         for t, seq, _, item in _candidates(rows, ranked=True, character=character)
     ]
-    _track_story_copies(hits, (t for t, *_ in path), dates)
-    return hits
 
 
 async def select_scene(indexed, summaries, primary, folded, generate, window, dates, *, parent_id=None):

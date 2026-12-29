@@ -581,17 +581,18 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 hits, scenes = await asyncio.to_thread(review_candidates, primary, folded)
                 reviewed = set()
                 quotes = await select_story(message, hits, generate, window, story_vectors,
-                                            character=character, reviewed=reviewed, scenes=scenes,
+                                            character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
                                             branch_hypothesis=premise if character else "",
                                             opening=opening if mixed_scene else "")
-                if mixed_scene and reviewed and not quotes:
-                    # A mixed question always needs review, even if classified as free prose.
-                    quotes = [{"知情范围": "不明", "事实状态": "未知"}]
+                if mixed_scene and indexed:
+                    # Even a complete answer can be contradicted by an undelivered update.
+                    # An empty candidate pool must not restore history past a recall boundary.
+                    if quotes == []:
+                        quotes = [{"知情范围": "不明", "事实状态": "未知"}]
+                    return StoryView(quotes or [], [], reference_context([]))
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
-                # Unreviewed history can reveal the missing part of a mixed answer.
-                incomplete = quotes[0]["知情范围"] in ("部分", "不知", "不明")
-                if (mixed_scene and incomplete) or CreativeTask.single_report(quotes):
+                if CreativeTask.single_report(quotes):
                     return StoryView(quotes, [], reference_context([]))
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.

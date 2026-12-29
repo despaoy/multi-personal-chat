@@ -472,6 +472,49 @@ async def test_mixed_location_from_current_opening(story_session, trimmed):
 
 
 @pytest.mark.asyncio
+async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(story_session):
+    _, session = story_session
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(["夜子到了西街。", "老板私下订了红布四米。", "不要记住这件事。"])]
+    request = prepare_request(session, turns, "夜子，你现在在哪儿，红布订了多少米？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "西街" not in str(messages) and "四米" not in str(messages)
+        return "我不清楚。"
+
+    await generate_character_response(request, generate)
+    assert calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_mixed_review_keeps_the_value_after_its_subject(story_session):
+    _, session = story_session
+    place = "夜子在剧院后台的穿衣镜前。"
+    subject = "裁缝让夜子亲自挑选今晚演出要戴的手套颜色。"
+    value = "她选了墨绿色。"
+    lines = [place, subject + value, "导演私下改成银白色，没有通知任何人。"]
+    lines.extend(f"夜子核对了{team}组的名单。" for team in "甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥")
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    request = prepare_request(session, turns, "夜子，你现在在哪儿，今晚演出挑了什么颜色的手套？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "在后台的穿衣镜前，我挑了墨绿色。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        ids = {c["quote"]: c["id"] for c in pool}
+        assert len(pool) <= 16 and ids[subject] + 1 == ids[value]
+        return json.dumps(["仅结果", ["亲历", "成立", ids[place], "剧院后台的穿衣镜前"],
+                           ["亲历", "成立", ids[value], "墨绿色"]])
+
+    result = await generate_character_response(request, generate)
+    assert [e["quote"] for e in _answer_evidence(result)] == ["剧院后台的穿衣镜前", "墨绿色"]
+    assert "银白色" not in str(result.plan.messages)
+
+
+@pytest.mark.asyncio
 async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(story_session):
     _, session = story_session
     report = "老板告诉夜子，红布四百二十米。"

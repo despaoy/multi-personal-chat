@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 from functools import lru_cache
-from itertools import pairwise
+from itertools import islice, pairwise
 from math import fsum, log
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
@@ -493,11 +493,24 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         end = bridge and following(bridge, prompt + " " + head[1]["quote"].casefold())
         if end and head[1].get("阶段") == bridge[1].get("阶段") == end[1].get("阶段"):
             hits = [head, bridge, end] + [pair for pair in hits[1:] if pair not in (bridge, end)]
+    if mixed_scene and hits:
+        # A speaker can introduce a fact in one sentence and give its value in the next.
+        location, anchor = hits[0]
+        turn = omitted[location["position"]]
+        role = anchor["role"]
+        text = turn["message" if role == "user" else "reply"]
+        sequence = location["sequence"] + 1
+        line = next(islice(quote_lines(text), sequence, None), "")
+        if 3 <= len(line) <= 140 and not line.endswith(("?", "？")):
+            pair = ({**location, "sequence": sequence}, _quote(turn, role, line, dates))
+            if pair not in hits[:MIXED_FACT_BUDGET]:
+                hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
     if extra and len(hits) < limit:
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
         hits.extend(pair for key, pair in extra.items() if key not in direct)
     hits = hits[:limit]
-    if perspective and hits:
+    # Mixed answers use only the reviewed excerpts, so there are no history copies to mask.
+    if perspective and hits and not mixed_scene:
         _track_story_copies(hits, omitted.values(), dates)
     return hits
 
