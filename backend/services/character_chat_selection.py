@@ -149,6 +149,7 @@ def _known_facts(scope, facts, candidates, question):
     selected = {}
     excerpts = {}
     sources = set()
+    deliveries = set()
     for position, fact in enumerate(facts, 1):
         if position in gaps:
             continue
@@ -174,6 +175,8 @@ def _known_facts(scope, facts, candidates, question):
                 if not isinstance(value, str) or not value.strip() or value not in original:
                     raise ValueError("Invalid relay excerpt")
                 relay[field] = value
+            if len(excerpt) == 3:
+                deliveries.add((i, relay["传话人"], relay["传递方式"]))
             received = candidates[i - 1].get("阶段")
             i = _relay_origin(candidates, i, span)
             origin = candidates[i - 1].get("阶段")
@@ -184,7 +187,7 @@ def _known_facts(scope, facts, candidates, question):
         offset = candidate["quote"].index(span)
         # Two questions can share a quote but differ in whether their premise was right.
         key = (i, offset)
-        source = (method, fact[2:]) if status != "不明" else None
+        source = (fact[2], method, *fact[3:]) if status != "不明" else None
         if key in selected:
             if not ordered or source is None or source != excerpts[key]:
                 raise ValueError("Duplicate story fact")
@@ -210,6 +213,13 @@ def _known_facts(scope, facts, candidates, question):
         raise ValueError("Too many story sources")
     if not selected:
         raise ValueError("Partial knowledge requires evidence")
+    # A separate answer to "who?" can shift the channel into the speaker slot.
+    # Keep its question position, but never attribute the same delivery to its channel.
+    for key, item in selected.items():
+        if "传话人" not in item or "传递方式" in item:
+            continue
+        if (excerpts[key][0], item["quote"], item["传话人"]) in deliveries:
+            del item["传话人"]
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     known = [selected[key] for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
     if not known and scope != "全部":

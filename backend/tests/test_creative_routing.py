@@ -1127,6 +1127,26 @@ async def test_child_scene_recall_only_uses_trimmed_visible_parent_prose(branch,
         assert not candidates
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_messenger_answer_cannot_attribute_a_delivery_to_its_channel(reverse):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "站长更正为七点检票。", "阶段": "剧情阶段0"},
+             {"quote": "小满当面告诉夜子新时间。", "阶段": "剧情阶段1"}]
+    facts = [["转述", "成立", 2, "七点", "小满", "当面"], ["转述", "成立", 2, "小满", "当面"]]
+    if reverse:
+        facts.reverse()
+    report, speaker = _selected(["含来源", *facts], lines, "夜子")
+    assert (report["传话人"], report["传递方式"], report["获知阶段"]) == ("小满", "当面", "剧情阶段1")
+    assert speaker["quote"] == "小满" and "传话人" not in speaker
+    assert speaker["提问顺序"] == (1 if reverse else 2)
+    # A different message can name a person whose nickname coincides with the channel.
+    lines.append({"quote": "绰号叫当面的同伴告诉夜子负责人是小满。"})
+    facts[0 if reverse else 1][2] = 3
+    _, separate = _selected(["含来源", *facts], lines, "夜子")
+    assert separate["传话人"] == "当面"
+
+
 def test_results_only_still_checks_messenger_and_source():
     from services.character_chat_selection import _selected
 
