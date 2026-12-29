@@ -1093,7 +1093,11 @@ class CharacterChatRepository:
             {"turn": turn_id, "now_epoch": datetime.fromisoformat(params["now"]).timestamp(), "session": session_id}, None,
         ))
         self.database.revision_transaction(statements)
-        return self.prior(owner, session_id, request_id)
+        # Another page can replace or retract this turn between commit and receipt.
+        receipt = self.prior(owner, session_id, request_id)
+        if receipt is None or not receipt["active"]:
+            raise RevisionConflictError()
+        return receipt
 
     def _active_position(self, owner, session_id, turn_id):
         rows = self.database.execute_sql(

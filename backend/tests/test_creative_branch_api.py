@@ -262,6 +262,28 @@ def test_revise_and_restore_latest_reply_with_lost_receipt(creative_api):
     assert client.post(url, json=restore).status_code == 404
 
 
+def test_revision_withdrawn_before_receipt_conflicts_even_on_first_attempt(creative_api, monkeypatch):
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "夜航", creative=CONFIG)
+    original = repo.commit_turn(session, "first", "抵达港口", "岸上灯火通明。", "test")
+    sid = session["id"]
+    url = f"/api/character-chats/{sid}/turns/{original['id']}/revision"
+    edit = dict(request_id="edit", revision=session["revision"] + 1, reply="岸上一片漆黑。")
+    prior = repo.prior
+
+    def withdraw_before_read(owner, session_id, request_id):
+        latest, = repo.turns(owner, session_id)
+        repo.retract(owner, session_id, latest["id"], repo.current_revision(owner, session_id))
+        return prior(owner, session_id, request_id)
+
+    monkeypatch.setattr(repo, "prior", withdraw_before_read)
+    for _ in range(2):
+        response = client.post(url, json=edit)
+        assert response.status_code == 409
+        assert edit["reply"] not in response.text
+    assert repo.turns("1", sid) == []
+
+
 def test_restore_button_only_for_current_ending_with_unchanged_input(creative_api):
     client, repo, character = creative_api
     session = repo.create("1", character["id"], "夜航", creative=CONFIG)
