@@ -103,16 +103,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         hits = list(merged.values())[:limit]
     candidates = []
     previous = None
-    last_input = None
+    inputs = {}
     for loc, item in sorted(hits, key=story_position):
         if sources is not None:
             sources.append((loc["position"], item["role"], item["quote"]))
         if roleplay and "session_id" in loc:
             turn = (loc["session_id"], loc["position"])
             if item["role"] == "user":
-                last_input = turn, len(candidates) + 1
-            elif last_input and last_input[0] == turn:
-                item = {**item, "同轮输入": last_input[1]}
+                inputs.setdefault(turn, []).append(len(candidates) + 1)
+            elif turn in inputs:
+                item = {**item, "同轮输入": inputs[turn]}
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
             # A second independently attributed speech cannot borrow the first speaker.
@@ -502,8 +502,7 @@ def _report_parts(candidates):
     """Identify repeated two-part reports with contrasting responses in the same scene."""
     groups = {}
     for response in candidates:
-        source = response.get("同轮输入")
-        if source:
+        for source in response.get("同轮输入", ()):
             item = candidates[source - 1]
             key = item.get("阶段"), item["quote"]
             groups.setdefault(key, {}).setdefault(source, []).append(response["quote"])
@@ -653,8 +652,12 @@ async def select_evidence(question, candidates, generate, window, *, character=N
     if character:
         if parts := _report_parts(candidates):
             body["核对接收"] = list(parts)
+            for item in body["candidates"]:
+                reports = [i for i in item.pop("同轮输入", ()) if i in parts]
+                if reports:
+                    item["同轮输入"] = reports[0] if len(reports) == 1 else reports
             instruction = (
-                '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收按编号列出每次通知，同轮输入指向对应通知。'
+                '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收按编号列出每次通知，同轮输入标出同轮通知编号，逐条判断。'
                 '角色直接回应中 assistant 的“我”指 character，引语、旁白或另有说话人时按原文区分。'
                 '接收数组按核对接收顺序逐次填“前”“后”“全”或“无”，以逗号或分号分前后。'
                 '没听到不抹掉上次已知的部分。依据只能摘当次收到的内容。\n以下规则仅用于“依据”数组：\n'

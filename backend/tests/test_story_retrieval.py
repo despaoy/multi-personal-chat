@@ -328,8 +328,8 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
     from services.character_chat_selection import _selected
 
     notice = dict(role="user", quote="广播通知：渡船六点离港，请到三号栈桥。")
-    pool = [notice, {"role": "assistant", "quote": "只听清了前半句。", "同轮输入": 1},
-            notice, {"role": "assistant", "quote": "这次耳机摘晚了。", "同轮输入": 3}, notice]
+    pool = [notice, {"role": "assistant", "quote": "只听清了前半句。", "同轮输入": [1]},
+            notice, {"role": "assistant", "quote": "这次耳机摘晚了。", "同轮输入": [3]}, notice]
     time = ["转述", "成立", 1, "六点"]
     dock = ["转述", "成立", 3, "三号栈桥"]
 
@@ -365,8 +365,8 @@ def test_masking_a_delivery_cannot_turn_a_private_correction_into_a_relay():
 
     notice = {"role": "user", "quote": "广播通知：演出改为周五，在西厅集合。"}
     pool = [{"role": "user", "quote": "主办方私下把集合地点改到西厅。"},
-            notice, {"role": "assistant", "quote": "只听到前半句。", "同轮输入": 2},
-            notice, {"role": "assistant", "quote": "什么也没听到。", "同轮输入": 4}]
+            notice, {"role": "assistant", "quote": "只听到前半句。", "同轮输入": [2]},
+            notice, {"role": "assistant", "quote": "什么也没听到。", "同轮输入": [4]}]
 
     def review(received, source, fact):
         decision = ["含来源", ["转述", "成立", source, fact, "广播", "广播"]]
@@ -424,6 +424,28 @@ async def test_reception_preserves_early_delivery_in_a_full_reader_window(story_
     request = prepare_request(session, turns, "夜子，演出改到周几，在哪个厅集合？", complete_path=True)
     result = await generate_character_response(request, generate)
     assert _answer_evidence(result)[0]["未知项"] == [2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix, ids", [("演出会有掌声。", [1, 4]), ("演出门票免费，入场要登记。", [1, 2, 4, 5])])
+async def test_reception_tracks_notices_before_the_last_input_sentence(story_session, suffix, ids):
+    _, session = story_session
+    notice = "广播重复通知：演出改为周五，在西厅集合。"
+    turns = [dict(id=str(i), session_id=session["id"], message=notice + suffix, reply=reply)
+             for i, reply in enumerate(("只听到第一条的前半句。", "这次什么也没听见。"))]
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "周五" in str(messages) and "西厅" not in str(messages) and "免费" not in str(messages)
+            return "只听说改到周五。"
+        body = json.loads(messages[-1]["content"])
+        assert body["核对接收"] == ids
+        reactions = [item["同轮输入"] for item in body["candidates"] if item["role"] == "assistant"]
+        assert reactions == ([1, 4] if len(ids) == 2 else [[1, 2], [4, 5]])
+        return json.dumps({"接收": ["前"] + ["无"] * (len(ids) - 1), "依据": ["仅结果", ["转述", "成立", 1, "周五"]]})
+
+    request = prepare_request(session, turns, "夜子，演出改到周几，在哪个厅集合？", complete_path=True)
+    await generate_character_response(request, generate)
 
 
 @pytest.mark.parametrize("matches", [10, 60])
