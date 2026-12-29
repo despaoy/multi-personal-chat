@@ -1147,6 +1147,22 @@ def test_messenger_answer_cannot_attribute_a_delivery_to_its_channel(reverse):
     assert separate["传话人"] == "当面"
 
 
+def test_opening_is_neither_dialogue_nor_a_source_for_indirect_reports():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "小满把消息告诉夜子了。"}]
+    location = ["开场", "成立", "月桂书店"]
+    opening = "两人抵达月桂书店。"
+    result = _selected(["仅结果", location, ["不明"]], lines, "夜子", opening=opening)
+    assert result[0]["来源"] == "当前分支开场" and result[0]["提问顺序"] == 1
+    for invalid in (["开场", "旧码头"], ["开场", "否定", "月桂书店"],
+                    ["转述", "成立", 1, "月桂书店", "小满"], ["亲历", "成立", 0, "月桂书店"]):
+        with pytest.raises(ValueError):
+            _selected(["含来源", invalid], lines, "夜子", opening=opening)
+    with pytest.raises(ValueError):
+        _selected(["仅结果", location], lines, "夜子")
+
+
 def test_results_only_still_checks_messenger_and_source():
     from services.character_chat_selection import _selected
 

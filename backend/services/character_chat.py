@@ -387,6 +387,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     primary_count = 0
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
     openings = _branch_openings(session, turns, premise, edits)
+    # Only the current fork's own text can establish a new starting location.
+    opening = openings[-1][1] if openings and not edits and openings[-1][0] == len(turns) else ""
     # A trimmed parent opening can force every premise back into the final message.
     # Keep the same timeline on visible turns, summaries and recovered quotes.
     stages, starts = {}, {}
@@ -581,7 +583,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 reviewed = set()
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=reviewed, scenes=scenes,
-                                            branch_hypothesis=premise if character else "")
+                                            branch_hypothesis=premise if character else "",
+                                            opening=opening if mixed_scene else "")
                 if mixed_scene and reviewed and not quotes:
                     # A mixed question always needs review, even if classified as free prose.
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]

@@ -458,6 +458,20 @@ async def test_location_and_private_fact_share_one_review(story_session, trimmed
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [False, True])
+async def test_mixed_location_from_current_opening(story_session, trimmed):
+    evidence, prompt = await _review_exchange(
+        story_session, "咱俩在旧码头看船。", "店长私下把读书会改到了周六，还没通知夜子。",
+        "夜子，我们现在在哪儿，读书会改到哪天了？", trimmed,
+        lambda ids: ["仅结果", ["开场", "月桂书店二楼的阅览室"], ["不明"]],
+        "我们已经一起抵达月桂书店二楼的阅览室。",
+    )
+    assert evidence[0]["quote"] == "月桂书店二楼的阅览室"
+    assert evidence[0]["知情范围"] == "部分"
+    assert "旧码头" not in prompt and "周六" not in prompt
+
+
+@pytest.mark.asyncio
 async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(story_session):
     _, session = story_session
     report = "老板告诉夜子，红布四百二十米。"
