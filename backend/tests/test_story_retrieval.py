@@ -567,6 +567,40 @@ async def test_mixed_location_from_current_opening(story_session, trimmed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("inherited", [False, True])
+@pytest.mark.parametrize("informed", [False, True])
+async def test_mixed_first_question_reviews_opening_without_exposing_private_facts(story_session, inherited, informed):
+    repo, root = story_session
+    premise = "夜子在北塔。" + ("馆长告诉夜子票价是十七元。" if informed else "馆长私下定价十七元，没告诉夜子。")
+    if inherited:
+        pivot = repo.commit_turn(root, "old", "夜子刚到南港。", "嗯。", "fixture", input_kind="story")
+        session = repo.create("1", root["character_id"], "新址", hypothesis=premise,
+                              source_session_id=root["id"], source_revision=root["revision"] + 1,
+                              source_turn_id=pivot["id"])
+    else:
+        session = repo.create("1", root["character_id"], "开场", hypothesis=premise,
+                              creative=root["state"]["creative"])
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            body = json.loads(messages[-1]["content"])
+            assert premise in body["branch_hypothesis"]
+            assert bool(body["candidates"]) == inherited
+            price = ["开场", "成立", "票价是十七元"] if informed else ["不明"]
+            return json.dumps(["仅结果", ["开场", "成立", "北塔"], price])
+        assert "北塔" in str(messages) and "南港" not in str(messages)
+        assert premise not in str(messages)
+        assert ("十七元" in str(messages)) == informed
+        return "我在北塔。"
+
+    request = prepare_request(session, [], "夜子，你现在在哪儿，票价是多少？", complete_path=True)
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 async def test_manual_relationship_does_not_replace_the_current_opening(story_session):
     from services.character_chat_selection import StorySelectionError
 

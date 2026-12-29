@@ -164,6 +164,8 @@ def _current_opening(session, turns):
     history = session["baseline"]["history"]
     if (history and "hypothesis" not in history[-1]) or (not history and session.get("source_turn_id")):
         return ""
+    if not history and session["mode"] == "branch":
+        return session["hypothesis"]
     raw = _branch_openings(session, turns, session["hypothesis"], {})
     return raw[-1][1] if raw and raw[-1][0] == len(turns) else ""
 
@@ -467,7 +469,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     reference = {
         "relationship": _prompt_record(relationship),
         "memories": confirmed_memories,
-        "branch_hypothesis": premise,
+        # The reviewer receives the full premise. Only manual relationship edits bypass it.
+        "branch_hypothesis": "".join(change for _, change in edits.values()) if mixed_scene else premise,
         **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
     }
     if prose:
@@ -591,8 +594,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
                                             branch_hypothesis=premise if character else "",
-                                            opening=opening if openings else "", opening_stage=starts.get(len(turns)))
-                if mixed_scene and indexed:
+                                            opening=opening, opening_stage=starts.get(len(turns)))
+                if mixed_scene and (indexed or opening):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.
                     if quotes == []:
@@ -632,7 +635,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
-        branch_openings=() if non_restorable or edits or (openings and not openings[0][0]) else openings,
+        branch_openings=() if mixed_scene or non_restorable or edits or (openings and not openings[0][0]) else openings,
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=examples, creator_reference=settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),

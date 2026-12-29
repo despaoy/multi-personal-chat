@@ -1228,11 +1228,22 @@ def test_timeline_uses_the_verified_fork_even_when_one_side_is_trimmed(stages, p
     assert evidence[0]["未知项"] == [2]
     assert evidence[pivot]["来源"] == "当前分支开场"
     assert evidence[pivot]["阶段"] == "当前"
+    assert select(place, ["不明", 2])[0]["未知项"] == [2]
     assert [item["quote"] for i, item in enumerate(evidence) if i != pivot] == ["原价十二元", "再加两元"]
     for invalid in ([place], [original, ["开场", "南塔"]], [original, place, place],
                     [[1, "原价"], [1, "十二元"], update, place]):
         with pytest.raises(ValueError):
             select(*invalid)
+
+
+def test_timeline_can_use_an_opening_value_without_copying_the_rest_of_the_premise():
+    from services.character_chat_selection import _selected
+
+    records = ["沿革", ["开场", "北塔"], [1, "票价再加两元"], ["开场", "原价十二元"]]
+    evidence = _selected(records, [{"quote": "票价再加两元"}], "夜子",
+                         opening="馆长告诉夜子原价十二元。夜子到了北塔。经理另有私事。")
+    assert [item["quote"] for item in evidence] == ["原价十二元", "北塔", "票价再加两元"]
+    assert "私事" not in str(evidence)
 
 
 def test_results_only_still_checks_messenger_and_source():
