@@ -162,6 +162,31 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     assert client.get(url).status_code == 404
 
 
+def test_cast_corrections_follow_the_story_even_when_the_writer_lists_newest_first(creative_api):
+    from db.character_chat_history import fingerprint
+    from services.character_chat_summary import cast_knowledge
+
+    _, repo, character = creative_api
+    card = dict(id="guide", kind="character", title="引路人", content="守塔人", enabled=True,
+                locked=False, track_knowledge=True)
+    session = repo.create("1", character["id"], "灯塔", creative={**CONFIG, "settings": [card]})
+    first, second, third, last = ("引路人听说八点开门。", "引路人听说改成九点。", "引路人看到十点的公告。", "引路人收到取消通知。")
+    before = repo.commit_turn(session, "one", first + second, third, "test")
+    session = repo.get("1", session["id"])
+    after = repo.commit_turn(session, "two", last, "山风吹过。", "test")
+    state = session["state"]
+
+    def marker(turn, quote, role="user", start=0):
+        return dict(cast_id=state["cast_ids"]["guide"], turn_id=turn["id"], role=role,
+                    method="目睹" if role == "assistant" else "转述", start=start, end=start + len(quote))
+
+    state["summaries"] = [dict(source_session_id=session["id"],
+                               sources=[dict(turn_id=t["id"], fingerprint=fingerprint(t)) for t in (before, after)],
+                               knowledge=[marker(after, last), marker(before, third, "assistant"),
+                                          marker(before, second, start=len(first)), marker(before, first)])]
+    assert [item["quote"] for item in cast_knowledge(session, [before, after])] == [first, second, third, last]
+
+
 def test_revise_and_restore_latest_reply_with_lost_receipt(creative_api):
     client, repo, character = creative_api
     session = repo.create("1", character["id"], "夜航", creative=CONFIG)

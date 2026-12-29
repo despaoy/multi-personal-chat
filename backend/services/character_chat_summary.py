@@ -176,8 +176,15 @@ def cast_knowledge(session, local):
     turns = {turn["id"]: turn for turn in history if turn["id"] in sources and turn.get("active", True)
              and creative_summary_eligible(turn.get("input_kind", "story"), turn["message"], turn["reply"])}
     summaries = valid_summaries(state, turns.values())
+    # A writer may group by relevance. Corrections must follow the inherited and local transcript.
+    order = {turn_id: i for i, turn_id in enumerate(turns)}
+
+    def chronology(item):
+        marker, turn, _ = item
+        return order[turn["id"]], marker["role"] == "assistant", marker["start"]
+
     result = []
-    for marker, turn, quote in _verified_knowledge(summaries, turns, revision):
+    for marker, turn, quote in sorted(_verified_knowledge(summaries, turns, revision), key=chronology):
         actor = marker.get("cast_id")
         if isinstance(actor, str) and actor in cards:
             result.append(dict(setting_id=cards[actor], turn_id=turn["id"], role=marker["role"],
