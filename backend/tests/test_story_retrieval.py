@@ -776,7 +776,7 @@ async def test_mixed_question_preserves_when_the_manual_relationship_changed(sto
             return "我不清楚。"
         data = json.loads(messages[-1]["content"])
         note, = (ref for ref in data["references"] if ref["kind"].startswith("相处背景"))
-        assert ("开场后" in note["kind"]) == (not before_fork)
+        assert note.get("调整于") == (None if before_fork else "当前分支开场后")
         assert "小兰" in note["content"] and "小兰" not in data["branch_hypothesis"]
         return '["不明"]'
 
@@ -809,7 +809,7 @@ async def test_nested_relationship_has_one_citable_source(story_session, edited_
             return "小兰。"
         data = json.loads(messages[-1]["content"])
         assert "小兰" not in str(data["branch_hypothesis"])
-        assert edited_in + "开场后" in data["references"][0]["kind"]
+        assert data["references"][0]["调整于"] == edited_in + "开场后"
         return json.dumps(["仅结果", ["资料", 1, "小兰"]])
 
     await generate_character_response(prepare_request(child, [], question, complete_path=True), generate)
@@ -1225,6 +1225,20 @@ def test_relay_keeps_receipt_date_separate_from_dispatch(received):
     assert "不能用委托日期" in CreativeTask.answer_boundary([item])
 
 
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_opening_preserves_delivery_order_within_one_sentence(scope):
+    from services.character_chat_selection import _selected
+
+    pool = [
+        {"role": "user", "阶段": "剧情阶段0", "quote": "站长托小满转告夜子，钥匙由青竹保管。"},
+        {"role": "user", "阶段": "剧情阶段1", "quote": "阿乐当面告诉夜子钥匙由白鹭保管，随后小满打电话把站长托付的钥匙安排告诉夜子。"},
+    ]
+    facts = [scope, ["开场", "北塔"], ["转述", "成立", [2, 2], "白鹭", "阿乐", "当面"],
+             ["转述", "成立", [1, 2], "青竹", "小满", "电话"]]
+    result = _selected(facts, pool, "夜子", openings={"开场": ("夜子走进北塔。", "剧情阶段1")})
+    assert [item["quote"] for item in result] == ["北塔", "白鹭", "青竹"]
+
+
 @pytest.mark.parametrize(("reverse", "link", "order"), [
     (False, "随后", [1, 2]), (True, "随后", [2, 1]),
     (False, "同时", [None, None]), (False, "随后小满在场时", [None, None]),
@@ -1313,6 +1327,22 @@ def test_shared_opening_answer_requires_a_unique_excerpt():
         _selected(decision, [], "夜子", openings={"父开场": (text * 2, None)})
     with pytest.raises(ValueError):
         _selected([*decision[:-1], ["父开场", "九"]], [], "夜子", openings={"父开场": (text, None)})
+
+
+@pytest.mark.parametrize("scope", ["沿革", "仅结果"])
+@pytest.mark.parametrize("after,expected", [
+    ("父分支开场后", ["紫衣", "小兰", "青竹"]),
+    ("当前分支开场后", ["紫衣", "青竹", "小兰"]),
+])
+def test_manual_address_follows_the_matching_opening(scope, after, expected):
+    from services.character_chat_selection import _selected
+
+    openings = {"父开场": ("称呼玩家紫衣", "剧情阶段1"), "开场": ("称呼玩家青竹", "剧情阶段2")}
+    notes = [{"kind": "相处背景", "调整于": after, "content": "称呼玩家小兰。未公开的秘密。"}]
+    facts = [scope, ["开场", "青竹"], ["资料", 1, "小兰"], ["父开场", "紫衣"]]
+    result = _selected(facts, [], "夜子", openings=openings, references=notes)
+    assert [item["quote"] for item in result] == expected
+    assert "秘密" not in str(result)
 
 
 @pytest.mark.asyncio

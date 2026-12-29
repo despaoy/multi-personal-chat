@@ -104,8 +104,10 @@ def _roleplay_references(settings, memories, relationship_summary, *, updated_af
     notes = [dict(kind=_SETTING_LABELS[item["kind"]], title=item["title"], content=item["content"])
              for item in settings if item["enabled"]]
     if relationship_summary:
-        kind = f"相处背景（{updated_after}开场后手动调整）" if updated_after else "相处背景"
-        notes.append(dict(kind=kind, content=relationship_summary))
+        note = dict(kind="相处背景", content=relationship_summary)
+        if updated_after:
+            note["调整于"] = f"{updated_after}开场后"
+        notes.append(note)
     notes.extend(dict(kind="已确认记忆", content=item["content"]) for item in memories)
     return tuple(notes)
 

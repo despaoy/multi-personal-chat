@@ -255,6 +255,8 @@ def _background_excerpt(record, openings, references):
         text = "\n".join(fields)
         source = index - len(references) - 2  # Ordered before the two openings.
         context = {"来源": "资料", "时序": "背景，不代表剧情先后"}
+        if offset := note.get("调整于"):
+            context = {"来源": "相处背景", "调整于": offset, "时序": "设置调整时间不代表事件发生时间"}
     else:
         if not openings or name not in openings or record[1:-1] not in ([], ["成立"]) or len(record) < 2:
             raise ValueError("Invalid opening source")
@@ -283,6 +285,11 @@ def _story_order(records, openings):
             selected.append(item)
         else:
             backgrounds.setdefault(source, []).append(item)
+    # A manual setting follows its own opening, without assigning a date to the event it describes.
+    for source, items in list(backgrounds.items()):
+        anchor = {"父分支开场后": -1, "当前分支开场后": 0}.get(items[0].get("调整于"))
+        if anchor in backgrounds:
+            backgrounds[anchor].extend(backgrounds.pop(source))
     for source, items in sorted(backgrounds.items(), reverse=True):
         pivot = 0
         if source in (0, -1):
@@ -484,6 +491,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
     # Compare delivery with firsthand observations, never with undated background.
+    order = {}
     if any(key[2] == "转述" for key in verified):
         events = [key for key in verified if key[0] > 0]
         order = _receipt_order(events, selected, candidates, relays)
@@ -495,7 +503,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
     # Without visible attribution, order is the only remaining cue to when a fact was learned.
     if results_only or anchors:
-        verified.sort(key=lambda key: key[3])
+        verified.sort(key=lambda key: order.get(key, (key[3], 0)))
     if anchors:
         for key in verified:
             item = selected[key]
