@@ -211,6 +211,31 @@ def _distinct_events(first, second):
     return bool(re.match(r"[，,；;]\s*[^\W\d]", long[len(short):]))
 
 
+def _story_order(records, openings):
+    """Place openings before their own stage, even when only the next stage has evidence."""
+    selected = []
+    backgrounds = {}
+    for source, item in records:
+        if source > 0:
+            selected.append(item)
+        else:
+            backgrounds.setdefault(source, []).append(item)
+    for source, items in sorted(backgrounds.items(), reverse=True):
+        pivot = 0
+        if source in (0, -1):
+            stages = {items[0].get("阶段")}
+            if source == -1 and "开场" in openings:
+                stages.add(openings["开场"][1])
+            pivot = next((i for i, event in enumerate(selected) if event.get("阶段") in stages), len(selected))
+        selected[pivot:pivot] = items
+    return selected
+
+
+def _share_answer(item, position):
+    first = item["提问顺序"]
+    item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
+
+
 def _known_facts(scope, facts, candidates, question, openings=None, references=()):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
@@ -241,7 +266,10 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
             source, text, item = background
             key = (source, text.index(item["quote"]), "", source)
             if key in selected:
-                raise ValueError("Duplicate background excerpt")
+                if selected[key]["quote"] != item["quote"] or text.rfind(item["quote"]) != key[1]:
+                    raise ValueError("Ambiguous background excerpt")
+                _share_answer(selected[key], position)
+                continue
             sources.add(source)
             selected[key] = {**item, "提问顺序": position}
             continue
@@ -297,8 +325,7 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
                 if shared["事实状态"] != "成立" or status != "成立":
                     raise ValueError("Duplicate story fact")
                 shared["quote"] = max(shared["quote"], span, key=len)
-            first = shared["提问顺序"]
-            shared["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
+            _share_answer(shared, position)
             if shared["事实状态"] != status:
                 shared["事实状态"] = "以原文为准"
             continue
@@ -326,7 +353,8 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         if (excerpts[key][0], item["quote"], item["传话人"]) in deliveries:
             del item["传话人"]
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
-    known = [selected[key] for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
+    verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
+    known = _story_order(((key[0], selected[key]) for key in verified), openings)
     if not known and scope != "全部":
         return [{"知情范围": "不明", "事实状态": "未知"}]
     if scope in ("不知", "不明") or (scope == "全部" and len(known) != len(facts)):
@@ -394,20 +422,15 @@ def _timeline(records, candidates, openings, limit, references):
     count = sum(map(len, by_source.values())) + sum(len(spans) for _, _, spans in backgrounds.values())
     if not 1 <= count <= limit or (not by_source and len(records) == 1):
         raise ValueError("Invalid story timeline")
-    selected = []
+    records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
         for span in _ordered_spans(candidate["quote"], by_source[source]):
-            selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
-    # Insert each opening before its own stage or the next one if no event from that stage survived.
-    for source, (text, item, spans) in sorted(backgrounds.items(), reverse=True):
-        pivot = 0
-        if source in (0, -1):
-            stages = {item.get("阶段")}
-            if source == -1 and "开场" in openings:
-                stages.add(openings["开场"][1])
-            pivot = next((i for i, event in enumerate(selected) if event.get("阶段") in stages), len(selected))
-        selected[pivot:pivot] = [{**item, "quote": span, "知情范围": "沿革"} for span in _ordered_spans(text, spans)]
+            records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
+    for source, (text, item, spans) in backgrounds.items():
+        for span in _ordered_spans(text, spans):
+            records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
+    selected = _story_order(records_in_order, openings)
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)
     return selected

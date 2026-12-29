@@ -674,6 +674,43 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
     assert {e["quote"] for e in _answer_evidence(result)} == {"南亭" if premise else "北塔", "蓝色票根"}
 
 
+def test_shared_opening_answer_requires_a_unique_excerpt():
+    from services.character_chat_selection import _selected
+
+    decision = ["仅结果", ["父开场", "九元"], ["不明"], ["父开场", "九元"]]
+    text = "夜子接到通知，渡船和巴士票价均改为九元。"
+    item, = _selected(decision, [], "夜子", openings={"父开场": (text, None)})
+    assert item["提问顺序"] == [1, 3] and item["未知项"] == [2]
+    with pytest.raises(ValueError):
+        _selected(decision, [], "夜子", openings={"父开场": (text * 2, None)})
+    with pytest.raises(ValueError):
+        _selected([*decision[:-1], ["父开场", "九"]], [], "夜子", openings={"父开场": (text, None)})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pivot_kind", ["story", "discussion"])
+async def test_direct_answers_preserve_the_same_fork_order_as_timelines(story_session, pivot_kind):
+    repo, root = story_session
+    original = "夜子看到票价十二元。"
+    first = repo.commit_turn(root, "first", original, "嗯。", "fixture")
+    parent = repo.create("1", root["character_id"], "改价", hypothesis="夜子接到通知，票价改为九元。",
+                         source_session_id=root["id"], source_revision=root["revision"] + 1, source_turn_id=first["id"])
+    pivot = repo.commit_turn(parent, "pivot", "雨停了。", "嗯。", "fixture", input_kind=pivot_kind)
+    child = repo.create("1", root["character_id"], "再改", hypothesis="夜子读到最新票价七元。",
+                        source_session_id=parent["id"], source_revision=parent["revision"] + 1, source_turn_id=pivot["id"])
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "现在七元，最初十二元，中间九元。"
+        data = json.loads(messages[-1]["content"])
+        first_id = next(it["id"] for it in data["candidates"] if it["quote"] == original)
+        return json.dumps(["仅结果", ["开场", "七元"], ["目睹", "成立", first_id, "十二元"], ["父开场", "九元"]])
+
+    request = prepare_request(child, [], "夜子，现在票价多少，最初多少，中间改成了多少？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert [(e["quote"], e["提问顺序"]) for e in _answer_evidence(result)] == [("十二元", 2), ("九元", 3), ("七元", 1)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pivot_kind", ["story", "discussion"])
 @pytest.mark.parametrize("at_opening", [True, False])
