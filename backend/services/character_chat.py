@@ -172,19 +172,23 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _review_recall_start(session, turns):
-    """Find the last recall boundary before discussions and source queries disappear."""
+def _review_recall_scope(session, turns):
+    """Return the start of the eligible path and whether raw history is unsafe."""
     history = session["baseline"]["history"]
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
     revision = session.get("character_revision")
+    filtered = False
     for back, turn in enumerate(chain(reversed(turns), reversed(history))):
         inherited = back >= len(turns)
         wrong_version = inherited and (revision is None or turn.get("character_revision") != revision)
         hidden = turn.get("input_kind", "story") not in ("story", "author")
         restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
         if wrong_version or turn["id"] in excluded or "restricted" in restrictions or (hidden and "sensitive" in restrictions):
-            return len(history) + len(turns) - back
-    return 0
+            return len(history) + len(turns) - back, True
+        # A sensitive story turn is omitted individually. Earlier evidence remains eligible.
+        if "sensitive" in restrictions:
+            filtered = True
+    return 0, filtered
 
 
 def _review_openings(session, turns, raw, recall_start):
@@ -298,7 +302,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     opening = parent_opening = ""
-    recall_start = _review_recall_start(session, turns) if review_role else 0
+    recall_start, filtered_history = _review_recall_scope(session, turns) if review_role else (0, False)
     identity_for = partial(_historical_identity, session, turns, story_start_states) if review_role else None
     if review_role:
         raw = _branch_openings(session, turns, session["hypothesis"], {})
@@ -703,7 +707,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             identity_for=identity_for,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
-                if quotes is None and recall_start and not mixed_scene:
+                if quotes is None and filtered_history and not mixed_scene:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if mixed_scene and (indexed or review or review_notes):
                     # Even a complete answer can be contradicted by an undelivered update.

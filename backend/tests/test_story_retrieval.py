@@ -1053,6 +1053,28 @@ async def test_question_cannot_restore_history_across_a_recall_boundary(story_se
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("prior", [False, True])
+async def test_sensitive_turn_cannot_return_through_an_empty_story_pool(story_session, prior):
+    _, session = story_session
+    turns = [dict(id="hidden", session_id=session["id"], message="店主趁夜子外出把庆典改到海燕厅。", reply="这里有一条口令。")]
+    if prior:
+        turns.insert(0, dict(id="known", session_id=session["id"], message="夜子看到庆典安排在白鹭厅。", reply="好。"))
+    request = prepare_request(session, turns, "夜子，庆典安排在哪个厅？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "海燕厅" not in str(messages) and "口令" not in str(messages)
+        if not stream:
+            return '["仅结果",["目睹","成立",1,"白鹭厅"]]'
+        assert ("白鹭厅" in str(messages)) == prior
+        return "白鹭厅。" if prior else "不清楚。"
+
+    await generate_character_response(request, generate)
+    assert calls == ([False, True] if prior else [True])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("informed", [True, False])
 async def test_roleplay_reviews_and_masks_the_whole_measurement(story_session, informed):
     _, session = story_session
