@@ -1257,6 +1257,10 @@ def test_opening_timeline_preserves_the_fork_even_without_local_dialogue():
     assert [item["quote"] for item in evidence] == ["北塔", "蓝色票根", "南港"]
     assert evidence[0]["未知项"] == [3]
 
+    openings = {"父开场": ("夜子在北塔。", None), "开场": ("夜子去了南港。", None)}
+    evidence = _selected(["沿革", ["父开场", "北塔"], ["开场", "南港"]], [], "夜子", openings=openings)
+    assert [item["quote"] for item in evidence] == ["北塔", "南港"]
+
 
 def test_results_only_still_checks_messenger_and_source():
     from services.character_chat_selection import _selected

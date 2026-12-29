@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from functools import lru_cache
 from html import escape
+from itertools import chain
 
 from character.chat_relationship import relationship_dimension_guidance
 from character.decision_policy import relationship_stage_guidance
@@ -159,30 +160,38 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _review_openings(session, turns):
+def _review_openings(session, turns, raw):
     """Validate the fork against the original pivot, even when it was a discussion."""
     history = session["baseline"]["history"]
     if (history and "hypothesis" not in history[-1]) or (not history and session.get("source_turn_id")):
         return "", ""
     if not history and session["mode"] == "branch":
         return session["hypothesis"], ""
-    raw = _branch_openings(session, turns, session["hypothesis"], {})
-    if not raw or raw[-1][0] != len(turns):
+    if not raw:
         return "", ""
-    current = raw[-1][1]
+    # A blank child premise leaves the pivot's hypothesis unchanged.
+    current = raw[-1][1] if raw[-1][0] == len(turns) else ""
+    inherited = raw[:-1] if current else raw
     parent = session.get("source_session_id")
     pivot = session.get("source_turn_id")
-    if not parent or len(raw) < 2 or not pivot or history[-1].get("id") != pivot:
+    if not parent or not inherited or not pivot or history[-1].get("id") != pivot:
         return current, ""
     # A fork can target an ancestor turn. Require an exact, uninterrupted parent stage.
-    start = len(history) + len(turns) - raw[-2][0]
+    start = len(history) + len(turns) - inherited[-1][0]
     if start and history[start - 1].get("session_id") == parent:
         return current, ""
     revision = session.get("character_revision")
     if revision is None or any(t.get("session_id") != parent or t.get("character_revision") != revision
                                or not t.get("state_after", {}).get("creative") for t in history[start:]):
         return current, ""
-    return current, raw[-2][1]
+    # A hidden discussion can block recall even though its text never becomes a candidate.
+    excluded = session["state"].get("summary_excluded_turn_ids", ())
+    for turn in chain(history[start:], turns):
+        if turn.get("input_kind", "story") not in ("story", "author") and (
+            turn["id"] in excluded or not all(memory_write_allowed(turn[k]) for k in ("message", "reply"))
+        ):
+            return current, ""
+    return current, inherited[-1][1]
 
 
 def _dialogue_dates(turns, today):
@@ -248,7 +257,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
     mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
                    and asks_mixed_scene(message, task.character))
-    opening, parent_opening = _review_openings(session, turns) if mixed_scene else ("", "")
+    # Distinct premises can share a dialogue offset once discussions have been removed.
+    review_parts = ()
+    opening = parent_opening = ""
+    if mixed_scene:
+        raw = _branch_openings(session, turns, session["hypothesis"], {})
+        opening, parent_opening = _review_openings(session, turns, raw)
+        if parent_opening:
+            review_parts = _branch_openings(session, turns, premise, edits) if edits else raw
     if task:
         if prose and complete_path:
             # Only a complete active path proves adjacency across retired rows. Number it
@@ -586,9 +602,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 return candidates(primary, folded, perspective=bool(character)), (), {}
             path = allowed_scene_path(indexed[start:])
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
-            parent_stage = starts.get(len(indexed) - start)
-            if (parent_opening and parent_stage and start < len(inherited) and len(path) == len(indexed) - start
-                    and len(openings) >= 2 and openings[-2][0] == len(path) and openings[-1][0] == len(turns)):
+            if review_parts and len(path) == len(indexed) - start:
+                parent_stage = starts.get(len(path)) if start < len(inherited) else None
                 review["父开场"] = (parent_opening, parent_stage)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
@@ -614,12 +629,15 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 hypothesis = premise if character else ""
                 if "父开场" in review:
                     # Put source labels on the actual snapshots, never inside user-authored text.
-                    hypothesis = {"更早背景": [text for _, text in openings[:-2]],
-                                  "父开场": openings[-2][1], "开场": openings[-1][1]}
+                    names = ("父开场", "开场") if opening else ("父开场",)
+                    parts = [text for _, text in openings] if len(openings) == len(review_parts) else [
+                        voice + text for _, text in review_parts
+                    ]
+                    hypothesis = {"更早背景": parts[:-len(names)], **dict(zip(names, parts[-len(names):], strict=True))}
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
                                             branch_hypothesis=hypothesis, openings=review)
-                if mixed_scene and (indexed or opening):
+                if mixed_scene and (indexed or review):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.
                     if quotes == []:

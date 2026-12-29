@@ -367,7 +367,10 @@ def _timeline(records, candidates, openings):
         for span in _ordered_spans(candidate["quote"], by_source[source]):
             selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
     # Parent dialogue precedes this fork, even when no current dialogue was selected.
-    for name, items in opening_spans.items():
+    # Insert the parent last at offset zero, even if neither stage has visible turns.
+    for name in ("开场", "父开场"):
+        if not (items := opening_spans.get(name)):
+            continue
         text, stage = openings[name]
         pivot = 0 if name == "父开场" else next(
             (i for i, item in enumerate(selected) if item.get("阶段") == stage), len(selected)
@@ -425,13 +428,14 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "开场中明确转告了结果，就从对应事件的 quote 选具体结果。旁白不算告知。"
             )
             if openings:
+                latest = "开场" if "开场" in openings else "父开场"
                 instruction += (
                     '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
-                    '仅当现址或本人明确获悉的事实来自最后一次开场且之后未变，用 ["开场","成立",已知原文]，不带编号。'
+                    f'仅当现址或本人明确获悉的事实来自最后一次开场且之后未变，用 ["{latest}","成立",已知原文]，不带编号。'
                     "逐项只摘能回答的最短连续原文，不含私事、计划或他人位置。沿革也可按此格式引用开场原值和地点。"
                     "没有对话候选时仍核对开场，不把旁白当作告知。"
                 )
-                if "父开场" in openings:
+                if len(openings) > 1:
                     instruction += (
                         '父开场中本人已知且未被改写的事实用 ["父开场","成立",已知原文]。'
                         "逐项照抄原文所在的键名。只问现状时直接取最新已知值，无需列出旧值。更早背景不可摘录。"

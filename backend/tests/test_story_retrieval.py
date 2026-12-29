@@ -601,6 +601,33 @@ async def test_mixed_first_question_reviews_opening_without_exposing_private_fac
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["discussion", "source"])
+@pytest.mark.parametrize("premise", ["", "夜子到了南亭。"])
+async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_session, kind, premise):
+    repo, root = story_session
+    parent = repo.create("1", root["character_id"], "起点", creative=root["state"]["creative"],
+                         hypothesis="夜子在北塔，收到蓝色票根。")
+    pivot = repo.commit_turn(parent, "pivot", "考虑换成黄卡。", "黄卡不错。", "fixture", input_kind=kind)
+    child = repo.create("1", root["character_id"], "分叉", hypothesis=premise, source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=pivot["id"])
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "黄卡" not in str(messages)
+        if stream:
+            return "嗯。"
+        assert json.loads(messages[-1]["content"])["candidates"] == []
+        place = ["开场", "南亭"] if premise else ["父开场", "北塔"]
+        return json.dumps(["仅结果", place, ["父开场", "蓝色票根"]])
+
+    request = prepare_request(child, [], "夜子，你在哪儿，入场要带什么？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert calls == [False, True]
+    assert {e["quote"] for e in _answer_evidence(result)} == {"南亭" if premise else "北塔", "蓝色票根"}
+
+
+@pytest.mark.asyncio
 async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(story_session):
     from services.character_chat_selection import StorySelectionError
 
