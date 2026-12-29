@@ -60,7 +60,10 @@ async def process_enrichment(turn_id, *, database, enrich, relationship, expecte
         _require_success(state, "relationship")
     if summary:
         with _stage("summary"):
-            state = await summary({**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"])
+            state = await summary(
+                {**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"],
+                **({"still_active": still_active} if creative else {}),
+            )
         if not await still_active():
             return "superseded"
         _require_success(state, "summary")

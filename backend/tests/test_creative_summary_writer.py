@@ -110,7 +110,7 @@ async def test_author_text_cannot_be_cited_even_when_a_model_guesses_it(branch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["single", "disabled", "local_only", "superseded"])
+@pytest.mark.parametrize("mode", ["single", "disabled", "local_only", "superseded", "retract", "continue"])
 async def test_creative_worker_only_writes_a_current_authorized_summary(branch, monkeypatch, mode):
     repo, session = branch
     session = repo.create("1", session["character_id"], "扮演",
@@ -124,6 +124,21 @@ async def test_creative_worker_only_writes_a_current_authorized_summary(branch, 
                             enqueue_enrichment=True, state={**session["state"], "summary_processing": "pending"})
     sid = session["id"]
 
+    if mode in {"retract", "continue"}:
+        from repositories.character_chat_generation import CharacterChatGenerationRepository
+
+        read_starts = CharacterChatRepository.story_start_states
+
+        def interrupt_after_read(self, current, segment):
+            starts = read_starts(self, current, segment)
+            if mode == "retract":
+                repo.retract("1", sid, turn["id"], current["revision"])
+            else:
+                CharacterChatGenerationRepository(repo.database).claim(current, "next", "继续")
+            return starts
+
+        monkeypatch.setattr(CharacterChatRepository, "story_start_states", interrupt_after_read)
+
     async def complete(messages):
         if mode == "superseded":
             repo.retract("1", sid, turn["id"], repo.current_revision("1", sid))
@@ -134,11 +149,15 @@ async def test_creative_worker_only_writes_a_current_authorized_summary(branch, 
     writer.complete.side_effect = complete
     unexpected = AsyncMock(side_effect=AssertionError("Unexpected personal enrichment"))
     task = process_enrichment(turn["id"], database=repo.database, enrich=unexpected, relationship=unexpected,
-                              summary=partial(enrich_summary, config=CONFIG, completion=writer), embeddings=unexpected)
+                              summary=partial(enrich_summary, database=repo.database, config=CONFIG, completion=writer),
+                              embeddings=unexpected)
     if mode in {"disabled", "local_only"}:
         with pytest.raises(EnrichmentStageError) as error:
             await task
         assert error.value.stage == "summary"
+        writer.complete.assert_not_awaited()
+    elif mode in {"retract", "continue"}:
+        assert await task == "superseded"
         writer.complete.assert_not_awaited()
     else:
         assert await task == ("completed" if mode == "single" else "superseded")

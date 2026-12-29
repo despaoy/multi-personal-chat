@@ -368,7 +368,7 @@ def creative_summary_segment(session, history, *, summaries=None):
     return list(islice(candidates, SEGMENT_SIZE))
 
 
-async def enrich_summary(session, history, request_id, *, database=None, config=None, completion=None):
+async def enrich_summary(session, history, request_id, *, database=None, config=None, completion=None, still_active=None):
     state = copy.deepcopy(session["state"])
     writer = None
     try:
@@ -449,6 +449,9 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
                 if len(segment) == 1:
                     raise
                 segment.pop()
+        # Identity lookup can yield to a retraction or a same-revision generation claim.
+        if still_active and not await still_active():
+            return session["state"]
         writer = completion or OpenAICompatibleMemoryCompletion(config, max_tokens=max_tokens, local_only=is_local_only(session))
         from services.model_usage import account_usage
 
