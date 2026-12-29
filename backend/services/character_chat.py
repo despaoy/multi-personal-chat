@@ -331,7 +331,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     foldable = covered - recent
     in_character = not prose or (task.mode == "roleplay" and input_kind != "discussion")
     frame = "扮演以下角色，以人物的立场自然回应。" if in_character else "创作参考资料。"
-    persona = f"{frame}角色名：{settings['name']}\n{settings['persona']}"
+    role_header = f"{frame}角色名：{settings['name']}\n"
+    persona = ""
     today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
     if not prose:
         persona += f"\n本次对话日期为 {today}（UTC+8）。剧情中的时间以剧情为准。"
@@ -344,7 +345,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     recall_wording = bool(summaries) and requests_original_words(message)
     if recall_wording:
         persona += "\n分段摘要的 summary 是转述。用户要原话时，从对应说话人的可见消息或 evidence 引文逐字摘录；只有转述时说明无法确认原句。"
-    profile = persona
+    reviewed_profile = role_header + persona
+    profile = role_header + settings["persona"] + persona
     background = tuple(dict(kind=label, content=settings[key]) for label, key in (
         ("初始场景", "scenario"), ("人物关系设定", "relationships")
     ) if settings[key])
@@ -576,7 +578,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if any(source["turn_id"] in non_restorable for source in segment["sources"])}
 
     # Keep role identity and style, but let the reviewer decide which card facts are known.
-    reviewed_persona = profile + persona
+    reviewed_persona = reviewed_profile + persona
     persona = profile + "".join(f"\n{note['kind']}：{note['content']}" for note in background) + persona
 
     def with_summary_budget(request, budget=None):
@@ -714,7 +716,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             character=character, scenes=scenes, identity=identity,
                                             identity_for=identity_for,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
-                                            references=review_notes, background=background if character else ())
+                                            references=review_notes, background=background if character else (),
+                                            persona=settings["persona"] if character else None)
                 if quotes is None and (recall_start or sensitive) and not mixed_scene:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if mixed_scene and (indexed or review or review_notes):

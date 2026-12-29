@@ -480,7 +480,7 @@ async def test_mixed_question_preserves_when_the_manual_relationship_changed(sto
             assert "小兰" not in str(messages) and "青竹" not in str(messages)
             return "我不清楚。"
         data = json.loads(messages[-1]["content"])
-        note, = data["references"]
+        note, = (ref for ref in data["references"] if ref["kind"].startswith("相处背景"))
         assert ("开场后" in note["kind"]) == (not before_fork)
         assert "小兰" in note["content"] and "小兰" not in data["branch_hypothesis"]
         return '["不明"]'
