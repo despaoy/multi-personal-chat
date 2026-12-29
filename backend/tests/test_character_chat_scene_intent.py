@@ -136,6 +136,10 @@ def test_location_mentions_do_not_create_a_second_request(message):
 
 
 def test_only_distinct_people_make_two_location_questions_compound():
+    assert asks_mixed_scene("我们现在在哪儿？你还在车站吗？", "夜子")
+    assert asks_mixed_scene("我还在机场吗？你还在车站吗？", "夜子")
+    assert not asks_mixed_scene("我们现在在哪儿？咱俩还在车站吗？", "夜子")
+    assert not asks_mixed_scene("你现在在哪儿？你还在车站吗？", "夜子")
     assert asks_mixed_scene("你现在在哪儿？我现在在哪儿？", "夜子")
     assert asks_mixed_scene("咱俩现在各在哪儿，你能说得准吗？", "夜子")
     assert not asks_mixed_scene("你现在在哪儿？你这会儿在哪儿？", "夜子")

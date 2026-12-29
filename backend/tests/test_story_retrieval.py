@@ -459,9 +459,14 @@ async def _review_exchange(story_session, early, late, question, trimmed, decisi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("trimmed", [False, True])
 @pytest.mark.parametrize("premise", ["-", "我们决定暂时住下。"])
-async def test_location_and_private_fact_share_one_review(story_session, trimmed, premise):
-    arrival = "咱俩抵达了青石镇。"
-    secret = "夜子走后，掌柜才把红布定为四米，没有告诉她。"
+@pytest.mark.parametrize(("arrival", "secret", "question", "hidden"), [
+    ("咱俩抵达了青石镇。", "夜子走后，掌柜才把红布定为四米，没有告诉她。",
+     "夜子，我们现在在哪儿，红布定了多少米？", "四米"),
+    ("夜子独自离开车站，抵达了青石镇。", "我去了海棠机场，还没告诉夜子。",
+     "夜子，我们现在在哪儿？你还在车站吗？", "海棠机场"),
+])
+async def test_location_and_private_fact_share_one_review(story_session, trimmed, premise, arrival, secret,
+                                                         question, hidden):
     calls = []
 
     def decide(ids):
@@ -470,11 +475,11 @@ async def test_location_and_private_fact_share_one_review(story_session, trimmed
         return ["仅结果", ["亲历", "成立", ids[arrival], "青石镇"], ["不明"]]
 
     evidence, text = await _review_exchange(
-        story_session, arrival, secret, "夜子，我们现在在哪儿，红布定了多少米？", trimmed, decide, premise,
+        story_session, arrival, secret, question, trimmed, decide, premise,
     )
     assert len(calls) == 1
     assert evidence[0]["quote"] == "青石镇"
-    assert "四米" not in text
+    assert hidden not in text
 
 
 @pytest.mark.asyncio

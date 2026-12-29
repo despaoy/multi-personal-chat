@@ -46,7 +46,7 @@ _CURRENT_LOCATION = re.compile(
     r"|(?P<venue>[\u3400-\u9fff]{1,10})(?:什么位置|哪个位置|哪一头|哪里|哪儿)[呢啊呀]*)"
 )
 _LANDMARK = re.compile(r"(?:[你我]身?)?(?:附近|旁边|周围)有什么(?:地标|好认的|显眼的)")
-_STILL_AT = re.compile(rf"(?:[你我]|{_GROUP})(?:是不是)?还在(.+)")
+_STILL_AT = re.compile(rf"(?:(?P<person>[你我])|{_GROUP})(?:是不是)?还在(?P<place>.+)")
 _FIND_PERSON = re.compile(
     r"(?:找|接|见)(?:到|着)?(?:现在的)?你(?:们|俩)?(?=$|最方便|的地点|[呢呀啊])"
     r"|[跟和]你(?:碰|会|汇)|到你(?:跟前|手上)"
@@ -90,15 +90,15 @@ def _within_venue(text):
     return all(tag.startswith(("n", "l")) for _, tag in cut(text.removesuffix("的"), HMM=False))
 
 
-def _checks_location(clause, question):
+def _location_check(clause, question):
     """A proposed location can be wrong. Distinguish 还在车站吗 from 还在等车吗."""
     match = _STILL_AT.fullmatch(clause)
     if not match or not question.endswith(("?", "？", "吗", "吧", "呢")):
-        return False
+        return None
     from jieba.posseg import cut
 
-    word, tag = next(cut(match[1], HMM=False))
-    return word == "家" or tag.startswith(("n", "s"))
+    word, tag = next(cut(match["place"], HMM=False))
+    return match if word == "家" or tag.startswith(("n", "s")) else None
 
 
 def _seeks_person(clause):
@@ -155,7 +155,9 @@ def asks_mixed_scene(message, character):
             not current["venue"] or _within_venue(current["venue"])
         ):
             subjects.add(current["person"])
-        elif _LANDMARK.match(clause) or _checks_location(clause, part.rstrip()) or _seeks_person(clause):
+        elif check := _location_check(clause, part.rstrip()):
+            subjects.add(check["person"])
+        elif _LANDMARK.match(clause) or _seeks_person(clause):
             implicit_location = True
         elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause)):
             other = True
