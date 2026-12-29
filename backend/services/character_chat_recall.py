@@ -155,6 +155,11 @@ def trimmed_dialogue_quotes(question, dialogue_turns, available, omitted_primary
     return selected
 
 
+def _single_topics(query, prefix):
+    # A classifier can absorb the noun during segmentation, e.g. 哪 / 本书.
+    return set(re.findall(rf"(?:{prefix})([\u4e00-\u9fff])[呢呀啊吗]?(?=[？?。！!\s]|$)", query)) - set("呢呀啊吗")
+
+
 def recall_terms(query, earliest):
     from knowledge.retrieval_core.tokenization import segment
 
@@ -164,10 +169,7 @@ def recall_terms(query, earliest):
     }
     if earliest:
         terms -= {"的是", "说过", "提到", "那时", "当时"}
-        # A queried object can be a single character, e.g. “什么杯”.
-        for topic in re.findall(r"(?:什么|哪种|哪个)([\u4e00-\u9fff])[呢呀啊吗]?(?=[？?。！!\s]|$)", query):
-            if topic not in "呢呀啊吗":
-                terms.add(topic)
+        terms.update(_single_topics(query, "什么|哪种|哪个"))
     return terms
 
 
@@ -356,6 +358,8 @@ def _spoken_question(outside):
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
                      perspective=False, mixed_scene=False):
     """Fuse word matches and character bigrams on the active, recallable story path."""
+    from knowledge.retrieval_core.tokenization import segment
+
     if not (primary or folded):
         return []
     try:
@@ -368,6 +372,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     ):
         return []
     terms = recall_terms(question, None)
+    topics = _single_topics(outside, r"什么|哪(?!里|儿)[\u4e00-\u9fff]") if mixed_scene else set()
     if not terms and not semantic:
         return []
 
@@ -376,7 +381,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
 
     query = grams(question)
     event = _story_event_filter(question, terms)
-    needles = terms | query
+    needles = terms | query | topics
     extra = {}
     rows = []
     omitted = {}
@@ -405,6 +410,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     continue
                 text = line.casefold()
                 words = sum(len(t) for t in terms if t in text)
+                if topics and not topics.isdisjoint(text):
+                    # “纸杯” should not outrank the actual answer to “哪种纸”.
+                    words += len(topics.intersection(segment(text)))
                 overlap = len(query & grams(text))
                 location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
                 if words or overlap >= 2:

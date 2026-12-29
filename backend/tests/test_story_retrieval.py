@@ -601,6 +601,13 @@ async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, 
     earlier = "咱俩从旧码头出发去买红布。"
     actions = [action.format(color) for color in "红黄蓝绿紫橙黑白粉灰金银青棕靛翠"]
     lines = [earlier, "不要记住这件事。", arrival, secret, *actions, *(f"我检查了第{i}批红布样品。" for i in range(36))]
+    pool, result = await _mixed_review(session, lines, question)
+    assert arrival in pool and secret in pool
+    assert earlier not in pool
+    assert "四米" not in str(result.plan.messages)
+
+
+async def _mixed_review(session, lines, question):
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(lines)]
     request = prepare_request(session, turns, question, complete_path=True)
@@ -614,9 +621,19 @@ async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, 
 
     result = await generate_character_response(request, generate)
     assert len(pool) <= 16
-    assert arrival in pool and secret in pool
-    assert earlier not in pool
-    assert "四米" not in str(result.plan.messages)
+    return pool, result
+
+
+@pytest.mark.asyncio
+async def test_mixed_scene_keeps_single_noun_among_compound_words(story_session):
+    _, session = story_session
+    lines = ["老师通知夜子，纸改用生宣。", "夜子这会儿在文具店门口。", "助教私下又把纸换成了熟宣，还没跟夜子说。"]
+    lines.extend(f"夜子拿起{item}，{action}。"
+                 for item in ("纸杯", "明信片", "装饰画", "旧地图", "卡片", "信封")
+                 for action in ("记下编号", "反复检查", "对照日期", "轻声念着", "想了一会儿", "看了好一阵"))
+    pool, result = await _mixed_review(session, lines, "夜子，你现在在哪儿？今天练字得买哪种纸？")
+    assert set(lines[:2]).issubset(pool)
+    assert "熟宣" not in str(result.plan.messages)
 
 
 @pytest.mark.asyncio
