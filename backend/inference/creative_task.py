@@ -54,22 +54,19 @@ class CreativeTask:
         return _HISTORY_LABELS.get(self.kind, label) + message
 
     @staticmethod
-    def single_report(evidence):
-        return len(evidence) == 1 and evidence[0]["知情范围"] == "全部" and "传话人" in evidence[0]
-
-    @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         delivery = ("问到谁先或最后通知时，按获知顺序从小到大比较，明确说出对应的人。晚收到的消息可能更早发出。"
                     if any("获知顺序" in item for item in evidence) else "")
-        uncertain = "没把握的那一项，用自己的口吻说“我不清楚”。别推断事情有没有结果，也不用解释原因。"
+        uncertain = "没把握的那一项"
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
-            uncertain = f"还要回应未知的第{positions}项。说清谁的什么情况不清楚，别用第几问代称。"
+            uncertain = f"未知的第{positions}项要点明对象，别用第几问代称"
+        uncertain += "，只说不清楚，不解释原因，也不推断谁没说过什么。"
         if scope == "沿革":
             current = "问到现状时，按最后一次有效变更给出具体值。若通知和现状一致，直接说明。"
             if "未知项" in evidence[0]:
-                current = "不拿旧值代答现状，不解释为何不知情。" + uncertain
+                current = "不拿旧值代答现状。" + uncertain
             return (
                 "\n按原文先后核对已知项，结合原值和变更算出结果，明确照旧的沿用原值。"
                 "用自己的口吻只说结果，算出的数值别说成原文写的。" + current
@@ -83,7 +80,6 @@ class CreativeTask:
                 "只有对方问到且条件充分时才给出推断。"
             )
             if scope == "部分":
-                reply += "对方猜我在做什么时，直接说摘录里的实际动作。"
                 reply += uncertain
             return reply + delivery
         if scope == "部分":
@@ -92,8 +88,6 @@ class CreativeTask:
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:
             return "\n用一句自然的台词答完所问结果，到此为止。"
-        if CreativeTask.single_report(evidence):
-            return "\n用自己的口吻简短回答所问的事实和来源，没交代的细节留白。"
         return ""
 
     def instructions(self, *, perspective=False):
@@ -112,7 +106,8 @@ class CreativeTask:
                 f"\n{_PLAYER_VOICE}回答时换回角色视角，‘我’指角色，‘你’指玩家。称呼玩家时沿用已约定的称呼。"
                 "只说台词。让性格体现在措辞里，别靠补写经历来表现。"
                 "按 dialogue_evidence 中的事实状态回答事情本身。否定就明确说没发生，未知只表示无法确认，别顺着问法猜。"
-                "获知方式说明消息来源，谁做了什么以各条原话为准。只在问到时讲自己的经历或消息来源。"
+                "按摘录说清谁做了什么，问到经历或消息来源才讲。"
+                "转述用自己的话说。问到原话时，只有摘录明确记录了该人的直接引语才逐字引用，否则说明只知大意。"
             )
         mode = _CREATIVE_MODES[self.mode]
         if self.kind == "author":
