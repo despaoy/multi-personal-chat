@@ -1135,6 +1135,53 @@ def test_two_deliveries_of_one_correction_keep_their_own_sources():
         _selected(["含来源", first, later, ["目睹", "成立", 4, "北门"]], lines, "夜子")
 
 
+def test_direct_reports_keep_arrival_order_without_limiting_the_number_of_answers():
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "阿岚当面告诉夜子周四排练。"}, {"quote": "小满短信通知夜子周六排练。"}]
+    facts = ["含来源", ["转述", "成立", [2, 2], "周六", "小满", "短信"],
+             ["转述", "成立", [1, 1], "周四", "阿岚", "当面"]]
+    evidence = _selected(facts, lines, "夜子")
+    assert [(e["提问顺序"], e["获知顺序"]) for e in evidence] == [(2, 1), (1, 2)]
+    prompt = CreativeTask.answer_boundary(evidence)
+    assert "获知顺序" in prompt and "2项结果" not in prompt
+    with pytest.raises(ValueError):
+        _selected([*facts, "小满"], lines, "夜子")
+
+
+def test_explicit_relay_ids_bind_each_excerpt_to_its_own_source():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": text} for text in (
+        "甲班也在周四。", "导演托阿岚通知夜子周四排练，私下另定换角。",
+        "小满发短信告诉夜子周六排练。", "阿岚打电话把导演交代的日期告诉夜子。",
+    )]
+    report = ["转述", "成立", [2, 4], "周四排练", "阿岚", "打电话"]
+    direct = ["转述", "成立", [3, 3], "周六", "小满", "短信"]
+    evidence = _selected(["含来源", report, direct], lines, "夜子")
+    assert [(e["quote"], e["传话人"], e["获知顺序"]) for e in evidence] == [
+        ("周四排练", "阿岚", 2), ("周六", "小满", 1),
+    ]
+    assert "换角" not in str(evidence) and "甲班" not in str(evidence)
+    for ids in ([True, 4], [2], [2, 4, 1], [2, 0], [2, 5], [3, 4], [2, 3]):
+        with pytest.raises(ValueError):
+            _selected(["含来源", ["转述", "成立", ids, *report[3:]]], lines, "夜子")
+    with pytest.raises(ValueError, match="unique relay fact"):
+        _selected(["含来源", [*report[:3], "周四", *report[4:]]], lines, "夜子")
+    for invalid in (report[:-1], ["目睹", *report[1:]], [*report[:-1], "短信"]):
+        with pytest.raises(ValueError):
+            _selected(["含来源", invalid], lines, "夜子")
+    with pytest.raises(ValueError, match="Too many story sources"):
+        _selected(["含来源", report, direct, ["目睹", "成立", 1, "甲班"]], lines, "夜子")
+    reverse = ["转述", "成立", [2, 1], *report[3:]]
+    with pytest.raises(ValueError):
+        _selected(["含来源", reverse], [lines[3], lines[1]], "夜子")
+    adjacent = [lines[3], {"quote": "周四排练。", "同条上句": 1}]
+    item, = _selected(["仅结果", reverse], adjacent, "夜子")
+    assert item["quote"] == "周四排练" and "传话人" not in item
+
+
 def test_relay_sources_share_the_original_quote_limit():
     from services.character_chat_selection import _selected
 

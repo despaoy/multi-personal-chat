@@ -25,10 +25,11 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，最多 {MAX_RECOVERED_QUOTES} 条事实。
 逐项按角色的认知回答。问记忆、收到的安排或接下来怎么做，选本人最后获悉的内容，保留通知或亲历依据。未传达的改动不改变本人认知。明确核实客观现状、最终结果时，若本人不知道真实结果就填["不明"]。不透露未获悉的变更。
-能直接摘出结果时按提问顺序找答案。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。每问一项 [方式,状态,编号,答案原文]，未知填 ["不明"]。方式选“亲历”“目睹”“转述”。按事件本身选“成立”或“否定”。需要比较时摘出已知条件，状态标记条件本身，留给角色判断结论。保留对象、条件和否定，必须逐字摘自该编号 quote。
-转述用本人收到消息的编号，另附送达句中的传话人和传递方式原词。如「她说周五出发」摘“她”“说”，保留代词，不补姓名或推测渠道。送达句未复述内容时，只把答案从更早的唯一原文摘出。
+只摘证据，不作答。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。按提问顺序每个独立事实一条数组，未知填 ["不明"]。比较题只摘各项依据，不另列结论。状态按事件本身选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
+亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
+别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从内容句摘所问的值，从送达句摘传话人和方式。若只提话题，沿同一委托找回内容句，无法确认对应关系填不明。直接告知用同一编号两次。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
-例：1「老师托班长传话说集合在北门」2「班长用电话把地点告诉小安」。问地点和谁通知的，输出 ["含来源",["转述","成立",2,"北门","班长","电话"]]。
+例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
 
 _TIMELINE = """
@@ -276,6 +277,12 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         if not isinstance(fact, list) or len(fact) not in (3, 4, 5, 6):
             raise ValueError("Invalid story fact")
         method, status, i, *excerpt = fact
+        expected = None
+        if isinstance(i, list):
+            if (method != "转述" or len(excerpt) != 3 or len(i) != 2
+                    or any(type(n) is not int or not 1 <= n <= len(candidates) for n in i)):
+                raise ValueError("Invalid relay sources")
+            expected, i = tuple(i), max(i)
         if status not in ("成立", "否定", "不明"):
             raise ValueError("Invalid fact status")
         if method not in ("亲历", "目睹", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
@@ -293,6 +300,8 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
                 raise ValueError("Invalid story relay")
             relay = dict(zip(("传话人", "传递方式"), excerpt[1:], strict=False))
             i, delivery = _relay_sources(candidates, i, span, relay)
+            if expected and expected != (i, delivery):
+                raise ValueError("Relay references do not match the verified sources")
             if len(excerpt) == 3:
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
             received = candidates[delivery - 1].get("阶段")
@@ -355,7 +364,7 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
     # Only rank visible deliveries. A message composed first can arrive last.
-    if not results_only and any(origin != delivery for origin, _, _, delivery in verified):
+    if not results_only:
         notices = [key for key in verified if key[2] == "转述"]
         received = sorted({key[3] for key in notices})
         if len(received) > 1:
