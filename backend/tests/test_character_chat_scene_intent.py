@@ -46,6 +46,11 @@ def test_destination_needs_another_question_and_current_perspective(location):
     "夜子你现在在哪呢？",
     "你现在在哪儿浇水？",
     "你这会儿在哪里整理资料？",
+    "你现在具体在哪儿？",
+    "你现在坐在图书馆的哪个位置？",
+    "你现在搬哪儿去了？",
+    "你附近有什么地标让我好停车？",
+    "旁边有什么好认的东西？",
     "你这会儿人在哪呀夜子，",
     "跟我说说咱们现在在哪儿呗。",
     "你知道我们现在在什么地方吗？",
@@ -73,6 +78,9 @@ def test_combined_location_requests(message):
     "你现在的位置，天气怎么样？",
     "你昨天在哪儿浇水？花束要扎几束？",
     "你在哪里遇见他？花束要扎几束？",
+    "你现在在考虑明天去哪里？今晚几点出发？",
+    "你现在在哪儿？旁边有什么好认的东西？",
+    "楼下商店附近有什么地标？门票多少钱？",
     "小满问我你现在在哪儿，我说我也不知道。",
 ])
 def test_location_mentions_do_not_create_a_second_request(message):
