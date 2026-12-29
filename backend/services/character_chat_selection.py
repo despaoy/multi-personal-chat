@@ -55,11 +55,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
         query, *documents = get_default_embedding_provider().embed_texts([question, *(q["quote"] for _, q in hits)])
         scores = [doc @ query for doc in documents]
         order = sorted(range(len(hits)), key=lambda i: -scores[i])
-        # Weak neighbors need model review. Never inject them directly in a small history.
-        if len(order) <= MAX_RECOVERED_QUOTES:
-            order = [i for i in order if i < direct or scores[i] >= 0.45]
-        elif scores[order[0]] - scores[order[1]] > 0.15 and scores[order[0]] >= 0.45:
-            order = [i for i in order if i < direct or i == order[0]]
+        small = len(order) <= MAX_RECOVERED_QUOTES
+        if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
+            if roleplay and direct:
+                # A strong match can cover only one fact. Let the reader check the other leaders too.
+                leaders = {i for i in order[:MAX_RECOVERED_QUOTES] if scores[i] > 0}
+            elif small:
+                leaders = {i for i in order if scores[i] >= 0.45}
+            else:
+                leaders = {order[0]}
+            order = [i for i in order if i < direct or i in leaders]
         protected = limit // 2
         if len(hits) > limit and direct > protected:
             # Keep both leaders and all vector-only slots. Rank the remaining

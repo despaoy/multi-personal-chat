@@ -169,6 +169,27 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
 
+@pytest.mark.parametrize("noise", [[], ["桌上有一支笔。"]])
+def test_roleplay_keeps_weaker_update_for_review_after_strong_match(monkeypatch, noise):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    lines = ["船票八元。", "只收现钱。", "掌柜私下把过河的费用涨到了十二元。", *noise]
+    hits = [(dict(position=i, sequence=0, semantic_only=i > 0), dict(role="user", quote=line))
+            for i, line in enumerate(lines)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1], [0.8], [0.4], [0.3], [0.1]][:len(texts)])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    question = "一张船票多少钱，能赊账吗？"
+    assert [q["quote"] for q in _shortlist(question, hits, True, roleplay=True)] == lines[:3]
+    assert [q["quote"] for q in _shortlist(question, hits, True)] == lines[:1]
+
+
 def test_common_name_does_not_hide_short_subjects_in_a_price_change():
     from services.character_chat_recall import story_candidates
 
