@@ -522,12 +522,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if (location["position"], item["role"], item["quote"]) in hints:
                 disclosures.append(i)
         if len(disclosures) > MAX_RECOVERED_QUOTES:
-            # Preserve the initial account and the latest update alongside the best lexical match.
+            # Preserve both endpoints, then prefer a distinct intervening account over a repeat.
             def chronology(i):
                 return story_position(rows[i])
 
             ends = min(disclosures, key=chronology), max(disclosures, key=chronology)
-            disclosures = list(dict.fromkeys([*ends, *disclosures]))[:MAX_RECOVERED_QUOTES]
+            wording = {rows[i][1]["quote"] for i in ends}
+            changes = (i for i in disclosures if rows[i][1]["quote"] not in wording)
+            disclosures = list(dict.fromkeys([*ends, *changes, *disclosures]))[:MAX_RECOVERED_QUOTES]
         if not set(disclosures).issubset(ranked[:protected]):
             prefix = min(direct, protected - len(disclosures))
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *ranked]))
