@@ -686,6 +686,28 @@ async def test_namesake_identity_disambiguates_without_becoming_a_citable_source
     assert seen == [None, "船长", "琴师", "琴师"]
 
 
+def test_equivalent_names_are_ambiguous_without_changing_fork_text(story_session):
+    from services.character_chat import _historical_identity
+    from services.character_chat_summary import knowledge_cast
+
+    repo, _ = story_session
+    actor = repo.characters.create("1", CharacterSettings(name="ルガ", persona="旅人", greeting="早。"))
+    card = dict(id="captain", kind="character", title="ルカ\u3099", content="船长", enabled=True,
+                locked=False, track_knowledge=True)
+    config = dict(mode="roleplay", sources="explicit", temperature=0.8, settings=[card])
+    parent = repo.create("1", actor["id"], "航行", creative=config)
+    assert not knowledge_cast(parent["state"], "ルガ")
+    assert list(knowledge_cast(parent["state"], "ルカ")) == [card["title"]]
+    quote = f"船长{card['title']}看到蓝旗。"
+    turn = repo.commit_turn(parent, "first", quote, "嗯。", "test")
+    child = repo.create("1", actor["id"], "到岸", source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=turn["id"])
+    assert child["baseline"]["history"][0]["message"] == quote
+    for session in (parent, child):
+        snapshot, turns = repo.snapshot("1", session["id"])
+        assert _historical_identity(snapshot, turns, repo.story_start_states, [(0, "user", quote)]) == ("旅人", [1])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fork", [False, True])
 @pytest.mark.parametrize("blocked", [False, True])

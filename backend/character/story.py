@@ -1,9 +1,17 @@
 """Story evidence and identity rules shared by snapshots and model requests."""
 
+from unicodedata import normalize
+
+
+def name_key(text):
+    """Compare canonically equivalent names without rewriting stored evidence."""
+    return normalize("NFC", text.strip().casefold())
+
 
 def has_actor_card(settings, name):
+    key = name_key(name)
     return any(card["enabled"] and card["kind"] == "character"
-               and card["title"].strip().casefold() == name.strip().casefold() for card in settings)
+               and name_key(card["title"]) == key for card in settings)
 
 
 def plot_line(turn, role):

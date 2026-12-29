@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
-from character.story import has_actor_card, plot_line
+from character.story import has_actor_card, name_key, plot_line
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
@@ -86,11 +86,11 @@ def knowledge_cast(state, character_name):
     if not ids:
         return {}
     cards = [item for item in state["creative"]["settings"] if item["kind"] == "character" and item["enabled"]]
-    names = Counter(item["title"].strip().casefold() for item in cards)
-    names[character_name.strip().casefold()] += 1
+    names = Counter(name_key(item["title"]) for item in cards)
+    names[name_key(character_name)] += 1
     return {
         item["title"]: ids[item["id"]] for item in cards
-        if item.get("track_knowledge") and ids.get(item["id"]) and names[item["title"].strip().casefold()] == 1
+        if item.get("track_knowledge") and ids.get(item["id"]) and names[name_key(item["title"])] == 1
         and memory_write_allowed(item["title"])
     }
 

@@ -16,7 +16,7 @@ from character.decision_policy import relationship_stage_guidance
 from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
 from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
-from character.story import has_actor_card, plot_line
+from character.story import has_actor_card, name_key, plot_line
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
@@ -249,7 +249,7 @@ _SETTING_LABELS = {
 def _historical_identity(session, turns, start_states, sources, *, cache=None):
     """Resolve namesakes only for shortlisted lines, without exposing retired card text."""
     settings = session["character"]["settings"]
-    name = settings["name"].strip().casefold()
+    name = name_key(settings["name"])
     history = session["baseline"]["history"]
     local = {}
     if cache is None:
@@ -257,7 +257,7 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None):
     origins = {}
     namesakes = []
     for index, (position, role, quote) in enumerate(sources, 1):
-        if name not in quote.casefold():
+        if name not in name_key(quote):
             continue
         if position < len(history):
             source = history[position]

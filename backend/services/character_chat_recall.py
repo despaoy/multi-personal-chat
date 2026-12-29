@@ -8,7 +8,7 @@ from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
-from character.story import plot_line
+from character.story import name_key, plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 STORY_QUOTE_CHARS = 140
@@ -677,12 +677,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         # A repeated sentence can introduce a different message or follow a different sender.
         if perspective:
             adjacent = {story_position(row) for row in rows}
-        name = actor.strip().casefold() if actor else None
+        name = name_key(actor) if actor else None
         repeats_by_actor = {}
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
-            if name and name in item["quote"].casefold():
+            mentions_actor = name and name in name_key(item["quote"])
+            if mentions_actor:
                 source = omitted[location["position"]]
                 key += (item["role"] in source.get("namesake_roles", ()),)
             context = neighbors.get(story_position(rows[i]))
@@ -691,7 +692,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
                 if perspective and context in contexts:
                     latest = contexts[context]
-                    if name and latest in distinct[:MAX_RECOVERED_QUOTES] and name in item["quote"].casefold():
+                    if mentions_actor and latest in distinct[:MAX_RECOVERED_QUOTES]:
                         group = repeats_by_actor.setdefault(latest, [latest])
                         if len(group) < STORY_READER_LIMIT * MAX_RECOVERED_QUOTES:
                             group.append(i)
