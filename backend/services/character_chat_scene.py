@@ -61,7 +61,7 @@ _VISIT_ROUTE = re.compile(
     r"|定位\w{0,6}发我\w*|在哪(?:个门|儿|里|边)等你)[啊呀呢]*[？?]?"
 )
 _VENUE_QUESTION = re.compile(
-    rf"你(?:{_NOW})?(?:[坐站守住停]?在|靠近)"
+    rf"(?:你(?:{_NOW})?|{_PRESENT})(?:[坐站守住停]?在|靠近)"
     rf"(?:{_VENUE_POINT}|(?P<venue>[\u3400-\u9fff]{{1,10}}?)(?:{_VENUE_POINT}|什么地方|哪儿|哪里))"
 )
 _STAY = r"(?:落脚|借宿|借?住)"
@@ -116,7 +116,13 @@ def _seeks_person(clause):
     if _FIND_PERSON.search(clause) and _DIRECTIONS.search(clause):
         return True
     match = _VENUE_QUESTION.match(clause)
-    return bool(match and (not match["venue"] or _within_venue(match["venue"])))
+    if not match:
+        return False
+    # Exclude completed actions such as 在哪家店买的 while keeping 哪一层了.
+    tail = clause[match.end():]
+    if len(tail) > 1 and tail.endswith(("的", "了")):
+        return False
+    return not match["venue"] or _within_venue(match["venue"])
 
 
 def _visit_route(sentence, character):
