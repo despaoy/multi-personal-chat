@@ -1063,11 +1063,15 @@ test('creative ending changes confirm only manual records anchored to this turn 
     session.state.relationship.source_turn_id = 'earlier';
     session.state.memories = session.state.memories.slice(1);
     await click(renderer, '刷新会话');
+    await change(field('memory-content'), '约在桥头');
+    await change(field('relationship-summary'), '一起看过月亮');
     await click(renderer, '编辑回复');
     await change(field('creative-reply'), '满月。');
     await submit('保存回复');
     assert.equal(prompts.length, 5);
     assert.equal(writes[1].reply, '满月。');
+    assert.equal(field('memory-content').props.value, '约在桥头');
+    assert.equal(field('relationship-summary').props.value, '一起看过月亮');
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;
@@ -1114,6 +1118,7 @@ for (const action of ['retract', 'correct', 'unchanged']) test(`memory correctio
     const form = renderer.root.findAllByType('form').find(node => text(node).includes('保存记忆'));
     await act(async () => form.props.onSubmit({ preventDefault() {} }));
     assert.deepEqual(writes, action === 'unchanged' ? [['room', 6, '八点会面', 'meeting', undefined]] : []);
+    if (action === 'unchanged') assert.equal(editor().props.value, '');
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;
@@ -2050,6 +2055,52 @@ test('a delayed chat link cannot replace the session selected while it loads', a
     globalThis.window.confirm = message => { assert.match(message, /消息草稿/); return true; };
     await change(renderer.root.findByProps({ id: 'chat-character' }), 'other');
     assert.equal(title().props.value, '新的相遇');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
+for (const concurrent of ['九点', '八点', '七点']) test(`relationship draft reconciles a concurrent summary of ${concurrent}`, async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '车站', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { memories: [], relationship: {
+      stage: 'familiar', summary: '七点', dimensions: { tone: 'restrained' } },
+      creative: { mode: 'roleplay', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const newer = { ...session, revision: 6, state: { ...session.state, relationship: {
+    stage: 'close', summary: concurrent, dimensions: { tone: 'restrained', initiative: 'wait' } } } };
+  let changed = false;
+  const writes = [];
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session: changed ? newer : session, turns: [],
+      creative_summary: { status: 'ready', pending_turns: 1 } }),
+    summarizeCreativeChat: async () => { changed = true; return newer; },
+    updateChatRelationship: async (...args) => { writes.push(args); throw new Error('断线'); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const field = id => renderer.root.findByProps({ id: 'relationship-' + id });
+    const submit = () => act(async () => renderer.root.findAllByType('form')
+      .find(node => text(node).includes('保存关系记录')).props.onSubmit({ preventDefault() {} }));
+    await change(field('summary'), '八点');
+    await change(field('tone'), '');
+    await click(renderer, '整理剧情');
+    assert.equal(field('stage').props.value, 'close');
+    assert.equal(field('summary').props.value, '八点');
+    if (concurrent === '九点') {
+      assert.equal(button(renderer, '保存关系记录').props.disabled, true);
+      await submit();
+      assert.deepEqual(writes, []);
+      await click(renderer, '冲突项使用最新值');
+      assert.equal(field('summary').props.value, '九点');
+    }
+    await submit();
+    assert.deepEqual(writes, [['room', 6, 'close', concurrent === '九点' ? '九点' : '八点', { tone: null, initiative: 'wait' }]]);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;

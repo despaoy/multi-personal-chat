@@ -19,6 +19,7 @@ import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/compo
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
 import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
+import { useRelationshipDraft } from '@/hooks/useRelationshipDraft';
 import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat, SendCharacterChatMessage } from '@/lib/api-contracts';
 import { createClientId } from '@/lib/client-id';
 import type { CharacterChatSession, CharacterChatSummary, CharacterLibraryRecord, ContinuationPreview, CharacterSharedMemory, CreativeConfig } from '@/lib/api-contracts';
@@ -131,19 +132,14 @@ function ChatWorkspace() {
   const memoryPanel = useRef<HTMLDetailsElement>(null);
   const memoryInput = useRef<HTMLTextAreaElement>(null);
   const messageInput = useRef<HTMLTextAreaElement>(null);
-  // Polling may advance the relationship while the user edits a different field.
-  const [stageDraft, setStageDraft] = useState<CharacterChatSession['state']['relationship']['stage']>();
-  const [summaryDraft, setSummaryDraft] = useState<string>();
-  const [dimensionDraft, setDimensionDraft] = useState<CharacterChatRelationshipDimensions>({});
   const session = snapshot?.session;
   const staleSettings = creativeDraft && creativeDraft.revision !== session?.revision;
   const canSaveSettings = !working && !staleSettings && creativeDraft && completeSettings(creativeDraft.config);
   const turnMemories = useMemo(() => memoriesByTurn(session), [session]);
   const selectedMemories = memoryTurn ? turnMemories.get(memoryTurn) : undefined;
   const relationship = session?.state.relationship;
-  const relationshipStage = stageDraft ?? relationship?.stage ?? 'stranger';
-  const relationshipSummary = summaryDraft ?? relationship?.summary ?? '';
-  const relationshipDimensions = { ...relationship?.dimensions, ...dimensionDraft };
+  const { stage: relationshipStage, summary: relationshipSummary, dimensions: relationshipDimensions,
+    change: changeRelationship, reset: resetRelationshipDraft, conflicts, resolve } = useRelationshipDraft(relationship);
   const editingMemory = memoryEditing ? session?.state.memories.find(item =>
     item.id === memoryEditing.id && item.content === memoryEditing.content) : undefined;
   const staleMemory = !!memoryEditing && !editingMemory;
@@ -272,12 +268,6 @@ function ChatWorkspace() {
     setSessionOffset(response.sessions.length); setMoreSessions(response.sessions.length === 100);
   }, []);
 
-  const resetRelationshipDraft = useCallback(() => {
-    setStageDraft(undefined);
-    setSummaryDraft(undefined);
-    setDimensionDraft({});
-  }, []);
-
   const open = useCallback(async (id: string, { expectedCharacter, signal, previous }: {
     expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
@@ -292,11 +282,13 @@ function ChatWorkspace() {
     if (expectedCharacter && response.session.character_id !== expectedCharacter) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
     reconcileDraft(response);
+    if (activeChat.current?.sessionId !== id) {
+      resetRelationshipDraft();
+      setMemoryDraft('');
+      setMemoryEditing(undefined);
+    }
     applySnapshot(response);
-    resetRelationshipDraft();
     setSourceExcerpt(undefined);
-    setMemoryDraft('');
-    setMemoryEditing(undefined);
     const pending = pendingCreation.current?.request;
     if (!pending?.source_turn_id || pending.source_session_id !== id || !hasTurn(response, pending.source_turn_id)) {
       resetCreation();
@@ -607,7 +599,6 @@ function ChatWorkspace() {
       ...snapshot, enrichment_pending: false, enrichment_retryable: false,
       session: { ...session, revision: saved.revision, state: { ...saved.state, memories: session.state.memories } },
     });
-    resetRelationshipDraft();
     try {
       await open(session.id);
       await refreshSessions(characterId);
@@ -616,7 +607,9 @@ function ChatWorkspace() {
     }
   }
 
-  const saveMemory = useCallback(async (session: CharacterChatSession, content: string, memoryId?: string, replaceIds?: string[]) => {
+  const saveMemory = useCallback(async (session: CharacterChatSession, content: string, {
+    memoryId, replaceIds, fromEditor,
+  }: { memoryId?: string; replaceIds?: string[]; fromEditor?: boolean }) => {
     const save = (ids?: string[]) => api.saveCharacterChatMemory(session.id, session.revision, content, memoryId, ids);
     if (!replaceIds?.length) {
       try {
@@ -634,6 +627,10 @@ function ChatWorkspace() {
       if (previous.length !== replaceIds.length) throw new Error('记忆已变化，请刷新会话后重新核对。');
       if (!window.confirm(`确认「${content}」并替换以下习惯？\n\n${previous.map(item => item.content).join('\n')}`)) return;
       await save(replaceIds);
+    }
+    if (fromEditor) {
+      setMemoryDraft('');
+      setMemoryEditing(undefined);
     }
     if (!memoryId) setMemoryTurn(undefined);
     await refreshAfterChange(session.id, '记忆已更新', { sharesMayChange: Boolean(memoryId || replaceIds?.length) });
@@ -669,7 +666,7 @@ function ChatWorkspace() {
           ? `将保存以下整条内容。只想保留其中一件事，请取消后选择“纠正”。\n\n${content}\n\n`
           : '';
         if (!memory.replace_ids?.length && !window.confirm(prompt + '确认这条记忆？同一事项的旧记忆会由本条替换。')) return;
-        void run(() => saveMemory(session, content, memory.id, memory.replace_ids));
+        void run(() => saveMemory(session, content, { memoryId: memory.id, replaceIds: memory.replace_ids }));
       }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
         setMemoryEditing({ id: memory.id, content: memory.content });
@@ -1063,19 +1060,23 @@ function ChatWorkspace() {
               })}>{accept ? '接受建议' : '保留原关系'}</Button>)}</div>
             </div>}
             <p className="my-3 text-sm text-muted-foreground">记录目前的相处状态与共同经历。调整绑定当前对话位置，撤回到此前会恢复当时的关系；已有分支保持独立。人物仍保有自己的立场。</p>
-            <form className="space-y-2" onSubmit={event => { event.preventDefault(); void run(async () => {
-              const saved = await api.updateChatRelationship(session.id, session.revision, relationshipStage, relationshipSummary, relationshipDimensions);
-              await refreshSettings(saved);
-            }); }}>
+            <form className="space-y-2" onSubmit={event => {
+              event.preventDefault();
+              if (conflicts.length) return;
+              void run(async () => {
+                const saved = await api.updateChatRelationship(session.id, session.revision, relationshipStage, relationshipSummary, relationshipDimensions);
+                resetRelationshipDraft();
+                await refreshSettings(saved);
+              });
+            }}>
               <Label htmlFor="relationship-stage">熟悉程度</Label>
-              <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => setStageDraft(event.target.value as typeof relationshipStage)}>
+              <select id="relationship-stage" className="w-full rounded-md border bg-background p-2" disabled={busy} value={relationshipStage} onChange={event => changeRelationship('stage', event.target.value as typeof relationshipStage)}>
                 {Object.entries(relationshipStages).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <Label htmlFor="relationship-tone">交流语气</Label>
               <select id="relationship-tone" className="w-full rounded-md border bg-background p-2" disabled={busy}
                 value={relationshipDimensions.tone ?? ''} onChange={event => {
-                  const tone = (event.target.value || null) as CharacterChatRelationshipDimensions['tone'];
-                  setDimensionDraft(previous => ({ ...previous, tone }));
+                  changeRelationship('tone', (event.target.value || null) as Required<CharacterChatRelationshipDimensions>['tone']);
                 }}>
                 <option value="">随人物和情境</option>
                 {Object.entries(relationshipTones).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -1083,15 +1084,18 @@ function ChatWorkspace() {
               <Label htmlFor="relationship-initiative">聊天中的话题推进</Label>
               <select id="relationship-initiative" className="w-full rounded-md border bg-background p-2" disabled={busy}
                 value={relationshipDimensions.initiative ?? ''} onChange={event => {
-                  const initiative = (event.target.value || null) as CharacterChatRelationshipDimensions['initiative'];
-                  setDimensionDraft(previous => ({ ...previous, initiative }));
+                  changeRelationship('initiative', (event.target.value || null) as Required<CharacterChatRelationshipDimensions>['initiative']);
                 }}>
                 <option value="">随人物和情境</option>
                 {Object.entries(relationshipInitiatives).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <Label htmlFor="relationship-summary">关系摘要</Label>
-              <textarea id="relationship-summary" disabled={busy} maxLength={2000} rows={3} className="w-full rounded-md border bg-background p-2" value={relationshipSummary} onChange={event => setSummaryDraft(event.target.value)} />
-              <Button disabled={busy}>保存关系记录</Button>
+              <textarea id="relationship-summary" disabled={busy} maxLength={2000} rows={3} className="w-full rounded-md border bg-background p-2" value={relationshipSummary} onChange={event => changeRelationship('summary', event.target.value)} />
+              {!!conflicts.length && <div role="alert" className="text-sm">
+                <p>{conflicts.join('、')}已在编辑期间更新。请先复制需要保留的草稿，再核对最新值。</p>
+                <Button type="button" variant="outline" disabled={busy} onClick={resolve}>冲突项使用最新值</Button>
+              </div>}
+              <Button disabled={busy || !!conflicts.length}>保存关系记录</Button>
             </form>
           </details>
           <details ref={memoryPanel} className="scroll-mt-4 rounded-lg border p-4">
@@ -1113,7 +1117,7 @@ function ChatWorkspace() {
             </MemoryList>
             <form className="mt-3 space-y-2" onSubmit={event => {
               event.preventDefault();
-              if (!staleMemory) void run(() => saveMemory(session, memoryDraft, memoryEditing?.id));
+              if (!staleMemory) void run(() => saveMemory(session, memoryDraft, { memoryId: memoryEditing?.id, fromEditor: true }));
             }}>
               <Label htmlFor="memory-content">{memoryEditing ? '纠正记忆内容' : '添加会话记忆'}{editingExcerpt && ` · 「${editingExcerpt}」`}</Label>
               <textarea ref={memoryInput} id="memory-content" required maxLength={2000} disabled={busy} rows={2} className="w-full rounded-md border bg-background p-2" value={memoryDraft} onChange={event => setMemoryDraft(event.target.value)} />
