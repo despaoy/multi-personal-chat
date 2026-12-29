@@ -254,6 +254,8 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         raise ValueError("Unexpected unknown answer")
     if scope in ("不知", "不明") and not facts:
         return [{"知情范围": scope, "事实状态": "未知"}]
+    if infer_scope and facts and len(gaps) == len(facts):
+        return [{"知情范围": "不明", "事实状态": "未知"}]
     if not infer_scope and scope not in ("全部", "部分", "不知", "不明"):
         raise ValueError("Invalid knowledge scope")
     if not 1 <= len(facts) - len(gaps) <= MAX_RECOVERED_QUOTES:
@@ -414,10 +416,11 @@ def _ordered_spans(text, spans):
         return True
 
     # At most four excerpts, so at most 24 orders even in a repetitive passage.
-    valid = [order for order in permutations(spans) if matches(order)]
+    # Equal excerpts can occur twice. Swapping them does not change the order.
+    valid = {order for order in permutations(spans) if matches(order)}
     if len(valid) != 1:
         raise ValueError("Missing or ambiguous story timeline")
-    return valid[0]
+    return valid.pop()
 
 
 def _timeline(records, candidates, openings, limit, references):

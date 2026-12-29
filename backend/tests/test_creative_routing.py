@@ -1065,6 +1065,13 @@ def test_timeline_requires_one_possible_order_within_the_source():
     assert ordered(text, "复核甲组限额五十", "改为七十") == ["改为七十", "复核甲组限额五十"]
     assert ordered("七点半开场，原定七点。", "七点", "七点半") == ["七点半", "七点"]
     assert ordered("五十，重申五十，再改七十。", "七十", "五十") == ["五十", "七十"]
+    original, change = "甲组限额五十", "改为七十"
+    assert ordered(text, original, original, change) == [original, change, original]
+    assert ordered("原有十张，补回两张，又补回两张。", "补回两张", "原有十张", "补回两张") == [
+        "原有十张", "补回两张", "补回两张",
+    ]
+    with pytest.raises(ValueError):
+        ordered("原有十张，补回两张。", "原有十张", "补回两张", "补回两张")
 
 
 @pytest.mark.parametrize("mixed", [True, False])
@@ -1220,6 +1227,19 @@ def test_inconclusive_evidence_is_checked_but_never_shown():
     assert _selected(["部分", promise, received], lines, "夜子") == [
         {"quote": "收到了邮票", "知情范围": "部分", "获知方式": "亲历", "事实状态": "成立"}
     ]
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_all_questions_explicitly_unknown_expose_no_candidate(scope):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": "夜子离开后店员把票价改为三十五元。"}]
+    assert _selected([scope, ["不明"], ["不明", 2]], lines, "夜子") == [
+        {"知情范围": "不明", "事实状态": "未知"}
+    ]
+    for invalid in ([scope], [scope, ["不明", 2]], [scope, ["不明"], ["不明", True]]):
+        with pytest.raises(ValueError):
+            _selected(invalid, lines, "夜子")
 
 
 @pytest.mark.parametrize("marker", ["不知", "不明"])
