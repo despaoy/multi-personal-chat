@@ -1601,6 +1601,13 @@ async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session,
     await review(knowledge=[dict(marker, character_id="other")])
     await review(knowledge=[dict(marker, end=2)])
     await review(knowledge=[marker], source_session_id="other")
+    turns[15]["reply"] = "这里有一条口令。"
+    await review(knowledge=[marker])
+    assert seen.pop() == ("现在" not in question)
+    turns[15]["reply"] = "不要记住这件事。"
+    await review(knowledge=[marker])
+    assert not seen.pop()
+    turns[15]["reply"] = "嗯。"
     turns[7]["character_revision"] = session["character_revision"] + 1
     await review(knowledge=[marker])
     turns[7].pop("character_revision")

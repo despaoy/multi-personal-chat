@@ -173,22 +173,22 @@ def _branch_openings(session, turns, premise, edits):
 
 
 def _review_recall_scope(session, turns):
-    """Return the start of the eligible path and whether raw history is unsafe."""
+    """Find the hard recall boundary and individual sensitive turns after it."""
     history = session["baseline"]["history"]
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
     revision = session.get("character_revision")
-    filtered = False
+    sensitive = set()
     for back, turn in enumerate(chain(reversed(turns), reversed(history))):
         inherited = back >= len(turns)
         wrong_version = inherited and (revision is None or turn.get("character_revision") != revision)
         hidden = turn.get("input_kind", "story") not in ("story", "author")
         restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
         if wrong_version or turn["id"] in excluded or "restricted" in restrictions or (hidden and "sensitive" in restrictions):
-            return len(history) + len(turns) - back, True
+            return len(history) + len(turns) - back, sensitive
         # A sensitive story turn is omitted individually. Earlier evidence remains eligible.
         if "sensitive" in restrictions:
-            filtered = True
-    return 0, filtered
+            sensitive.add(turn["id"])
+    return 0, sensitive
 
 
 def _review_openings(session, turns, raw, recall_start):
@@ -302,7 +302,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     opening = parent_opening = ""
-    recall_start, filtered_history = _review_recall_scope(session, turns) if review_role else (0, False)
+    recall_start, sensitive = _review_recall_scope(session, turns) if review_role else (0, set())
     identity_for = partial(_historical_identity, session, turns, story_start_states) if review_role else None
     if review_role:
         raw = _branch_openings(session, turns, session["hypothesis"], {})
@@ -656,20 +656,21 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if not character:
                 return candidates(primary, folded), (), {}
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
-            needs_path = mixed_scene or review_parts or any(s.get("knowledge") for s in summaries)
-            path = allowed_scene_path(indexed[start:]) if needs_path else ()
             eligible = indexed
             if recall_start:
                 eligible = [row for row in indexed if row[0]["position"] >= recall_start]
-                path = [row for row in path if row[0]["position"] >= recall_start]
+            scoped = indexed[max(start, len(indexed) - len(eligible)):]
+            path = allowed_scene_path(scoped) if mixed_scene or review_parts else ()
             if review_parts and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
                 parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
                 review["父开场"] = (parent_opening, parent_stage)
             # Check later disclosures as well as earlier events, even when the transcript fits.
+            # Scene continuity stops at sensitive turns. Ordinary facts skip only those turns.
+            hint_path = path if mixed_scene else (row for row in scoped if row[0]["id"] not in sensitive)
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
-                                     hints=knowledge_hints(summaries, path, session.get("character_id"), revision))
+                                     hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
             if not mixed_scene:
                 return facts if story_vectors else matched_exchange(facts), (), review
             return facts, scene_hits(path, dates, character), review
@@ -707,7 +708,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             identity_for=identity_for,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
-                if quotes is None and filtered_history and not mixed_scene:
+                if quotes is None and (recall_start or sensitive) and not mixed_scene:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if mixed_scene and (indexed or review or review_notes):
                     # Even a complete answer can be contradicted by an undelivered update.
