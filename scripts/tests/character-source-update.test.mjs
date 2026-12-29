@@ -1398,6 +1398,9 @@ test('chat navigation confirms only the drafts it would discard, once per action
       creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
   const parent = { ...session, id: 'parent', title: '渡口', source_session_id: undefined };
   const load = loader({
+    getCharacterProactiveInbox: async () => ({ messages: [session, parent].map(item => ({
+      session_id: item.id, character_id: item.character_id, content: '提醒', title: item.title, sent_at: 100,
+    })) }),
     listCharacterLibrary: async () => ({ characters: [character] }),
     listSharedChatMemories: async () => ({ memories: [] }),
     listCharacterChats: async () => ({ sessions: [session, parent] }),
@@ -1414,6 +1417,8 @@ test('chat navigation confirms only the drafts it would discard, once per action
     const fork = index => act(async () => buttons(renderer).filter(b => text(b).includes('创建分支'))[index].props.onClick());
     await change(field('creative-input-kind'), 'author');
     await change(field('chat-message'), '换个视角');
+    await change(field('relationship-summary'), '在渡口相识');
+    await change(field('memory-content'), '雨伞在船上');
     await fork(1);
     assert.doesNotMatch(text(renderer.root), /普通假想分支/);
     await fork(0);
@@ -1424,7 +1429,7 @@ test('chat navigation confirms only the drafts it would discard, once per action
     assert.equal(prompts.length, 0);
     await fork(1);
     assert.equal(prompts.length, 1);
-    assert.doesNotMatch(prompts[0], /消息草稿/);
+    assert.doesNotMatch(prompts[0], /消息草稿|关系草稿|记忆草稿/);
     await change(field('chat-hypothesis'), '假如没有下雨');
     await click(renderer, '渡口');
     await click(renderer, '返回来源会话');
@@ -1436,7 +1441,26 @@ test('chat navigation confirms only the drafts it would discard, once per action
     assert.equal(prompts.length, 5);
     assert.match(prompts[4], /消息草稿/);
     assert.doesNotMatch(prompts[4], /分支/);
+    for (const prompt of prompts.slice(1)) {
+      assert.match(prompt, /关系草稿/);
+      assert.match(prompt, /记忆草稿/);
+      assert.doesNotMatch(prompt, /雨伞在船上|在渡口相识/);
+    }
     assert.deepEqual(opened, ['room', 'room']);
+    const inbox = renderer.root.findByProps({ 'aria-label': '主动消息收件箱' }).findAllByType('a');
+    const follow = async (link, ctrlKey = false) => {
+      let prevented = false;
+      await act(async () => link.props.onClick({ button: 0, ctrlKey, preventDefault() { prevented = true; } }));
+      return prevented;
+    };
+    assert.equal(await follow(inbox[1], true), false);
+    assert.equal(await follow(inbox[0]), true);
+    assert.equal(prompts.length, 5);
+    assert.equal(await follow(inbox[1]), true);
+    assert.equal(prompts.length, 6);
+    assert.match(prompts[5], /关系草稿/);
+    assert.equal(field('relationship-summary').props.value, '在渡口相识');
+    assert.equal(field('memory-content').props.value, '雨伞在船上');
     assert.equal(field('branch-title').props.value, '雨夜');
     assert.equal(field('chat-hypothesis').props.value, '假如没有下雨');
     assert.equal(field('chat-message').props.value, '换个视角');
@@ -1445,6 +1469,8 @@ test('chat navigation confirms only the drafts it would discard, once per action
     await click(renderer, '渡口');
     assert.equal(opened.at(-1), 'parent');
     assert.equal(field('chat-message').props.value, '');
+    assert.equal(field('relationship-summary').props.value, '');
+    assert.equal(field('memory-content').props.value, '');
     assert.equal(renderer.root.findAllByProps({ id: 'branch-title' }).length, 0);
   } finally {
     if (renderer) await unmount(renderer);
@@ -2058,6 +2084,31 @@ test('a delayed chat link cannot replace the session selected while it loads', a
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;
+  }
+});
+
+test('relationship fields release matching edits and retain a cleared conflicting draft', async () => {
+  const { useRelationshipDraft } = loader({})('src/hooks/useRelationshipDraft.ts');
+  let draft, renderer;
+  function Probe({ summary, tone }) {
+    draft = useRelationshipDraft({ stage: 'close', summary, dimensions: { tone } });
+    return null;
+  }
+  const view = (summary, tone) => React.createElement(Probe, { summary, tone });
+  try {
+    await act(async () => { renderer = create(view('', 'restrained')); });
+    await act(async () => { draft.change('summary', '八点'); draft.change('tone', null); });
+    await act(async () => renderer.update(view('八点', undefined)));
+    await act(async () => renderer.update(view('', 'restrained')));
+    assert.equal(draft.summary, '');
+    assert.equal(draft.dimensions.tone, 'restrained');
+    await act(async () => draft.change('summary', '本页草稿'));
+    await act(async () => renderer.update(view('另一页', 'restrained')));
+    await act(async () => draft.change('summary', ''));
+    assert.equal(draft.summary, '');
+    assert.deepEqual(draft.conflicts, ['关系摘要']);
+  } finally {
+    if (renderer) await unmount(renderer);
   }
 });
 

@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import type { ProactiveInboxMessage } from '@/lib/api-contracts';
 
-export function ProactiveInbox({ hiddenSessions }: { hiddenSessions: ReadonlySet<string> }) {
+export function ProactiveInbox({ hiddenSessions, allowNavigation }: {
+  hiddenSessions: ReadonlySet<string>;
+  allowNavigation: (sessionId: string) => boolean;
+}) {
   const [messages, setMessages] = useState<ProactiveInboxMessage[]>([]);
   const [error, setError] = useState(false);
 
@@ -32,6 +35,10 @@ export function ProactiveInbox({ hiddenSessions }: { hiddenSessions: ReadonlySet
     {error && <p role="status" className="text-sm">暂时无法刷新主动消息。</p>}
     <ul className="space-y-2 text-sm">{visible.map(message => <li key={message.session_id}>
       <a className="block rounded-md border p-2 hover:bg-muted"
+        onClick={event => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (!allowNavigation(message.session_id)) event.preventDefault();
+        }}
         href={`/chat?${new URLSearchParams({ character: message.character_id, session: message.session_id })}`}>
         <span className="block font-medium">{message.title}</span>
         <span className="block break-words">{message.content}</span>

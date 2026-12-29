@@ -139,7 +139,8 @@ function ChatWorkspace() {
   const selectedMemories = memoryTurn ? turnMemories.get(memoryTurn) : undefined;
   const relationship = session?.state.relationship;
   const { stage: relationshipStage, summary: relationshipSummary, dimensions: relationshipDimensions,
-    change: changeRelationship, reset: resetRelationshipDraft, conflicts, resolve } = useRelationshipDraft(relationship);
+    change: changeRelationship, reset: resetRelationshipDraft, dirty: relationshipDirty,
+    conflicts, resolve } = useRelationshipDraft(relationship);
   const editingMemory = memoryEditing ? session?.state.memories.find(item =>
     item.id === memoryEditing.id && item.content === memoryEditing.content) : undefined;
   const staleMemory = !!memoryEditing && !editingMemory;
@@ -355,6 +356,9 @@ function ChatWorkspace() {
     resetCreation();
     setNewSession(true);
     resetDraft();
+    resetRelationshipDraft();
+    setMemoryDraft('');
+    setMemoryEditing(undefined);
     setBranch(undefined);
     if (!characterId) return;
     let active = true;
@@ -377,7 +381,7 @@ function ChatWorkspace() {
       }
     });
     return () => { active = false; initial?.controller.abort(); };
-  }, [characterId, resetCreation, resetDraft, open]);
+  }, [characterId, resetCreation, resetDraft, resetRelationshipDraft, open]);
 
   const run = useCallback(async (operation: () => Promise<void>, report: (message: string) => void = setError) => {
     setBusy(true);
@@ -392,13 +396,17 @@ function ChatWorkspace() {
     finally { setBusy(false); }
   }, []);
 
-  const messageDraft = draft || editing ? '消息草稿' : undefined;
+  const sessionDrafts = [
+    draft || editing ? '消息草稿' : undefined,
+    relationshipDirty ? '关系草稿' : undefined,
+    memoryDraft !== (memoryEditing?.content ?? '') ? '记忆草稿' : undefined,
+  ];
   const branchDraft = branch && (branch.title || branch.hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
   const creationDraft = creation && (creation.premise || creation.config !== DEFAULT_CREATIVE)
     ? '尚未创建的剧情前提与设定' : undefined;
 
   async function createSession(body: CreateCharacterChat) {
-    if (!confirmDiscard(messageDraft)) return;
+    if (!confirmDiscard(...sessionDrafts)) return;
     // A summary can advance the parent while a branch receipt is in flight.
     // Replay the original revision until the form changes or the server rejects it.
     const payload = JSON.stringify(body.source_turn_id ? { ...body, source_revision: undefined } : body);
@@ -719,7 +727,7 @@ function ChatWorkspace() {
   }
 
   async function returnToBranchSource(branch: CharacterChatSession) {
-    if (!branch.source_session_id || !confirmDiscard(messageDraft, branchDraft)) return;
+    if (!branch.source_session_id || !confirmDiscard(branchDraft, ...sessionDrafts)) return;
     setBranchOrigin(undefined);
     try {
       const parent = await open(branch.source_session_id);
@@ -741,7 +749,7 @@ function ChatWorkspace() {
 
   function selectSession(id: string) {
     const sameSession = session?.id === id;
-    if ((!newSession && sameSession) || !confirmDiscard(creationDraft, branchDraft, sameSession ? undefined : messageDraft)) return;
+    if ((!newSession && sameSession) || !confirmDiscard(creationDraft, branchDraft, ...sameSession ? [] : sessionDrafts)) return;
     void run(async () => {
       cancelRestore();
       await open(id, { expectedCharacter: characterId });
@@ -749,19 +757,32 @@ function ChatWorkspace() {
     });
   }
 
+  function confirmExit() {
+    return confirmDiscard(creationDraft, branchDraft, ...sessionDrafts,
+      creativeDraft ? '创作设置草稿' : undefined, replyDraft ? '回复草稿' : undefined);
+  }
+
   return <div className="mx-auto max-w-6xl space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold">角色聊天</h1>
-      <Button asChild variant="outline"><Link href="/character-library">管理角色</Link></Button>
+      <Button asChild variant="outline"><Link href="/character-library" onNavigate={event => {
+        if (!confirmExit()) event.preventDefault();
+      }}>管理角色</Link></Button>
     </div>
     {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{error}</p>}
-    <ProactiveInbox key={historyRewrite} hiddenSessions={deletedInboxSessions} />
+    <ProactiveInbox key={historyRewrite} hiddenSessions={deletedInboxSessions} allowNavigation={id => {
+      if (!newSession && session?.id === id) {
+        if (!busy) void run(() => refreshSession(id));
+        return false;
+      }
+      return confirmExit();
+    }} />
     <div className="grid grid-cols-1 gap-5 wrap-anywhere md:grid-cols-[240px_minmax(0,1fr)]">
       <aside className="space-y-3">
         <Label htmlFor="chat-character">角色</Label>
         <select id="chat-character" disabled={busy} className="w-full rounded-md border bg-background p-2" value={characterId} onChange={event => {
           const nextCharacter = event.target.value;
-          if (nextCharacter === characterId || !confirmDiscard(creationDraft, branchDraft, messageDraft)) return;
+          if (nextCharacter === characterId || !confirmExit()) return;
           cancelRestore();
           rememberChatLocation(nextCharacter);
           setError('');

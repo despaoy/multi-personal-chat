@@ -18,22 +18,23 @@ export function useRelationshipDraft(relationship?: Relationship) {
   function change<K extends keyof Fields>(key: K, value: Fields[K]) {
     setEdits(previous => {
       const base = previous[key] ? previous[key].base : saved[key];
-      if (value !== base && value !== saved[key]) return { ...previous, [key]: { base, value } };
+      if (value !== saved[key]) return { ...previous, [key]: { base, value } };
       const next = { ...previous };
       delete next[key];
       return next;
     });
   }
 
-  const conflicts = (Object.keys(edits) as (keyof Fields)[]).filter(key => {
-    const edit = edits[key]!;
-    return edit.base !== saved[key] && (edit.value?.trim() ?? null) !== saved[key];
-  });
-  function resolve() {
+  function discard(keys: (keyof Fields)[]) {
     const next = { ...edits };
-    for (const key of conflicts) delete next[key];
+    for (const key of keys) delete next[key];
     setEdits(next);
   }
+  const keys = Object.keys(edits) as (keyof Fields)[];
+  const changed = keys.filter(key => edits[key]!.base !== saved[key]);
+  // Once another save matches this draft, later updates must not revive it.
+  const matched = changed.filter(key => (edits[key]!.value?.trim() ?? null) === saved[key]);
+  if (matched.length) discard(matched);
 
   return {
     stage: edits.stage?.value ?? saved.stage, summary: edits.summary?.value ?? saved.summary,
@@ -41,6 +42,6 @@ export function useRelationshipDraft(relationship?: Relationship) {
       tone: edits.tone ? edits.tone.value : relationship?.dimensions?.tone,
       initiative: edits.initiative ? edits.initiative.value : relationship?.dimensions?.initiative,
     },
-    conflicts: conflicts.map(key => labels[key]), change, reset, resolve,
+    dirty: keys.length > 0, conflicts: changed.map(key => labels[key]), change, reset, resolve: () => discard(changed),
   };
 }
