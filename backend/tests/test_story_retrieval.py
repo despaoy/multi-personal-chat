@@ -395,8 +395,35 @@ def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
                             limit=limit, semantic=True, perspective=True)
     pair = [item["quote"] for loc, item in hits[:16]
             if loc["position"] == count // 2 and not loc.get("semantic_only")]
-    assert pair == [notice, heard]
+    # Keep the lead-in attached to this response, even if another turn starts the same way.
+    assert pair == [notice, "风很大。", heard]
     assert len(hits) <= limit
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("count", [8, 24])
+async def test_reception_preserves_early_delivery_in_a_full_reader_window(story_session, direct, count):
+    _, session = story_session
+    notice = "广播重复通知：演出改为周五，在西厅集合。"
+    turns = [dict(id=str(i), session_id=session["id"], message=notice,
+                  reply=("演出通知，" if direct else "") + ("只听到前半句。" if not i else f"第{i}遍没听见。"))
+             for i in range(count)]
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "周五" in str(messages) and "西厅" not in str(messages)
+            return "周五，地点不清楚。"
+        body = json.loads(messages[-1]["content"])
+        assert len(body["candidates"]) == 16
+        assert body["核对接收"] == list(range(1, 16, 2))
+        assert "只听到前半句" in body["candidates"][1]["quote"]
+        assert f"第{count - 1}遍没听见" in body["candidates"][-1]["quote"]
+        return json.dumps({"接收": ["前"] + ["无"] * 7, "依据": ["仅结果", ["转述", "成立", 1, "周五"], ["不明"]]})
+
+    request = prepare_request(session, turns, "夜子，演出改到周几，在哪个厅集合？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert _answer_evidence(result)[0]["未知项"] == [2]
 
 
 @pytest.mark.parametrize("matches", [10, 60])

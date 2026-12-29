@@ -509,7 +509,7 @@ def _report_parts(candidates):
             groups.setdefault(key, {}).setdefault(source, []).append(response["quote"])
     parts = {}
     for (_, quote), reports in groups.items():
-        if len(set(map(tuple, reports.values()))) < 2 or len(reports) > MAX_RECOVERED_QUOTES:
+        if len(set(map(tuple, reports.values()))) < 2:
             continue
         halves = re.split(r"[，；;]", quote)
         if len(halves) == 2 and all(part.strip() for part in halves):

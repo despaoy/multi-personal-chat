@@ -383,25 +383,35 @@ def story_question_text(question, *, perspective, mixed_scene=False):
     return outside
 
 
-def _repeated_exchanges(rows, ranked, extra):
+def _repeated_exchanges(rows, ranked, omitted, dates):
     """Keep contrasting reactions to the same report attached to their own turn."""
-    replies = {}
-    for loc, item in extra.values():
-        if loc["sequence"] < 2:
-            key = loc["position"], item["role"]
-            replies.setdefault(key, {})[loc["sequence"]] = (loc, item)
     groups = {}
     for i in ranked:
         loc, item = rows[i][:2]
-        opposite = "assistant" if item["role"] == "user" else "user"
-        response = replies.get((loc["position"], opposite))
-        if response:
-            key = loc["session_id"], item.get("阶段"), item["role"], item["quote"]
-            wording = tuple(response[j][1]["quote"] for j in sorted(response))
-            groups.setdefault(key, {}).setdefault(wording, (i, response.values()))
-    for group in groups.values():
-        if len(group) > 1:
-            yield from group.values()
+        turn = omitted[loc["position"]]
+        opposite, field = ("assistant", "reply") if item["role"] == "user" else ("user", "message")
+        if plot_line(turn, opposite):
+            key = loc["session_id"], item.get("阶段"), opposite, item["quote"]
+            groups.setdefault(key, {}).setdefault(turn[field], i)
+    for (_, _, role, _), group in groups.items():
+        if len(group) < 2:
+            continue
+        # A crowded semantic shortlist can omit the only early receipt. Resolve
+        # both endpoints from the same already-authorized turns as the reports.
+        ordered = sorted(group.items(), key=lambda pair: story_position(rows[pair[1]]))
+        # Numbered repetitions should not crowd out a different reaction in the middle.
+        variants = {}
+        for text, i in reversed(ordered):
+            variants.setdefault(re.sub(r"\d+", "#", text), (text, i))
+        priority = dict.fromkeys([ordered[-1], ordered[0], *variants.values(), *reversed(ordered)])
+        for text, i in priority:
+            loc = rows[i][0]
+            turn = omitted[loc["position"]]
+            response = [({**loc, "sequence": j}, _quote(turn, role, line, dates))
+                        for j, line in enumerate(islice(quote_lines(text, dialogue=True), 2))
+                        if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？"))]
+            if response:
+                yield i, response
 
 
 def _identity_variants(rows, groups, earliest, identity_for):
@@ -642,8 +652,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     deferred = []
     restored = []
     exchanges = []
-    if perspective and extra and len(ranked) > MAX_RECOVERED_QUOTES:
-        exchanges = list(islice(_repeated_exchanges(rows, ranked, extra), MAX_RECOVERED_QUOTES))
+    if perspective and len(ranked) > MAX_RECOVERED_QUOTES:
+        exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates), fact_budget // 2))
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
@@ -776,11 +786,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         turn = omitted[loc["position"]]
         return loc["session_id"], turn.get("plot_stage"), turn["message"], turn["reply"]
 
-    # Use spare slots before adding back identical reports. Never add half an exchange.
+    # A matching response can fill the reader without the report it refers to.
+    # Spend those slots on complete exchanges first, keeping unrelated hits in place.
+    reports = {(rows[i][0]["session_id"], rows[i][1].get("阶段"), rows[i][1]["quote"])
+               for i, _ in exchanges if rows[i][1]["role"] == "user"}
+    if reports:
+        unpaired = [hit for hit in hits if hit[1]["role"] == "assistant" and hit[0]["sequence"] < 2
+                    and (hit[0]["session_id"], hit[1].get("阶段"), omitted[hit[0]["position"]]["message"]) in reports]
+        deferred = unpaired + deferred
+        hits = [hit for hit in hits if hit not in unpaired]
+
     paired = set()
     for i, response in exchanges:
-        partners = [({k: v for k, v in loc.items() if k != "semantic_only"}, item) for loc, item in response]
-        missing = [hit for hit in (rows[i][:2], *partners) if hit not in hits]
+        missing = [hit for hit in (rows[i][:2], *response) if hit not in hits]
         if len(hits) + len(missing) <= fact_budget:
             hits.extend(missing)
             paired.add(exchange_key(rows[i][0]))
