@@ -1148,21 +1148,24 @@ test('creative downloads only include saved prose and reject stale revisions', a
   }
 });
 
-test('creative summary retries are isolated from generation and preserve the composer', async t => {
+test('creative summary retries preserve the composer and verified cast clues until the next snapshot', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
   const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
     mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
-      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [
+        { id: 'a', kind: 'character', title: '青竹', content: '司书', enabled: true, locked: false, track_knowledge: true },
+      ] } } };
+  const clue = { setting_id: 'a', turn_id: 'turn', role: 'user', method: '目睹', quote: '青竹看见下雨了。' };
   const requests = [];
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterChats: async () => ({ sessions: [session] }),
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterChat: async () => ({
-      session: { ...session, revision: requests.length ? 6 : 4 },
-      turns: [{ id: 'turn', message: '下雨了', reply: '我有伞。' }],
+      session: requests.length ? { ...session, revision: 6 } : { ...session, state: { ...session.state, cast_knowledge: [clue] } },
+      turns: [{ id: 'turn', message: clue.quote, reply: '我有伞。' }],
       creative_summary: { status: 'ready', pending_turns: requests.length ? 0 : 6 },
       enrichment_retryable: requests.length === 0,
     }),
@@ -1178,15 +1181,19 @@ test('creative summary retries are isolated from generation and preserve the com
     const input = () => renderer.root.findByProps({ id: 'chat-message' });
     await change(input(), '一起走吧。');
     assert.match(text(renderer.root), /至少 6 轮待整理/);
+    const clues = () => renderer.root.findAllByType('blockquote').map(text);
+    assert.deepEqual(clues(), [clue.quote]);
     assert.doesNotMatch(text(renderer.root), /重试后台整理|继续聊天前重试/);
     await click(renderer, '重试剧情整理');
     assert.match(text(renderer.root), /正在整理剧情/);
+    assert.deepEqual(clues(), [clue.quote]);
     assert.equal(button(renderer, '整理剧情').props.disabled, true);
     assert.equal(renderer.root.findAllByType('fieldset').find(node => text(node).includes('重新生成')).props.disabled, false);
     assert.equal(button(renderer, '新会话').props.disabled, false);
     assert.equal(buttons(renderer).find(node => text(node) === '发送').props.disabled, false);
     await act(async () => t.mock.timers.tick(500));
     assert.match(text(renderer.root), /0 轮待整理/);
+    assert.deepEqual(clues(), []);
     assert.equal(input().props.value, '一起走吧。');
     assert.deepEqual(requests, [['room', 4]]);
   } finally {
