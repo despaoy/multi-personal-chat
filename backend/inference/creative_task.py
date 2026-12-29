@@ -68,6 +68,9 @@ class CreativeTask:
                 "\n按原文先后核对已知项，结合原值和变更算出结果，明确照旧的沿用原值。"
                 "用自己的口吻只说结果，算出的数值别说成原文写的。" + current
             )
+        date_note = ""
+        if any("获知记录日期" in item for item in evidence):
+            date_note = "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = "\n说清各项事实及对应来源，" if delivery else f"\n说全已知的{count}项结果，"
@@ -78,14 +81,14 @@ class CreativeTask:
             )
             if scope == "部分":
                 reply += uncertain
-            return reply + delivery
+            return reply + delivery + date_note
         if scope == "部分":
-            return "\n已知答案仅限摘录。" + uncertain + delivery
+            return "\n已知答案仅限摘录。" + uncertain + delivery + date_note
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:
-            return "\n用一句自然的台词答完所问结果，到此为止。"
-        return ""
+            return "\n用一句自然的台词答完所问结果，到此为止。" + date_note
+        return date_note
 
     def instructions(self, *, perspective=False):
         if self.kind == "source":

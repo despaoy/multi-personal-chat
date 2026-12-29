@@ -35,7 +35,7 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 逐项按角色的认知回答。问记忆、收到的安排或接下来怎么做，选本人最后获悉的内容，保留通知或亲历依据。未传达的改动不改变本人认知。明确核实客观现状、最终结果时，若本人不知道真实结果就填["不明"]。不透露未获悉的变更。
 只摘证据，不作答。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。按提问顺序每个独立事实一条数组，未知填 ["不明"]，对象易混时用 ["不明",第几问,问句片段]。比较题只摘各项依据，不另列结论。状态按事件本身选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
-别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从内容句摘所问的值，从送达句摘传话人和方式。若只提话题，沿同一委托找回内容句，无法确认对应关系填不明。直接告知用同一编号两次。
+别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从送达句摘传话人和方式。送达句只有指代时，回到对应委托摘具体值，不能用话题名代替答案。逐项更新，保留未改的值。对应不明填不明。直接告知用同一编号两次。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
@@ -458,10 +458,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "事实状态": status}
         # Arrival is part of the timeline even when the messenger is omitted.
-        if i != delivery and candidate.get("阶段"):
-            received = candidates[delivery - 1].get("阶段")
-            if received and received != candidate["阶段"]:
-                item["获知阶段"] = received
+        if i != delivery:
+            receipt = candidates[delivery - 1]
+            if candidate.get("阶段") and receipt.get("阶段") and receipt["阶段"] != candidate["阶段"]:
+                item["获知阶段"] = receipt["阶段"]
+            if candidate.get("dialogue_date") or receipt.get("dialogue_date"):
+                item["获知记录日期"] = receipt.get("dialogue_date")
         # Keep the question order even when the timeline below reverses it.
         if ordered:
             item["提问顺序"] = position

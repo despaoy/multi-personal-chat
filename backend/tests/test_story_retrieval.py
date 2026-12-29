@@ -1152,6 +1152,24 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
     assert {e["quote"] for e in _answer_evidence(result)} == {"南亭" if premise else "北塔", "蓝色票根"}
 
 
+@pytest.mark.parametrize("received", ["2025-02-16", None])
+def test_relay_keeps_receipt_date_separate_from_dispatch(received):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    candidates = [
+        dict(role="user", quote="站长托小满转告夜子，出发时间是八点。", dialogue_date="2025-02-15"),
+        dict(role="user", quote="小满打电话把站长托付的出发时间告诉夜子。"),
+    ]
+    if received:
+        candidates[1]["dialogue_date"] = received
+    decision = ["含来源", ["转述", "成立", [1, 2], "八点", "小满", "电话"]]
+    item, = _selected(decision, candidates, "夜子")
+    assert item["dialogue_date"] == "2025-02-15"
+    assert item["获知记录日期"] == received
+    assert "不能用委托日期" in CreativeTask.answer_boundary([item])
+
+
 @pytest.mark.parametrize(("reverse", "link", "order"), [
     (False, "随后", [1, 2]), (True, "随后", [2, 1]),
     (False, "同时", [None, None]), (False, "随后小满在场时", [None, None]),
