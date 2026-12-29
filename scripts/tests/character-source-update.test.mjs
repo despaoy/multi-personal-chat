@@ -562,11 +562,15 @@ test('retraction clears only removed edit targets, even when the session list fa
     },
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
-    getCharacterChat: async () => ({ session: { ...session }, turns }),
+    getCharacterChat: async () => {
+      if (turns.length === 2) throw new Error('会话刷新失败');
+      return { session: { ...session }, turns };
+    },
     retractCharacterChat: async (_, id) => {
       if (fail) throw new Error('撤回失败');
       turns = turns.slice(0, turns.findIndex(turn => turn.id === id));
       session.revision++;
+      return { ...session };
     },
   });
   let renderer;
@@ -577,6 +581,8 @@ test('retraction clears only removed edit targets, even when the session list fa
     await change(input(), '下一句');
     await retract(2);
     assert.equal(input().props.value, '下一句');
+    assert.doesNotMatch(text(renderer.root), /绿茶/);
+    assert.match(text(renderer.root), /已撤回.*会话刷新失败/);
     globalThis.window.confirm = () => false;
     await click(renderer, '编辑');
     assert.equal(input().props.value, '下一句');

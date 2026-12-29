@@ -473,18 +473,28 @@ function ChatWorkspace() {
   }, [confirmDraftChange, latestInput, resetDraft]);
 
   const retractTurn = useCallback((turnId: string) => {
-    if (!session || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
+    if (!session || !snapshot || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
     void run(async () => {
-      await api.retractCharacterChat(session.id, turnId, session.revision);
-      if (editing && snapshot) {
-        const start = snapshot.turns.findIndex(turn => turn.id === turnId);
-        if (start >= 0 && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
+      const saved = await api.retractCharacterChat(session.id, turnId, session.revision);
+      const start = snapshot.turns.findIndex(turn => turn.id === turnId);
+      if (start >= 0 && editing && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
+      // Only a single revision advance guarantees the retained prefix still matches the receipt.
+      if (start >= 0 && saved.id === session.id && saved.revision === session.revision + 1) {
+        applySnapshot({
+          session: saved, turns: snapshot.turns.slice(0, start),
+          generation: null, enrichment_pending: false, enrichment_retryable: false,
+        });
+        setSourceExcerpt(undefined);
       }
-      await open(session.id);
-      await refreshSessions(characterId);
-      await refreshShared();
+      try {
+        await open(session.id);
+        await refreshSessions(characterId);
+        await refreshShared();
+      } catch (error) {
+        setError(`已撤回，刷新失败。请刷新会话，无需重复撤回。${error instanceof Error ? error.message : error}`);
+      }
     });
-  }, [session, snapshot, editing, run, open, refreshSessions, characterId, refreshShared, resetDraft]);
+  }, [session, snapshot, editing, run, open, applySnapshot, refreshSessions, characterId, refreshShared, resetDraft]);
 
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
   const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
