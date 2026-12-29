@@ -11,19 +11,32 @@ from character.quoted_erasure_authority import masked_quotes
 from inference.creative_task import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
+STORY_QUOTE_CHARS = 140
 
-def quote_spans(original):
+
+def quote_spans(original, *, dialogue=False):
     """Share exact sentence boundaries between retrieval and perspective filtering."""
     try:
-        masked, _ = masked_quotes(original)
+        masked, quotes = masked_quotes(original)
     except ValueError:
         return
+    # A sentence ending inside a closing quote can join several speeches into
+    # one oversized passage. Keep short passages and individual quotes intact.
+    endings = set()
+    if dialogue and len(original) > STORY_QUOTE_CHARS:
+        endings = {end for _, end, text in quotes if text.rstrip().endswith(("。", "！", "？", ".", "!", "?"))}
     for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
-        yield match.span()
+        start, end = match.span()
+        if endings and end - start > STORY_QUOTE_CHARS:
+            for cut in range(start + 1, end):
+                if cut in endings:
+                    yield start, cut
+                    start = cut
+        yield start, end
 
 
-def quote_lines(original):
-    for start, end in quote_spans(original):
+def quote_lines(original, *, dialogue=False):
+    for start, end in quote_spans(original, dialogue=dialogue):
         yield original[start:end].strip()
 
 
@@ -387,8 +400,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             collect = semantic and len(extra) < limit
             if not plot_line(turn, role) or (not collect and not any(t in text for t in needles)):
                 continue
-            for sequence, line in reversed(list(enumerate(quote_lines(turn[key])))):
-                if not 3 <= len(line) <= 140 or line.endswith(("?", "？")):
+            for sequence, line in reversed(list(enumerate(quote_lines(turn[key], dialogue=mixed_scene)))):
+                if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
                     continue
                 text = line.casefold()
                 words = sum(len(t) for t in terms if t in text)
@@ -466,8 +479,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for role, key in (("user", "message"), ("assistant", "reply")):
             if not plot_line(other, role):
                 continue
-            line = next(quote_lines(other[key]), "")
-            if not 3 <= len(line) <= 140 or line.endswith(("?", "？")) or not grams(line) & grams(previous):
+            line = next(quote_lines(other[key], dialogue=mixed_scene), "")
+            if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")) or not grams(line) & grams(previous):
                 continue
             if excluded is not None and not any(
                 word in previous and word not in excluded for word in recall_terms(line, None)
@@ -499,12 +512,16 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         turn = omitted[location["position"]]
         role = anchor["role"]
         text = turn["message" if role == "user" else "reply"]
+        # The opening of a correction may itself already be among the matches.
+        matched = {loc["sequence"] for loc, item in hits[:MIXED_FACT_BUDGET]
+                   if loc["position"] == location["position"] and item["role"] == role}
         sequence = location["sequence"] + 1
-        line = next(islice(quote_lines(text), sequence, None), "")
-        if 3 <= len(line) <= 140 and not line.endswith(("?", "？")):
+        while sequence in matched:
+            sequence += 1
+        line = next(islice(quote_lines(text, dialogue=True), sequence, None), "")
+        if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
             pair = ({**location, "sequence": sequence}, _quote(turn, role, line, dates))
-            if pair not in hits[:MIXED_FACT_BUDGET]:
-                hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
+            hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
     if extra and len(hits) < limit:
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
         hits.extend(pair for key, pair in extra.items() if key not in direct)

@@ -488,6 +488,20 @@ async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(st
     assert calls == [True]
 
 
+def test_mixed_review_splits_only_oversized_passages_between_speeches():
+    from services.character_chat_recall import quote_lines
+
+    first = "阿梨说：“" + "听我说完。" * 17 + "旧票上写的‘三点’不算了。”"
+    second = "阿梨把票递给夜子：“咱们改坐四点半的船。”"
+    private = "船务员后来私下又把票改到了五点，夜子还没收到消息。"
+    text = first + second + private
+    assert len(text) > 140
+    assert list(quote_lines(text)) == [text]
+    assert list(quote_lines(text, dialogue=True)) == [first, second, private]
+    assert list(quote_lines(second + private, dialogue=True)) == [second + private]
+    assert not list(quote_lines(first + "“未完", dialogue=True))
+
+
 @pytest.mark.asyncio
 async def test_mixed_review_keeps_the_value_after_its_subject(story_session):
     _, session = story_session

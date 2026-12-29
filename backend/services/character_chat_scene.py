@@ -11,6 +11,7 @@ from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tok
 from inference.creative_task import plot_line
 from inference.generation_request import ContextAuthorityChangedError
 from services.character_chat_recall import (
+    STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     _quote,
     _spoken_question,
@@ -35,6 +36,9 @@ _CURRENT_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|走到|到|在)" 
 _DESTINATION = rf"(?P<verb>[\u3400-\u9fff])[\u3400-\u9fff]{{1,2}}(?P=verb)到{_WHERE}去了"
 _REQUEST = r"(?:(?:先|再|能|请|方便)?(?:(?:跟我|给我)?说(?:说|下)|告诉我)|还有|你知道|想问下)"
 _OTHER_QUESTION = re.compile(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]|在哪.*[啊呢呀]$")
+_CURRENT_ACTIVITY = re.compile(
+    rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_NOW}在(?:哪里|哪儿|何处|什么地方)[\u3400-\u9fff]+"
+)
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
     rf"(?:(?:{_GROUP}|咱)?{_NOW}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_NOW})?)"
@@ -72,6 +76,8 @@ def asks_mixed_scene(message, character):
         match = _MIXED_SCENE.fullmatch(clause)
         if match and (not match["topic"] or match["request"]):
             subjects.add(match["person"])
+        elif activity := _CURRENT_ACTIVITY.fullmatch(clause):
+            subjects.add(activity["person"])
         elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause)):
             other = True
     return len(subjects) > 1 or (bool(subjects) and other)
@@ -96,8 +102,8 @@ def _candidates(rows, *, ranked=False, character=None):
         for role, key in (("assistant", "reply"), ("user", "message")):
             if not plot_line(turn, role):
                 continue
-            for seq, quote in reversed(list(enumerate(quote_lines(turn[key])))):
-                if not 3 <= len(quote) <= 140 or quote in seen:
+            for seq, quote in reversed(list(enumerate(quote_lines(turn[key], dialogue=ranked)))):
+                if not 3 <= len(quote) <= STORY_QUOTE_CHARS or quote in seen:
                     continue
                 priority = (character and character in quote) or re.search(r"我|你|咱|俩|共同|一起|抵达|离开|更正|说错", quote)
                 bucket = preferred if priority else others
@@ -166,7 +172,7 @@ async def select_scene(indexed, summaries, primary, folded, generate, window, da
             if not 0 <= mark["start"] < mark["end"] <= len(text) or mark["role"] not in ("user", "assistant"):
                 raise SceneRecallError()
             quote = text[mark["start"]:mark["end"]]
-            if quote and len(quote) <= 140 and memory_evidence_allowed(quote):
+            if quote and len(quote) <= STORY_QUOTE_CHARS and memory_evidence_allowed(quote):
                 return _record(turn, {"role": mark["role"], "quote": quote}, dates, parent_id)
         break
 

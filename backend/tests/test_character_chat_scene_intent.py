@@ -44,6 +44,8 @@ def test_destination_needs_another_question_and_current_perspective(location):
 
 @pytest.mark.parametrize("location", [
     "夜子你现在在哪呢？",
+    "你现在在哪儿浇水？",
+    "你这会儿在哪里整理资料？",
     "你这会儿人在哪呀夜子，",
     "跟我说说咱们现在在哪儿呗。",
     "你知道我们现在在什么地方吗？",
@@ -69,6 +71,8 @@ def test_combined_location_requests(message):
     "你现在在哪儿呀快告诉我？",
     "夜子你现在在哪，我不知道你在哪",
     "你现在的位置，天气怎么样？",
+    "你昨天在哪儿浇水？花束要扎几束？",
+    "你在哪里遇见他？花束要扎几束？",
     "小满问我你现在在哪儿，我说我也不知道。",
 ])
 def test_location_mentions_do_not_create_a_second_request(message):
