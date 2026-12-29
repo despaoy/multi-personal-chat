@@ -642,10 +642,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         sequence = location["sequence"] + 1
         while sequence in matched:
             sequence += 1
-        line = next(islice(quote_lines(text, dialogue=True), sequence, None), "")
-        if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
-            pair = ({**location, "sequence": sequence}, _quote(turn, role, line, dates))
-            hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
+        # A delivery sentence can precede the matching fact. Keep it tied to
+        # this occurrence even when an identical introduction appears later.
+        previous = location["sequence"] - 1
+        lines = list(islice(quote_lines(text, dialogue=True), sequence + 1))
+        for index in (sequence, previous):
+            if index == previous and (not perspective or len(hits) >= fact_budget or index in matched):
+                continue
+            if not 0 <= index < len(lines):
+                continue
+            line = lines[index]
+            if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
+                pair = ({**location, "sequence": index}, _quote(turn, role, line, dates))
+                hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}

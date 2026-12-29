@@ -1445,6 +1445,28 @@ def test_repeated_intro_cannot_fill_the_reader_with_different_neighboring_senten
     assert lines[0] in quotes and quotes.count(intro) <= 3
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gap", [0, 24])
+async def test_relay_keeps_the_introduction_of_the_matching_utterance(story_session, gap):
+    _, session = story_session
+    intro = "阿晴打来电话对夜子说。"
+    lines = [intro + "明早发船。", *(f"墙上挂着第{i}只木偶。" for i in range(gap)), intro + "月色很好。"]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。") for i, line in enumerate(lines)]
+    request = prepare_request(session, turns, "谁告诉你明早发船的？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "阿晴" in str(messages) and "电话" in str(messages) and "月色很好" not in str(messages)
+            return "阿晴打电话告诉我的。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        fact = next(item for item in pool if item["quote"] == "明早发船。")
+        sender = fact["同条上句"]
+        assert pool[sender - 1]["quote"] == intro
+        return json.dumps(["含来源", ["转述", "成立", [fact["id"], sender], "明早发船", "阿晴", "电话"]])
+
+    await generate_character_response(request, generate)
+
+
 def test_dense_hints_share_embedding_slots_with_unmarked_history():
     from services.character_chat_recall import story_candidates
 
