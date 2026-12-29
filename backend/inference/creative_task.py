@@ -72,11 +72,16 @@ class CreativeTask:
         if any("获知记录日期" in item for item in evidence):
             date_note = "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
         if "提问顺序" in evidence[0]:
-            count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
-            reply = "\n说清各项事实及对应来源，" if delivery else f"\n说全已知的{count}项结果，"
+            if delivery:
+                reply = "\n按提问顺序逐项回答，只说所问的具体值，问到来源才讲来历。摘录是选段，不能用条数或顺序推断总次数。"
+            else:
+                count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
+                reply = (
+                    f"\n说全已知的{count}项结果，按提问顺序把摘录对应到人或事物，保留原文中的具体值。"
+                    "自然说出所问事实，问到来源才讲来历。"
+                )
             reply += (
-                "按提问顺序把摘录对应到人或事物，保留原文中的具体值。"
-                "自然说出所问事实，问到来源才讲来历。只有地点就只报地点，别补动作、对象或目的。"
+                "只有地点就只报地点，别补动作、对象或目的。"
                 "只有对方问到且条件充分时才给出推断。"
             )
             if scope == "部分":
