@@ -1238,6 +1238,19 @@ def test_shared_excerpt_keeps_separate_question_positions(mode):
             _selected([mode, correction, ["不明"], invalid], candidates, "夜子")
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_nested_answers_keep_only_the_longer_verified_span(reverse):
+    from services.character_chat_selection import _selected
+
+    spans = ["最想去星河湾", "最想去星河湾看鲸"]
+    facts = [["亲历", "成立", 1, text] for text in spans]
+    candidates = [{"quote": "夜子说自己最想去星河湾看鲸，没听到后面的私语。"}]
+    evidence = _selected(["仅结果", *(facts[::-1] if reverse else facts)], candidates, "夜子")
+    assert len(evidence) == 1
+    assert evidence[0]["quote"] == spans[1]
+    assert evidence[0]["提问顺序"] == [1, 2]
+
+
 def test_one_excerpt_can_cover_all_three_questions():
     from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected

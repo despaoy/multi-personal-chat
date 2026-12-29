@@ -227,11 +227,16 @@ def _known_facts(scope, facts, candidates, question, opening=""):
         offset = candidate["quote"].index(span)
         # Two questions can share a quote but differ in whether their premise was right.
         key = (i, offset)
-        source = (delivery, method, *fact[3:]) if status != "不明" else None
+        source = (delivery, method, *excerpt[1:]) if status != "不明" else None
         if key in selected:
             if not ordered or source is None or source != excerpts[key]:
                 raise ValueError("Duplicate story fact")
             shared = selected[key]
+            if shared["quote"] != span:
+                # Same source and offset guarantee that one verified span contains the other.
+                if shared["事实状态"] != "成立" or status != "成立":
+                    raise ValueError("Duplicate story fact")
+                shared["quote"] = max(shared["quote"], span, key=len)
             first = shared["提问顺序"]
             shared["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
             if shared["事实状态"] != status:
