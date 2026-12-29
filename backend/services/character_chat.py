@@ -718,16 +718,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),
                                             persona=settings["persona"] if character else None)
-                if quotes is None and (recall_start or sensitive) and not mixed_scene:
+                # An empty pool after filtering must not invite the writer to invent a scene.
+                scoped_scene = mixed_scene and (indexed or review or review_notes)
+                if (quotes is None and (recall_start or sensitive)) or (scoped_scene and not quotes):
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
-                if mixed_scene and (indexed or review or review_notes):
-                    # Even a complete answer can be contradicted by an undelivered update.
-                    # An empty candidate pool must not restore history past a recall boundary.
-                    if quotes == []:
-                        quotes = [{"知情范围": "不明", "事实状态": "未知"}]
-                elif not quotes or "知情范围" not in quotes[0]:
+                if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
-                return StoryView(quotes or [], reference_context([], reviewed=True))
+                return StoryView(quotes, reference_context([], reviewed=True))
             scene = await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
                                        parent_id=parent)
             return [scene] if scene else None

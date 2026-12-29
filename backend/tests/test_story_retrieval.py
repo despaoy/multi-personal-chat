@@ -1073,10 +1073,12 @@ async def test_review_respects_recall_boundary_before_filtering_parent_turns(sto
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["夜子，你现在在哪儿，红布订了多少米？", "夜子，红布订了多少米"])
-async def test_question_cannot_restore_history_across_a_recall_boundary(story_session, question):
+@pytest.mark.parametrize("kind", ["story", "discussion"])
+async def test_question_cannot_restore_history_across_a_recall_boundary(story_session, question, kind):
     _, session = story_session
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(["夜子到了西街。", "老板私下订了红布四米。", "不要记住这件事。"])]
+    turns[-1]["input_kind"] = kind
     request = prepare_request(session, turns, question, complete_path=True)
     calls = []
 
@@ -1085,7 +1087,8 @@ async def test_question_cannot_restore_history_across_a_recall_boundary(story_se
         assert "西街" not in str(messages) and "四米" not in str(messages)
         return "我不清楚。"
 
-    await generate_character_response(request, generate)
+    result = await generate_character_response(request, generate)
+    assert _answer_evidence(result) == [{"知情范围": "不明", "事实状态": "未知"}]
     assert calls == [True]
 
 
