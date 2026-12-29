@@ -973,7 +973,20 @@ def test_mixed_review_keeps_decimal_values_and_sentence_boundaries():
     assert list(quote_lines(text, dialogue=True)) == ["上次重21.5千克。", "今天重22.3千克.", "差0.8千克！"]
 
 
-def test_mixed_review_splits_only_oversized_passages_between_speeches():
+def test_adjacent_attributed_speeches_can_be_verified_for_different_listeners():
+    from services.character_chat_recall import quote_lines
+
+    first = "站长对夜子说：“七点开车。”"
+    second = "随后他私下对黎明说：“改成八点。”"
+    third = "黎明告诉小雨：「‘八点’是新时间。」"
+    text = first + second + third
+    assert list(quote_lines(text, dialogue=True)) == [first, second, third]
+    assert list(quote_lines(text)) == [text]
+    for text in ("“七点开车。”站长说，“不过要等通知。”", "假如他说：“七点。”，我就回答：“好的。”"):
+        assert list(quote_lines(text, dialogue=True)) == [text]
+
+
+def test_mixed_review_splits_oversized_passages_between_speeches():
     from services.character_chat_recall import quote_lines
 
     first = "阿梨说：“" + "听我说完。" * 17 + "旧票上写的‘三点’不算了。”"

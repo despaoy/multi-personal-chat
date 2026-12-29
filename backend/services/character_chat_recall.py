@@ -22,16 +22,25 @@ def quote_spans(original, *, dialogue=False):
     if dialogue:
         # Keep decimal measurements in one excerpt without shifting original offsets.
         masked = re.sub(r"(?<=\d)\.(?=\d)", "·", masked)
-    # A sentence ending inside a closing quote can join several speeches into
-    # one oversized passage. Keep short passages and individual quotes intact.
+    # Keep each introduction with its speech. Two speeches can have different
+    # listeners even if both fit in a single excerpt.
     endings = set()
-    if dialogue and len(original) > STORY_QUOTE_CHARS:
-        endings = {end for _, end, text in quotes if text.rstrip().endswith(("。", "！", "？", ".", "!", "?"))}
+    boundaries = set()
+    if dialogue:
+        previous = None
+        for left, right, text in quotes:
+            if text.rstrip().endswith(("。", "！", "？", ".", "!", "?")):
+                endings.add(right)
+            attributed = right in endings and left > 0 and original[left - 1] in "：:"
+            if previous and attributed and original[previous].isalnum():
+                boundaries.add(previous)
+            previous = right if attributed else None
     for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):
         start, end = match.span()
-        if endings and end - start > STORY_QUOTE_CHARS:
+        cuts = endings if end - start > STORY_QUOTE_CHARS else boundaries
+        if cuts:
             for cut in range(start + 1, end):
-                if cut in endings:
+                if cut in cuts:
                     yield start, cut
                     start = cut
         yield start, end
