@@ -159,6 +159,15 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
+def _current_opening(session, turns):
+    """Validate the fork against the original pivot, even when it was a discussion."""
+    history = session["baseline"]["history"]
+    if (history and "hypothesis" not in history[-1]) or (not history and session.get("source_turn_id")):
+        return ""
+    raw = _branch_openings(session, turns, session["hypothesis"], {})
+    return raw[-1][1] if raw and raw[-1][0] == len(turns) else ""
+
+
 def _dialogue_dates(turns, today):
     dates = {}
     for turn in turns:
@@ -220,6 +229,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     prose = task is not None and input_kind != "source"
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
+    mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
+                   and asks_mixed_scene(message, task.character))
+    opening = _current_opening(session, turns) if mixed_scene else ""
     if task:
         if prose and complete_path:
             # Only a complete active path proves adjacency across retired rows. Number it
@@ -386,8 +398,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     primary_count = 0
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
     openings = _branch_openings(session, turns, premise, edits)
-    # Only the current fork's own text can establish a new starting location.
-    opening = openings[-1][1] if openings and not edits and openings[-1][0] == len(turns) else ""
     # A trimmed parent opening can force every premise back into the final message.
     # Keep the same timeline on visible turns, summaries and recovered quotes.
     stages, starts = {}, {}
@@ -519,8 +529,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 data["本轮提问日期（今天）"] = today
             return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
-        mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
-                       and asks_mixed_scene(message, task.character))
         choose_story = complete_path and prose and input_kind == "story" and (not scene_question or mixed_scene)
         if scene_question or mixed_scene:
             start = len(inherited) if session["mode"] == "branch" else 0
@@ -583,7 +591,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
                                             branch_hypothesis=premise if character else "",
-                                            opening=opening if mixed_scene else "")
+                                            opening=opening if openings else "")
                 if mixed_scene and indexed:
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.

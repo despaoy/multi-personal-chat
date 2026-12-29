@@ -472,6 +472,37 @@ async def test_mixed_location_from_current_opening(story_session, trimmed):
 
 
 @pytest.mark.asyncio
+async def test_manual_relationship_does_not_replace_the_current_opening(story_session):
+    from services.character_chat_selection import StorySelectionError
+
+    repo, root = story_session
+    pivot = repo.commit_turn(root, "first", "我们出门了。", "嗯。", "fixture", input_kind="story")
+    parent = repo.create("1", root["character_id"], "旧址", hypothesis="夜子在北桥。",
+                         source_session_id=root["id"], source_revision=root["revision"] + 1, source_turn_id=pivot["id"])
+    discussion = repo.commit_turn(parent, "idea", "换个地方吧。", "好。", "fixture", input_kind="discussion")
+    child = repo.create("1", root["character_id"], "新址", hypothesis="夜子在南亭。",
+                        source_session_id=parent["id"], source_revision=parent["revision"] + 1,
+                        source_turn_id=discussion["id"])
+    child = repo.update_relationship("1", child["id"], child["revision"], "familiar", "叫我东海。")
+    turns = [dict(id="later", session_id=child["id"], input_kind="story", message="店主还没公布价格。", reply="嗯。")]
+    request = prepare_request(child, turns, "夜子，你现在在哪儿，红布多少钱？", complete_path=True)
+
+    async def review(location):
+        async def generate(*, stream=True, **kwargs):
+            if stream:
+                return "我在南亭。"
+            return json.dumps(["仅结果", ["开场", location], ["不明"]])
+        return await generate_character_response(request, generate)
+
+    result = await review("南亭")
+    assert _answer_evidence(result)[0]["quote"] == "南亭"
+    assert "东海" in str(result.plan.messages)
+    for location in ("北桥", "东海"):
+        with pytest.raises(StorySelectionError):
+            await review(location)
+
+
+@pytest.mark.asyncio
 async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(story_session):
     _, session = story_session
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
