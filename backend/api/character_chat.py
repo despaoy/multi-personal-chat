@@ -585,11 +585,14 @@ async def generation_event_stream(session_id: str, request_id: str, owner=Depend
     )
 
 
-@router.post("/{session_id}/messages/{turn_id}/retract")
-def retract_message(session_id: str, turn_id: str, body: Revision, owner=Depends(account), repo=Depends(repository)):
-    session = call(repo.retract, owner, session_id, turn_id, body.revision)
+def _session_receipt(repo, session):
     _attach_author_clues(repo, session)
     return session
+
+
+@router.post("/{session_id}/messages/{turn_id}/retract")
+def retract_message(session_id: str, turn_id: str, body: Revision, owner=Depends(account), repo=Depends(repository)):
+    return _session_receipt(repo, call(repo.retract, owner, session_id, turn_id, body.revision))
 
 
 @router.post("/{session_id}/turns/{turn_id}/revision")
@@ -606,24 +609,27 @@ def revise_turn(session_id: str, turn_id: str, body: ReplyRevision, owner=Depend
 @router.put("/{session_id}/creative")
 def update_creative(session_id: str, body: CreativeUpdate, owner=Depends(account), repo=Depends(repository)):
     try:
-        return call(
+        session = call(
             repo.update_creative, owner, session_id, body.revision, body.creative.model_dump(),
             conflict_detail="会话已变化，请刷新后重新核对创作设定",
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    return _session_receipt(repo, session)
 
 
 @router.put("/{session_id}/relationship")
 def update_relationship(session_id: str, body: RelationshipContent, owner=Depends(account), repo=Depends(repository)):
-    return call(repo.update_relationship, owner, session_id, body.revision, body.stage, body.summary, body.dimensions)
+    session = call(repo.update_relationship, owner, session_id, body.revision, body.stage, body.summary, body.dimensions)
+    return _session_receipt(repo, session)
 
 
 @router.post("/{session_id}/relationship-proposal")
 def resolve_relationship_proposal(
     session_id: str, body: RelationshipDecision, owner=Depends(account), repo=Depends(repository)
 ):
-    return call(repo.resolve_relationship_proposal, owner, session_id, body.revision, body.proposal_id, body.accept)
+    session = call(repo.resolve_relationship_proposal, owner, session_id, body.revision, body.proposal_id, body.accept)
+    return _session_receipt(repo, session)
 
 
 @router.post("/{session_id}/memories", status_code=201)

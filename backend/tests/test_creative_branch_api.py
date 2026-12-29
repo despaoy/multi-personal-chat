@@ -193,7 +193,18 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     assert retained == client.get(url).json()["session"]["state"]
     current = repo.get("1", sid)
     assert "cast_knowledge" not in current["state"]
-    repo.update_creative("1", sid, current["revision"], {**config, "settings": [{**card, "title": "船长"}]})
+    def save_card(revision, **changes):
+        creative = {**config, "settings": [{**card, **changes}]}
+        return client.put(f"{url}/creative", json=dict(revision=revision, creative=creative)).json()
+
+    locked = save_card(current["revision"], locked=True)
+    assert locked["state"]["cast_knowledge"] == expected
+    relation = client.put(f"{url}/relationship", json=dict(revision=locked["revision"], stage="familiar")).json()
+    assert relation["state"]["summaries"][0]["knowledge_clues"] == expected
+    unlocked = save_card(relation["revision"], locked=False)
+    renamed = save_card(unlocked["revision"], title="船长")
+    assert renamed["state"]["cast_knowledge"] == []
+    assert "cast_knowledge" not in repo.get("1", sid)["state"]
     assert client.get(url).json()["session"]["state"]["cast_knowledge"] == []
     client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
     assert client.get(url).status_code == 404
