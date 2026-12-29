@@ -35,8 +35,8 @@ def branch(tmp_path, monkeypatch):
         db.close_connection()
 
 
-def _proposal(turn, **overrides):
-    quote = {"turn_id": turn["id"], "role": "assistant", "quote": turn["reply"]}
+def _proposal(turn, ref="T1", **overrides):
+    quote = {"turn_id": ref, "role": "assistant", "quote": turn["reply"]}
     return json.dumps({"summary": "双方到达城楼。", "scene": quote, "evidence": [quote], **overrides})
 
 
@@ -52,7 +52,7 @@ async def test_recent_summary_only_uses_spare_budget(branch, count):
     limit = sum(estimated_tokens(m["content"]) + 4 for m in full) + raw.max_tokens + CONTEXT_SAFETY_MARGIN_TOKENS
 
     writer = AsyncMock()
-    writer.complete.return_value = _proposal(turns[-1], summary="司书留在城楼。", scene=None)
+    writer.complete.return_value = _proposal(turns[-1], f"T{count}", summary="司书留在城楼。", scene=None)
     session["state"] = await enrich_summary(session, turns, "recent", config=CONFIG, completion=writer)
     request = prepare_request(session, turns, "继续。")
     assert build_generation_request(replace(request, context_window_tokens=limit)).messages == full
@@ -84,12 +84,13 @@ async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_stor
     writer.complete.assert_awaited_once()
     messages = writer.complete.await_args.args[0]
     assert json.loads(messages[-1]["content"])["turns"] == [
-        {"turn_id": "1", "assistant": author["reply"]},
-        {"turn_id": "8", "user": "对话8", "assistant": "回答8。"},
+        {"turn_id": "T1", "assistant": author["reply"]},
+        {"turn_id": "T2", "user": "对话8", "assistant": "回答8。"},
     ]
     segment, = valid_summaries(session["state"], history)
     assert "knowledge" not in segment
     assert segment["scene"]["role"] == "assistant"
+    assert segment["scene"]["turn_id"] == segment["evidence"][0]["turn_id"] == author["id"]
     assert [s["turn_id"] for s in segment["sources"]] == ["1", "8"]
     assert creative_summary_segment(session, history)[0]["id"] == "9"
     author["message"] = "新指令"
@@ -101,7 +102,7 @@ async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_stor
 async def test_author_text_cannot_be_cited_even_when_a_model_guesses_it(branch, field):
     repo, session = branch
     turn = repo.commit_turn(session, "author", "我们到了西港。", "我们到了城楼。", "test", input_kind="author")
-    hidden = {"turn_id": turn["id"], "role": "user", "quote": turn["message"]}
+    hidden = {"turn_id": "T1", "role": "user", "quote": turn["message"]}
     writer = AsyncMock()
     writer.complete.return_value = _proposal(turn, **{field: hidden if field == "scene" else [hidden]})
     state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
@@ -126,7 +127,7 @@ async def test_creative_worker_only_writes_a_current_authorized_summary(branch, 
     async def complete(messages):
         if mode == "superseded":
             repo.retract("1", sid, turn["id"], repo.current_revision("1", sid))
-        marker = dict(turn_id=turn["id"], role="user", quote=disclosure, method="转述")
+        marker = dict(turn_id="T1", role="user", quote=disclosure, method="转述")
         return _proposal(turn, knowledge=[marker, marker])
 
     writer = AsyncMock()
@@ -166,7 +167,7 @@ def _cast_session(branch, mode):
     session["state"]["cast_ids"] = {card["id"]: f"internal-{i}" for i, card in enumerate(cards)}
     session["baseline"]["state"] = session["state"]
     turn = dict(id="one", session_id=session["id"], message="继续。", reply="白鹭和司书看到小满推开北门。")
-    return session, turn, dict(turn_id="one", role="assistant", quote=turn["reply"], method="目睹")
+    return session, turn, dict(turn_id="T1", role="assistant", quote=turn["reply"], method="目睹")
 
 
 @pytest.mark.asyncio
@@ -218,9 +219,9 @@ async def test_delayed_summary_does_not_assign_old_turns_to_a_recreated_namesake
     session, history = repo.snapshot("1", session["id"], include_active_states=False)
     writer = AsyncMock()
     summarize = partial(enrich_summary, session, history, "job", database=repo.database, config=CONFIG, completion=writer)
-    for target in (old, new):
-        marker = dict(turn_id=target["id"], role="assistant", quote=target["reply"], method="目睹", cast_index=1)
-        writer.complete.return_value = _proposal(new, scene=None, knowledge=[marker])
+    for ref, target in (("T1", old), ("T2", new)):
+        marker = dict(turn_id=ref, role="assistant", quote=target["reply"], method="目睹", cast_index=1)
+        writer.complete.return_value = _proposal(new, "T2", scene=None, knowledge=[marker])
         state = await summarize()
         turns = json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]
         assert [t["allowed_cast"] for t in turns] == [[], [1]]
@@ -256,7 +257,7 @@ async def test_roleplay_does_not_backfill_unmarked_summaries(branch):
     writer.complete.side_effect = [
         _proposal(old),
         _proposal(new, summary="司书关上北门。", scene=None, knowledge=[
-            dict(turn_id="new", role="assistant", quote=new["reply"], method="亲历"),
+            dict(turn_id="T1", role="assistant", quote=new["reply"], method="亲历"),
         ]),
     ]
     session["state"] = await enrich_summary(session, [old], "first", config=CONFIG, completion=writer)
@@ -264,7 +265,8 @@ async def test_roleplay_does_not_backfill_unmarked_summaries(branch):
     previous, latest = valid_summaries(state, [old, new])
     assert "knowledge" not in previous
     assert latest["knowledge"][0]["turn_id"] == "new"
-    assert [row["turn_id"] for row in json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]] == ["new"]
+    assert json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"] == [
+        {"turn_id": "T1", "user": new["message"], "assistant": new["reply"]}]
 
 
 @pytest.mark.asyncio
@@ -273,7 +275,7 @@ async def test_roleplay_rejects_unverifiable_knowledge(branch, invalid):
     repo, session = branch
     session["state"]["creative"]["mode"] = "roleplay"
     turn = repo.commit_turn(session, "author", "隐藏密道。", "我看见北门打开了。", "test", input_kind="author")
-    marker = dict(turn_id=turn["id"], role="assistant", quote=turn["reply"], method="目睹")
+    marker = dict(turn_id="T1", role="assistant", quote=turn["reply"], method="目睹")
     other = {
         "author": dict(role="user", quote=turn["message"]),
         "foreign": dict(turn_id="other"),
