@@ -12,11 +12,6 @@ ACTOR_IDENTITY = (
 )
 
 
-def has_actor_card(settings, name):
-    return any(card["enabled"] and card["kind"] == "character"
-               and card["title"].strip().casefold() == name.strip().casefold() for card in settings)
-
-
 _CREATIVE_MODES = {
     "roleplay": (
         f"以角色本人的口吻接戏，不替玩家做决定。{_PLAYER_VOICE}"
@@ -26,12 +21,6 @@ _CREATIVE_MODES = {
     "novel": "续写小说正文，遵循作者指定的视角和文风。第一人称的‘我’随叙述者或说话人确定。",
 }
 _HISTORY_LABELS = {"author": "【作者指令，角色听不到】", "discussion": "【剧情讨论】", "source": "【原作查询】"}
-
-
-def plot_line(turn, role):
-    """Only in-story speech and accepted prose can establish a scene."""
-    kind = turn.get("input_kind", "story")
-    return kind == "story" or (kind == "author" and role == "assistant")
 
 
 @dataclass(frozen=True)

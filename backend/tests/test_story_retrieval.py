@@ -532,6 +532,35 @@ async def test_removed_namesake_only_disambiguates_eligible_lines(story_session,
     assert review.get("identity") == (None if blocked else "沉着")
 
 
+@pytest.mark.parametrize("at_input,at_reply", [(True, True), (False, True), (True, False)])
+def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_input, at_reply):
+    from services.character_chat import _historical_identity
+
+    repo, parent = story_session
+    sid = parent["id"]
+    config = parent["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子", content="船长的暗号是海燕。", enabled=True, locked=False)
+
+    def set_card(enabled):
+        return repo.update_creative("1", sid, repo.current_revision("1", sid),
+                                    {**config, "settings": [card] if enabled else []})
+
+    turn = repo.commit_turn(set_card(at_input), "first", "夜子看见蓝旗。", "夜子听见钟声。", "test")
+    if at_reply != at_input:
+        turn = repo.commit_turn(set_card(at_reply), "reroll", turn["message"], "夜子看见黄旗。", "test",
+                                replace_turn_id=turn["id"])
+    parent = set_card(False)
+    for title in ("新航程", "从继承点再分叉"):
+        child = repo.create("1", parent["character_id"], title, source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=turn["id"])
+        repo.delete_sessions("1", [parent])
+        parent = repo.get("1", child["id"])
+        assert "海燕" not in str(parent["baseline"])
+        for role, field, expected in (("user", "message", at_input), ("assistant", "reply", at_reply)):
+            identity = _historical_identity(parent, [], None, [(0, role, turn[field])])
+            assert identity == ("沉着" if expected else None)
+
+
 def test_unpunctuated_questions_only_expand_roleplay_review():
     from services.character_chat_recall import story_candidates
 

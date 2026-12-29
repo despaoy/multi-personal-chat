@@ -16,10 +16,11 @@ from character.decision_policy import relationship_stage_guidance
 from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
 from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
+from character.story import has_actor_card, plot_line
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
-from inference.creative_task import CreativeTask, has_actor_card, plot_line
+from inference.creative_task import CreativeTask
 from inference.generation_options import read_generation_options
 from inference.generation_request import (
     ContextAuthorityChangedError,
@@ -251,6 +252,13 @@ def _historical_identity(session, turns, start_states, sources):
         if name not in quote.casefold():
             continue
         if position < len(history):
+            source = history[position]
+            if source.get("character_revision") != session["character_revision"]:
+                continue
+            if "namesake_roles" in source:
+                if role in source["namesake_roles"]:
+                    return settings["persona"]
+                continue
             # Inherited snapshots have no parent baseline. Never consult a live parent.
             if position and history[position - 1]["session_id"] == history[position]["session_id"]:
                 previous = history[position - 1]

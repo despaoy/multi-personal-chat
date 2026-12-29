@@ -6,9 +6,9 @@ import re
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.quoted_erasure_authority import masked_quotes
+from character.story import plot_line
 from db.errors import RevisionConflictError
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
-from inference.creative_task import plot_line
 from inference.generation_request import ContextAuthorityChangedError
 from services.character_chat_recall import (
     STORY_QUOTE_CHARS,

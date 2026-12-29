@@ -12,6 +12,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from typing_extensions import TypedDict
 
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
+from character.story import has_actor_card, plot_line
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -537,6 +538,24 @@ class CharacterChatRepository:
             "memories": source["state"]["memories"],
         }
 
+    def _fork_namesakes(self, source, turns, snapshots):
+        """Use the existing checkpoints except where a revision changed the source."""
+        name = source["character"]["settings"]["name"]
+        revised = [turn for turn in turns if turn["replaces_turn_id"]]
+        starts = {}
+        for i in range(0, len(revised), 100):
+            starts.update(self.story_start_states(source, revised[i:i + 100]))
+        previous = source["baseline"]["state"]
+        for turn in snapshots:
+            roles = []
+            for role in ("user", "assistant"):
+                start = starts.get((turn["id"], role), previous)
+                if plot_line(turn, role) and has_actor_card(start.get("creative", {}).get("settings", ()), name):
+                    roles.append(role)
+            if roles:
+                turn["namesake_roles"] = roles
+            previous = turn["state_after"]
+
     def _inheritance_history(self, source, through_turn):
         inherited = source["baseline"]["history"]
         if through_turn:
@@ -571,6 +590,8 @@ class CharacterChatRepository:
                 "source_corpus_id": source["source_corpus_id"],
             })
         if through_turn and source["mode"] == "branch":
+            if "creative" in source["state"]:
+                self._fork_namesakes(source, turns, history[len(inherited):])
             # The parent's pre-turn baseline is not copied into its child's history.
             first = history[len(inherited)]
             before = source["baseline"]["state"]["relationship"]

@@ -16,9 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
+from character.story import has_actor_card, plot_line
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
-from inference.creative_task import ACTOR_IDENTITY, has_actor_card, plot_line
+from inference.creative_task import ACTOR_IDENTITY
 from infra.environment import read_bool
 from services.character_chat_policy import (
     chat_task_config,

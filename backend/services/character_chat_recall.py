@@ -8,7 +8,7 @@ from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
-from inference.creative_task import plot_line
+from character.story import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 STORY_QUOTE_CHARS = 140
