@@ -368,6 +368,23 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     repeats = set()
     rows = []
     omitted = {}
+    # A topic can be split differently in a question and a relay. Trace a short
+    # chain of consecutive mentions back from a stronger match.
+    links = {}
+
+    def linked_match(turn, shared, direct):
+        position = turn["position"]
+        for gram in shared:
+            key = (turn["session_id"], turn.get("plot_stage"), gram)
+            if direct:
+                links[key] = (position, 1)
+            elif key in links:
+                later, count = links[key]
+                if later - position <= 1 and count < MAX_RECOVERED_QUOTES:
+                    links[key] = (position, count + 1)
+                    return True
+        return direct
+
     for turn, allowed, compacted, index in reversed(indexed):
         if not allowed:
             break
@@ -397,9 +414,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if topics and not topics.isdisjoint(text):
                     # “纸杯” should not outrank the actual answer to “哪种纸”.
                     words += len(topics.intersection(segment(text)))
-                overlap = len(query & grams(text))
+                shared = query & grams(text)
+                overlap = len(shared)
                 location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
-                if words or overlap >= 2:
+                matched = words > 0 or overlap >= 2
+                if perspective and shared:
+                    matched = linked_match(turn, shared, matched)
+                if matched:
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
                 elif semantic and len(extra) - len(repeats) < limit:
                     key = (turn["session_id"], role, line)
@@ -529,14 +550,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         end = bridge and following(bridge, prompt + " " + head[1]["quote"].casefold())
         if end and head[1].get("阶段") == bridge[1].get("阶段") == end[1].get("阶段"):
             hits = [head, bridge, end] + [pair for pair in hits[1:] if pair not in (bridge, end)]
-    if mixed_scene and hits:
+    if hits and (mixed_scene or (perspective and len(hits) < fact_budget)):
         # A speaker can introduce a fact in one sentence and give its value in the next.
         location, anchor = hits[0]
         turn = omitted[location["position"]]
         role = anchor["role"]
         text = turn["message" if role == "user" else "reply"]
         # The opening of a correction may itself already be among the matches.
-        matched = {loc["sequence"] for loc, item in hits[:MIXED_FACT_BUDGET]
+        matched = {loc["sequence"] for loc, item in hits[:fact_budget]
                    if loc["position"] == location["position"] and item["role"] == role}
         sequence = location["sequence"] + 1
         while sequence in matched:

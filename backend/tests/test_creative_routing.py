@@ -1067,7 +1067,8 @@ def test_timeline_requires_one_possible_order_within_the_source():
     assert ordered("五十，重申五十，再改七十。", "七十", "五十") == ["五十", "七十"]
 
 
-def test_split_relay_requires_adjacent_sentences_in_one_utterance():
+@pytest.mark.parametrize("mixed", [True, False])
+def test_split_relay_requires_adjacent_sentences_in_one_utterance(mixed):
     from services.character_chat_selection import _selected, _shortlist
 
     def hit(text, index, *, role="user", turn=1, session="s", stage="剧情阶段1"):
@@ -1079,7 +1080,8 @@ def test_split_relay_requires_adjacent_sentences_in_one_utterance():
     facts = ["含来源", ["转述", "成立", 2, "六点半", "船夫", "亲口"]]
 
     def pool(second, *more):
-        return _shortlist("末班船几点开？", [second, *more], False, roleplay=True, scenes=[first])
+        hits = [second, *more] if mixed else [first, second, *more]
+        return _shortlist("末班船几点开？", hits, False, roleplay=True, scenes=[first] if mixed else [])
 
     candidates = pool(hit(line, 1))
     report, = _selected(facts, candidates, "夜子")

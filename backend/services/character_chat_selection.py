@@ -99,7 +99,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=()):
     candidates = []
     previous = None
     for loc, item in sorted(hits, key=chronology):
-        if scenes:
+        if roleplay and "session_id" in loc:
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
             if previous == (scope, loc["sequence"]):

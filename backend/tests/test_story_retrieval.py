@@ -808,7 +808,8 @@ async def test_roleplay_reviews_and_masks_the_whole_measurement(story_session, i
         if stream:
             return "嗯。"
         items = json.loads(messages[-1]["content"])["candidates"]
-        assert [item["quote"] for item in items] == [fact]
+        assert items[0]["quote"] == fact
+        assert all(item["quote"] != "75米。" for item in items)
         return '["仅结果",["目睹","成立",1,"3.75米"]]' if informed else '["不明"]'
 
     request = prepare_request(session, turns, "夜子，红布多长？", complete_path=True, story_vectors=False)
@@ -817,6 +818,31 @@ async def test_roleplay_reviews_and_masks_the_whole_measurement(story_session, i
     assert ("3.75米" in answer) == informed
     assert "75米" not in answer.replace("3.75米", "")
     assert fact not in answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gap", [False, True])
+async def test_roleplay_traces_a_short_topic_only_across_contiguous_turns(story_session, gap):
+    _, session = story_session
+    cost = "木匠把修琴的钱算清后，告诉小满一共是四十六元。"
+    relay = "小满把这笔修琴费原原本本地告诉了茶房的青竹。"
+    heard = "青竹在晚饭时把小满说的修琴费转告了夜子。"
+    lines = [cost, relay, heard, *(f"第{i}号椅子放在走廊。" for i in range(25))]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    if gap:
+        turns[1]["input_kind"] = "discussion"
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        assert [item["quote"] for item in pool] == ([heard] if gap else [cost, relay, heard])
+        return '["不明"]' if gap else '["含来源",["转述","成立",3,"四十六元","青竹","转告"]]'
+
+    req = prepare_request(session, turns, "夜子，修琴花了多少钱呀？谁跟你说的？", complete_path=True)
+    result = await generate_character_response(req, generate)
+    assert ("四十六元" in str(result.plan.messages)) == (not gap)
 
 
 def test_mixed_review_keeps_decimal_values_and_sentence_boundaries():
