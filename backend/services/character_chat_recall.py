@@ -359,7 +359,7 @@ def _spoken_question(outside):
 
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
-                     perspective=False, mixed_scene=False):
+                     perspective=False, mixed_scene=False, hints=()):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -479,6 +479,16 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if partner not in ranked[:direct]:
                     ranked.remove(partner)
                     ranked.insert(direct - 1, partner)
+                break
+
+    # Reserve one slot for an already matching disclosure. The reader still checks who learned what.
+    if hints and len(ranked) > fact_budget:
+        for i in ranked:
+            location, item = rows[i][:2]
+            if (location["position"], item["role"], item["quote"]) in hints:
+                if i not in ranked[:fact_budget]:
+                    ranked.remove(i)
+                    ranked.insert(direct, i)
                 break
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.

@@ -1011,6 +1011,51 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
 
 
 @pytest.mark.asyncio
+async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session):
+    _, session = story_session
+    original = "在最后那天收工时小满告诉夜子，红布订了七米。"
+    lines = [f"夜子，红布订了米色款{i}。" for i in range(45)]
+    lines[7] = original
+    lines.extend(f"夜子走进{place}。" for place in
+                 ["布店", "车站", "茶馆", "染坊", "老宅", "旧书店", "南仓库", "北巷", "桥头", "邮局", "图书馆", "展厅", "黑屋", "工坊", "画室"])
+    turns = [dict(id=str(i), session_id=session["id"], input_kind="story", message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    marker = dict(character_id=session["character_id"], turn_id="7", role="user",
+                  start=0, end=len(original), method="转述")
+    segment = dict(summary="下了订单。", evidence=[dict(turn_id="7", role="user", quote=original)],
+                   sources=[dict(turn_id="7", fingerprint=fingerprint(turns[7]))], source_session_id=session["id"])
+    seen = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        assert "knowledge" not in str(messages)
+        if stream:
+            assert "七米" not in str(messages)
+            return "我不清楚。"
+        items = json.loads(messages[-1]["content"])["candidates"]
+        assert len(items) <= 16
+        seen.append(any(item["quote"] == original for item in items))
+        return '["不明"]'
+
+    async def review(**changes):
+        session["state"]["summaries"] = [{**segment, **changes}]
+        req = prepare_request(session, turns, "夜子，你现在在哪儿，红布订了多少米？",
+                              complete_path=True, story_vectors=False)
+        await generate_character_response(replace(req, context_window_tokens=8192, max_tokens=300), generate)
+
+    await review()
+    await review(knowledge=[marker])
+    await review(knowledge=[dict(marker, character_id="other")])
+    await review(knowledge=[dict(marker, end=2)])
+    await review(knowledge=[marker], source_session_id="other")
+    turns[7]["character_revision"] = session["character_revision"] + 1
+    await review(knowledge=[marker])
+    turns[7].pop("character_revision")
+    turns[7]["reply"] = "已经更正。"
+    await review(knowledge=[marker])
+    assert seen == [False, True, False, False, False, False, False]
+
+
+@pytest.mark.asyncio
 async def test_serial_story_candidates(story_session):
     """Measure joint coverage across a single long story before the model selects facts."""
     _, session = story_session

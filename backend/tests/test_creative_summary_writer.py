@@ -88,6 +88,7 @@ async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_stor
         {"turn_id": "8", "user": "对话8", "assistant": "回答8。"},
     ]
     segment, = valid_summaries(session["state"], history)
+    assert "knowledge" not in segment
     assert segment["scene"]["role"] == "assistant"
     assert [s["turn_id"] for s in segment["sources"]] == ["1", "8"]
     assert creative_summary_segment(session, history)[0]["id"] == "9"
@@ -111,19 +112,22 @@ async def test_author_text_cannot_be_cited_even_when_a_model_guesses_it(branch, 
 @pytest.mark.parametrize("mode", ["single", "disabled", "local_only", "superseded"])
 async def test_creative_worker_only_writes_a_current_authorized_summary(branch, monkeypatch, mode):
     repo, session = branch
-    if mode == "local_only":
-        session = repo.create("1", session["character_id"], "本地", network_policy="local_only",
-                              creative=session["state"]["creative"])
+    session = repo.create("1", session["character_id"], "扮演",
+                          creative={**session["state"]["creative"], "mode": "roleplay"},
+                          network_policy="local_only" if mode == "local_only" else "cloud_allowed")
     if mode == "disabled":
         monkeypatch.setenv("SUMMARY_LLM_ENABLED", "false")
-    turn = repo.commit_turn(session, "one", "往城楼走。", "我们到了城楼。", "test",
+    secret = "城主私下改了暗号。"
+    disclosure = "信使告诉司书北门已开。"
+    turn = repo.commit_turn(session, "one", secret + disclosure, "我们到了城楼。", "test",
                             enqueue_enrichment=True, state={**session["state"], "summary_processing": "pending"})
     sid = session["id"]
 
     async def complete(messages):
         if mode == "superseded":
             repo.retract("1", sid, turn["id"], repo.current_revision("1", sid))
-        return _proposal(turn)
+        marker = dict(turn_id=turn["id"], role="user", quote=disclosure, method="转述")
+        return _proposal(turn, knowledge=[marker, marker])
 
     writer = AsyncMock()
     writer.complete.side_effect = complete
@@ -141,4 +145,56 @@ async def test_creative_worker_only_writes_a_current_authorized_summary(branch, 
     unexpected.assert_not_called()
     saved = repo.get("1", sid)["state"]
     assert bool(saved.get("summaries")) == (mode == "single")
+    if mode == "single":
+        messages = writer.complete.await_args.args[0]
+        assert json.loads(messages[-1]["content"])["character"] == "司书"
+        segment, = valid_summaries(saved, [turn])
+        assert segment["knowledge"] == [dict(
+            character_id=session["character_id"], turn_id=turn["id"], role="user",
+            start=len(secret), end=len(secret + disclosure), method="转述",
+        )]
+        assert secret not in json.dumps(segment, ensure_ascii=False)
     assert saved["memories"] == [] and saved["relationship"] == session["state"]["relationship"]
+
+
+@pytest.mark.asyncio
+async def test_roleplay_does_not_backfill_unmarked_summaries(branch):
+    _, session = branch
+    session["state"]["creative"]["mode"] = "roleplay"
+    old = dict(id="old", session_id=session["id"], message="城外下雪了。", reply="我们到了城楼。")
+    new = dict(id="new", session_id=session["id"], message="接下来呢？", reply="我关上了北门。")
+    writer = AsyncMock()
+    writer.complete.side_effect = [
+        _proposal(old),
+        _proposal(new, summary="司书关上北门。", scene=None, knowledge=[
+            dict(turn_id="new", role="assistant", quote=new["reply"], method="亲历"),
+        ]),
+    ]
+    session["state"] = await enrich_summary(session, [old], "first", config=CONFIG, completion=writer)
+    state = await enrich_summary(session, [old, new], "second", config=CONFIG, completion=writer)
+    previous, latest = valid_summaries(state, [old, new])
+    assert "knowledge" not in previous
+    assert latest["knowledge"][0]["turn_id"] == "new"
+    assert [row["turn_id"] for row in json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]] == ["new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["author", "foreign", "fragment", "actor", "conflict"])
+async def test_roleplay_rejects_unverifiable_knowledge(branch, invalid):
+    repo, session = branch
+    session["state"]["creative"]["mode"] = "roleplay"
+    turn = repo.commit_turn(session, "author", "隐藏密道。", "我看见北门打开了。", "test", input_kind="author")
+    marker = dict(turn_id=turn["id"], role="assistant", quote=turn["reply"], method="目睹")
+    other = {
+        "author": dict(role="user", quote=turn["message"]),
+        "foreign": dict(turn_id="other"),
+        "fragment": dict(quote="北门打开了。"),
+        "actor": dict(character_id="other"),
+        "conflict": dict(method="转述"),
+    }
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[marker, {**marker, **other[invalid]}])
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    writer.complete.assert_awaited_once()
+    assert "user" not in json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"][0]
+    assert state["summary_processing"] == "failed" and not state.get("summaries")

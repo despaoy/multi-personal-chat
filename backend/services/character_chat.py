@@ -66,6 +66,7 @@ from services.character_chat_summary import (
     SEGMENT_SIZE,
     creative_summary_eligible,
     creative_summary_segment,
+    knowledge_hints,
     summaries_for_prompt,
     valid_summaries,
 )
@@ -623,7 +624,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 review["父开场"] = (parent_opening, parent_stage)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
-                                     semantic=True, perspective=True, mixed_scene=True)
+                                     semantic=True, perspective=True, mixed_scene=True,
+                                     hints=knowledge_hints(summaries, path, session.get("character_id"), revision))
             return facts, scene_hits(path, dates, character), review
 
         def recover(primary, folded):
