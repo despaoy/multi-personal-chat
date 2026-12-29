@@ -37,13 +37,16 @@ _DESTINATION = rf"(?P<verb>[\u3400-\u9fff])[\u3400-\u9fff]{{1,2}}(?P=verb)到{_W
 _REQUEST = r"(?:(?:先|再|能|请|方便)?(?:(?:跟我|给我)?说(?:说|下)|告诉我)|还有|你知道|想问下)"
 _OTHER_QUESTION = re.compile(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]|在哪.*[啊呢呀]$")
 _PRESENT = rf"(?:{_NOW}|此时|正)(?:具体|实际|本人|人)?"
+_TIME_FIRST = re.compile(rf"^({_NOW}|此时)([你我])(?!们)")
+_EMPHASIS = re.compile(rf"^([你我])(?:本人|人|自己)(?={_PRESENT})")
+_PLACE = r"(?!(?:想|要|打算|计划|准备|考虑))[\u3400-\u9fff]{1,10}的地方"
 _POST = r"(?:哪边的)?(?:哪[个号]|几号)(?:窗口|检票口|岗亭?|摊位?)"
 _CURRENT_LOCATION = re.compile(
     rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_PRESENT}"
-    r"(?:[坐站守住停]?|(?!(?:想|要|打算|计划|准备|考虑))[\u3400-\u9fff]{1,10}的地方(?:具体)?)在"
+    rf"(?:{_PLACE}叫什么(?:名字)?|(?:[坐站守住停]?|被[挡困堵拦关锁]|{_PLACE}(?:具体)?)在"
     r"(?:(?:哪里|哪儿|何处|什么地方)[\u3400-\u9fff]*"
     r"|哪(?:扇门[边旁口]?|[个座处扇]\w{1,7}(?:值班|值守|验票|站岗))[呢啊呀]*"
-    r"|(?P<venue>[\u3400-\u9fff]{1,10})(?:什么位置|哪个位置|哪一头|哪里|哪儿)[呢啊呀]*)"
+    r"|(?P<venue>[\u3400-\u9fff]{0,10})(?:什么位置|哪个位置|什么地方|哪一头|哪里|哪儿)[呢啊呀]*))"
 )
 _LANDMARK = re.compile(r"(?:[你我]身?)?(?:附近|旁边|周围)有什么(?:地标|好认的|显眼的)")
 _STILL_AT = re.compile(rf"(?:(?P<person>[你我])|{_GROUP})(?:是不是)?还在(?P<place>.+)")
@@ -95,7 +98,7 @@ def _within_venue(text):
     from jieba.posseg import cut
 
     # Jieba also groups fixed expressions such as 活动中心 under “l”.
-    return all(tag.startswith(("n", "l")) for _, tag in cut(text.removesuffix("的"), HMM=False))
+    return all(tag.startswith(("n", "l", "s")) for _, tag in cut(text.removesuffix("的"), HMM=False))
 
 
 def _location_check(clause, question):
@@ -163,6 +166,8 @@ def asks_mixed_scene(message, character):
         clause = clause.removeprefix(character).removesuffix(character).strip()
         if not clause:
             continue
+        # Normalize “眼下你本人” and “你本人眼下” only for intent detection.
+        clause = _EMPHASIS.sub(r"\1", _TIME_FIRST.sub(r"\2\1", clause))
         # Retain the addressee in “夜子人在哪儿” and “夜子今晚住哪儿，人现在在哪儿”.
         addressed = named or (clause.startswith("人") and outside.lstrip().startswith(character))
         match = _MIXED_SCENE.fullmatch("你" + clause) if addressed else None
