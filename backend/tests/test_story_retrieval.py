@@ -1564,6 +1564,27 @@ def test_marking_both_disclosures_keeps_original_and_correction(question, first)
     assert {lines[1], lines[7]} <= {item["quote"] for _, item in hits}
 
 
+def test_marked_notice_does_not_displace_a_later_unmarked_correction():
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_scene import scene_hits
+    from services.character_chat_selection import _shortlist
+
+    question = "夜子，你现在在哪儿，明天的轮渡几点开船？"
+    old = "昨夜值班的售票员在码头碰见夜子，告诉她轮渡七点启航。"
+    new = "船长叫住夜子，通知轮渡改成九点启航。"
+    lines = [old, "夜子捧着明天开船仪式的海报。", "夜子核对了明天的轮渡仓单。", "夜子，轮渡明天不卖汽水。",
+             "夜子把轮渡开船指南还给了船员。", "明天的轮渡开船时有鸣笛。", "夜子，轮渡几点到达还不清楚。",
+             "夜子经过轮渡大厅。", "夜子，明天几点起床。", new]
+    lines.extend(f"夜子走进{place}。" for place in ("码头", "大堂", "茶馆", "书店", "花园", "餐厅", "邮局", "画室"))
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                            perspective=True, mixed_scene=True, hints={(0, "user", old)})
+    pool = _shortlist(question, hits, False, roleplay=True, scenes=scene_hits(path, {}, "夜子"))
+    assert len(pool) <= 16
+    assert {old, new, lines[-1]} <= {item["quote"] for item in pool}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["夜子，红布订了多少米？", "夜子，你现在在哪儿，红布订了多少米？"])
 async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session, question):

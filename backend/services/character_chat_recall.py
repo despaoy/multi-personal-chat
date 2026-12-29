@@ -542,7 +542,25 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             disclosures = list(dict.fromkeys([*ends, *changes, *disclosures]))[:MAX_RECOVERED_QUOTES]
         if not set(disclosures).issubset(ranked[:protected]):
             prefix = min(direct, protected - len(disclosures))
-            ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *ranked]))
+            # A marked notice can displace its unmarked correction. Keep a later
+            # account linked by wording beyond the question, within the same stage.
+            related = []
+            for i in disclosures:
+                origin, notice = rows[i][:2]
+                wording = grams(notice["quote"])
+                alternatives = []
+                for j in ranked[prefix:STORY_READER_LIMIT]:
+                    loc, item = rows[j][:2]
+                    if loc["session_id"] != origin["session_id"] or item.get("阶段") != notice.get("阶段"):
+                        continue
+                    shared = wording & grams(item["quote"])
+                    topic = shared & query
+                    if (topic and shared - query and item["quote"] != notice["quote"]
+                            and story_position(rows[j]) > story_position(rows[i])):
+                        alternatives.append((len(topic), story_position(rows[j]), j))
+                if alternatives:
+                    related.append(max(alternatives)[-1])
+            ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *related, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     adjacent = {}
