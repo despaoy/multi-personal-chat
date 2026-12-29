@@ -625,15 +625,20 @@ async def _mixed_review(session, lines, question):
 
 
 @pytest.mark.asyncio
-async def test_mixed_scene_keeps_single_noun_among_compound_words(story_session):
+@pytest.mark.parametrize("lines, question, hidden", [
+    (["老师通知夜子，纸改用生宣。", "夜子这会儿在文具店门口。", "助教私下又把纸换成了熟宣，还没跟夜子说。"],
+     "夜子，你现在在哪儿？今天练字得买哪种纸？", "熟宣"),
+    (["夜子穿过布景，到了侧幕台。", "道具师把一把纸伞交给她，供她出场时使用。", "导演私下把道具换成了折扇，没告诉夜子。"],
+     "夜子，你现在在哪儿？上场时手上该拿什么？", "折扇"),
+])
+async def test_mixed_scene_keeps_details_among_repeated_actions(story_session, lines, question, hidden):
     _, session = story_session
-    lines = ["老师通知夜子，纸改用生宣。", "夜子这会儿在文具店门口。", "助教私下又把纸换成了熟宣，还没跟夜子说。"]
-    lines.extend(f"夜子拿起{item}，{action}。"
-                 for item in ("纸杯", "明信片", "装饰画", "旧地图", "卡片", "信封")
-                 for action in ("记下编号", "反复检查", "对照日期", "轻声念着", "想了一会儿", "看了好一阵"))
-    pool, result = await _mixed_review(session, lines, "夜子，你现在在哪儿？今天练字得买哪种纸？")
+    actions = [f"夜子拿起{item}，{action}。"
+               for item in ("纸杯", "明信片", "装饰画", "旧地图", "卡片", "信封")
+               for action in ("记下编号", "反复检查", "对照日期", "轻声念着", "想了一会儿", "看了好一阵")]
+    pool, result = await _mixed_review(session, lines + actions, question)
     assert set(lines[:2]).issubset(pool)
-    assert "熟宣" not in str(result.plan.messages)
+    assert hidden not in str(result.plan.messages)
 
 
 @pytest.mark.asyncio

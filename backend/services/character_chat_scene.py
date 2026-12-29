@@ -197,7 +197,14 @@ def _candidates(rows, *, ranked=False, character=None):
                     bucket.append((len(seen), turn, seq, omitted, {"role": role, "quote": quote}))
         if len(preferred) == STORY_READER_LIMIT:
             break
-    best = (preferred + moves + possible + actions + others + repeated)[:STORY_READER_LIMIT]
+    anchors = preferred + moves + possible
+    context = actions + others
+    if ranked and len(anchors) < STORY_READER_LIMIT:
+        # The next action may omit the subject. Break ties locally without crossing a fork.
+        nearby = {(t["session_id"], t["position"] + delta)
+                  for _, t, *_ in anchors for delta in (-1, 0, 1)}
+        context.sort(key=lambda item: (item[1]["session_id"], item[1]["position"]) not in nearby)
+    best = (anchors + context + repeated)[:STORY_READER_LIMIT]
     if not ranked:
         best.sort(key=lambda item: item[0], reverse=True)
     return [item[1:] for item in best]
