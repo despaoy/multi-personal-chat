@@ -383,6 +383,27 @@ def story_question_text(question, *, perspective, mixed_scene=False):
     return outside
 
 
+def _repeated_exchanges(rows, ranked, extra):
+    """Keep contrasting reactions to the same report attached to their own turn."""
+    replies = {}
+    for loc, item in extra.values():
+        if loc["sequence"] < 2:
+            key = loc["position"], item["role"]
+            replies.setdefault(key, {})[loc["sequence"]] = (loc, item)
+    groups = {}
+    for i in ranked:
+        loc, item = rows[i][:2]
+        opposite = "assistant" if item["role"] == "user" else "user"
+        response = replies.get((loc["position"], opposite))
+        if response:
+            key = loc["session_id"], item.get("阶段"), item["role"], item["quote"]
+            wording = tuple(response[j][1]["quote"] for j in sorted(response))
+            groups.setdefault(key, {}).setdefault(wording, (i, response.values()))
+    for group in groups.values():
+        if len(group) > 1:
+            yield from group.values()
+
+
 def _identity_variants(rows, groups, earliest, identity_for):
     """Resolve repeated reports in one bounded batch, including the earliest occurrence."""
     # A single report can use the slots that would otherwise go to other reports.
@@ -620,7 +641,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     adjacent = set()
     deferred = []
     restored = []
-    if len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
+    exchanges = []
+    if perspective and extra and len(ranked) > MAX_RECOVERED_QUOTES:
+        exchanges = list(islice(_repeated_exchanges(rows, ranked, extra), MAX_RECOVERED_QUOTES))
+    if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
         earliest = {}
@@ -747,8 +771,21 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
                 pair = ({**location, "sequence": index}, _quote(turn, role, line, dates))
                 hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
+
+    def exchange_key(loc):
+        turn = omitted[loc["position"]]
+        return loc["session_id"], turn.get("plot_stage"), turn["message"], turn["reply"]
+
+    # Use spare slots before adding back identical reports. Never add half an exchange.
+    paired = set()
+    for i, response in exchanges:
+        partners = [({k: v for k, v in loc.items() if k != "semantic_only"}, item) for loc, item in response]
+        missing = [hit for hit in (rows[i][:2], *partners) if hit not in hits]
+        if len(hits) + len(missing) <= fact_budget:
+            hits.extend(missing)
+            paired.add(exchange_key(rows[i][0]))
     # Keep repetitions that fit after pairing each distinct notice with its introduction.
-    hits.extend(pair for pair in deferred if pair not in hits)
+    hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}

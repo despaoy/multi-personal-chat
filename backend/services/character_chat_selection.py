@@ -103,10 +103,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         hits = list(merged.values())[:limit]
     candidates = []
     previous = None
+    last_input = None
     for loc, item in sorted(hits, key=story_position):
         if sources is not None:
             sources.append((loc["position"], item["role"], item["quote"]))
         if roleplay and "session_id" in loc:
+            turn = (loc["session_id"], loc["position"])
+            if item["role"] == "user":
+                last_input = turn, len(candidates) + 1
+            elif last_input and last_input[0] == turn:
+                item = {**item, "同轮输入": last_input[1]}
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
             # A second independently attributed speech cannot borrow the first speaker.
@@ -489,8 +495,71 @@ def _timeline(records, candidates, openings, limit, references):
     return selected
 
 
+def _report_parts(candidates):
+    """Identify repeated two-part reports with contrasting responses in the same scene."""
+    groups = {}
+    for response in candidates:
+        source = response.get("同轮输入")
+        if source:
+            item = candidates[source - 1]
+            key = item.get("阶段"), item["quote"]
+            groups.setdefault(key, {}).setdefault(source, []).append(response["quote"])
+    parts = {}
+    for (_, quote), reports in groups.items():
+        if len(set(map(tuple, reports.values()))) < 2 or len(reports) > MAX_RECOVERED_QUOTES:
+            continue
+        halves = re.split(r"[，；;]", quote)
+        if len(halves) == 2 and all(part.strip() for part in halves):
+            parts.update(dict.fromkeys(reports, halves))
+    return dict(sorted(parts.items()))
+
+
+def _received_candidates(candidates, parts, decisions):
+    if not isinstance(decisions, list) or len(decisions) != len(parts):
+        raise ValueError("Missing report reception")
+    # A duplicate without a paired reaction cannot bypass the reception decision.
+    reports = {(candidates[i - 1].get("阶段"), candidates[i - 1]["quote"]) for i in parts}
+    visible = [{**item, "quote": ""} if item["role"] == "user" and (item.get("阶段"), item["quote"]) in reports
+               else item for item in candidates]
+    for (source, (front, back)), decision in zip(parts.items(), decisions, strict=True):
+        item = candidates[source - 1]
+        allowed = {"前": front, "后": back, "全": item["quote"], "无": ""}
+        if not isinstance(decision, str) or decision not in allowed:
+            raise ValueError("Invalid report reception")
+        visible[source - 1] = {**item, "quote": allowed[decision]}
+    return visible
+
+
+def _received_report(items, original, visible, parts):
+    """A citation of an entire direct announcement identifies the report, not what was heard."""
+    match items:
+        case ["仅结果", ["转述", "成立", [source, delivery], str(span), _, _]] if source == delivery:
+            if type(source) is not int or source not in parts:
+                return None
+        case _:
+            return None
+    text = original[source - 1]["quote"]
+    heard = visible[source - 1]["quote"]
+    if not heard or heard == text or span.rstrip("。！？") not in (text.rstrip("。！？"), text.partition("：")[2].rstrip("。！？")):
+        return None
+    # Validate the exact quote, speaker and delivery before projecting the approved part.
+    result, = _known_facts(items[0], items[1:], original)
+    return [{**result, "quote": heard, "知情范围": "部分"}]
+
+
 def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES,
               references=()):
+    parts = _report_parts(candidates) if character else {}
+    report = None
+    if parts and items != ["不明"]:
+        if not isinstance(items, dict) or set(items) != {"接收", "依据"}:
+            raise ValueError("Missing report reception")
+        original = candidates
+        candidates = _received_candidates(original, parts, items["接收"])
+        items = items["依据"]
+        if not items:
+            raise ValueError("Missing report evidence")
+        report = _received_report(items, original, candidates, parts)
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
@@ -499,9 +568,10 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         if items[0] == "沿革":
             selected = _timeline(items[1:], candidates, openings, timeline_limit, references)
         else:
-            selected = _known_facts(items[0], items[1:], candidates, openings, references)
+            selected = report or _known_facts(items[0], items[1:], candidates, openings, references)
         for item in selected:
             item.pop("同条上句", None)
+            item.pop("同轮输入", None)
         return selected
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
@@ -577,6 +647,19 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             instruction += f"仅沿革可为地点多留一段，合计最多{timeline_limit}段，按需摘取。"
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
     if character:
+        if parts := _report_parts(candidates):
+            body["核对接收"] = list(parts)
+            instruction = (
+                '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收按编号列出每次通知，同轮输入指向对应通知。'
+                '角色直接回应中 assistant 的“我”指 character，引语、旁白或另有说话人时按原文区分。'
+                '接收数组按核对接收顺序逐次填“前”“后”“全”或“无”，以逗号或分号分前后。'
+                '没听到不抹掉上次已知的部分。依据只能摘当次收到的内容。\n以下规则仅用于“依据”数组：\n'
+                + instruction
+                + '\n最终格式示例：{"接收":["无","后"],"依据":["仅结果",["不明"],["转述","成立",3,"南楼"]]}'
+            )
+        else:
+            for item in body["candidates"]:
+                item.pop("同轮输入", None)
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},

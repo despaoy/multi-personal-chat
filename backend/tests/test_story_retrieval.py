@@ -324,6 +324,60 @@ def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
     assert all(loc["position"] > 1 for loc, _ in hits)
 
 
+def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validation():
+    from services.character_chat_selection import _selected
+
+    notice = dict(role="user", quote="广播通知：渡船六点离港，请到三号栈桥。")
+    pool = [notice, {"role": "assistant", "quote": "只听清了前半句。", "同轮输入": 1},
+            notice, {"role": "assistant", "quote": "这次耳机摘晚了。", "同轮输入": 3}, notice]
+    time = ["转述", "成立", 1, "六点"]
+    dock = ["转述", "成立", 3, "三号栈桥"]
+
+    def select(scope, *facts):
+        return _selected({"接收": scope, "依据": list(facts)}, pool, "夜子")
+
+    partial, = select(["前", "无"], "仅结果", time, ["不明"])
+    assert partial["quote"] == "六点" and partial["未知项"] == [2]
+    entire = ["转述", "成立", [1, 1], "渡船六点离港，请到三号栈桥", "广播", "广播"]
+    for part, expected in [("前", "广播通知：渡船六点离港"), ("后", "请到三号栈桥。")]:
+        report, = select([part, "无"], "仅结果", entire)
+        assert report["quote"] == expected and report["知情范围"] == "部分"
+    with pytest.raises(ValueError):
+        select(["前", "无"], "仅结果", [*entire[:-1], "手机"])
+    with pytest.raises(ValueError):
+        select(["前", "无"])
+    with pytest.raises(ValueError):
+        select(["前", "无"], "仅结果", ["转述", "成立", 5, "三号栈桥"])
+    assert [item["quote"] for item in select(["前", "后"], "仅结果", time, dock)] == ["六点", "三号栈桥"]
+    assert select(["全", "无"], "仅结果", ["目睹", "成立", 1, notice["quote"]])[0]["quote"] == notice["quote"]
+    with pytest.raises(ValueError):
+        _selected(["仅结果", time, dock], pool, "夜子")
+    with pytest.raises(ValueError):
+        select(["前", "无"], "仅结果", time, dock)
+    with pytest.raises(ValueError):
+        select(["前", "无"], "仅结果", ["转述", "成立", 1, "六点离港，请到三号栈桥"], ["不明"])
+    with pytest.raises(ValueError):
+        select(["前", "无"], "沿革", [1, "三号栈桥"])
+
+
+@pytest.mark.parametrize("count", [4, 12, 24])
+@pytest.mark.parametrize("limit", [16, 48])
+def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
+    from services.character_chat_recall import story_candidates
+
+    notice = "值班室循环播放：夜航改在南岸码头，晚八点出发。"
+    heard = "这次我只听清前半句。"
+    rows = [(dict(session_id="s", position=i, message=notice,
+                  reply="风很大。" + (heard if i == count // 2 else "我还在隔壁，听不见。")), True, False, i)
+            for i in range(count)]
+    hits = story_candidates("夜子，夜航改在哪个码头，几点出发？", rows, count, 0, {},
+                            limit=limit, semantic=True, perspective=True)
+    pair = [item["quote"] for loc, item in hits[:16]
+            if loc["position"] == count // 2 and not loc.get("semantic_only")]
+    assert pair == [notice, heard]
+    assert len(hits) <= limit
+
+
 @pytest.mark.parametrize("matches", [10, 60])
 def test_crowded_story_keeps_both_sides_of_a_matched_exchange(matches):
     from services.character_chat_recall import STORY_READER_LIMIT, story_candidates
