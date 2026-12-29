@@ -263,6 +263,23 @@ def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     assert any(item["quote"] == fact for _, item in hits)
 
 
+def test_identical_location_reports_keep_their_speaker_and_branch():
+    from services.character_chat_scene import scene_hits
+    from services.character_chat_selection import _shortlist
+
+    arrival = "我到了北塔。"
+    rows = [("parent", "嗯。", arrival), ("child", arrival, arrival), ("child", arrival, "嗯。")]
+    path = [
+        (dict(session_id=s, position=i, input_kind="story", message=m, reply=r, plot_stage=s), True, False, i)
+        for i, (s, m, r) in enumerate(rows)
+    ]
+    pool = _shortlist("你现在在哪儿，我现在在哪儿？", [], False, roleplay=True,
+                      scenes=scene_hits(path, {}, "夜子"))
+    assert [(item["阶段"], item["role"]) for item in pool] == [
+        ("parent", "assistant"), ("child", "assistant"), ("child", "user"),
+    ]
+
+
 def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
     from services.character_chat_recall import story_candidates
 

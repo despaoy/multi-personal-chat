@@ -222,8 +222,10 @@ def _candidates(rows, *, ranked=False, character=None):
         for role, key in (("assistant", "reply"), ("user", "message")):
             if not plot_line(turn, role):
                 continue
+            # Identical first-person reports can refer to different people or different forks.
+            scope = (turn["session_id"], role) if ranked else None
             for seq, quote in reversed(list(enumerate(quote_lines(turn[key], dialogue=ranked)))):
-                if not 3 <= len(quote) <= STORY_QUOTE_CHARS or quote in seen:
+                if not 3 <= len(quote) <= STORY_QUOTE_CHARS or (scope, quote) in seen:
                     continue
                 priority = (character and character in quote) or re.search(r"我|你|咱|俩|共同|一起|抵达|离开|更正|说错", quote)
                 bucket = preferred if priority else others
@@ -231,7 +233,7 @@ def _candidates(rows, *, ranked=False, character=None):
                 if ranked:
                     # Repeated actions differing only by a number should not crowd out a move.
                     pattern = re.sub(r"\d+", "#", quote)
-                    if pattern in patterns:
+                    if (scope, pattern) in patterns:
                         bucket = repeated
                     elif _SCENE_CHANGE.search(quote):
                         # A change can be described without repeating the character's name.
@@ -245,14 +247,14 @@ def _candidates(rows, *, ranked=False, character=None):
                         bucket = possible
                     elif priority:
                         # Prefer different actions before another description of the same one.
-                        lead = (turn["session_id"], role, re.split("[，,]", pattern, maxsplit=1)[0])
+                        lead = (scope, re.split("[，,]", pattern, maxsplit=1)[0])
                         bucket = repeated if lead in leads else actions
                         if len(actions) < STORY_READER_LIMIT:
                             leads.add(lead)
                 if len(bucket) < STORY_READER_LIMIT:
                     if pattern:
-                        patterns.add(pattern)
-                    seen.add(quote)
+                        patterns.add((scope, pattern))
+                    seen.add((scope, quote))
                     bucket.append((len(seen), turn, seq, omitted, {"role": role, "quote": quote}))
         if len(preferred) == STORY_READER_LIMIT:
             break
