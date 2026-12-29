@@ -1096,6 +1096,25 @@ def test_split_relay_requires_adjacent_sentences_in_one_utterance(mixed):
                   pool(hit(line, 1), hit("北岸。", 2), hit("码头。", 3)), "夜子")
 
 
+def test_two_deliveries_of_one_correction_keep_their_own_sources():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": text} for text in (
+        "老师更正集合时间为周五。", "小满当面告诉夜子新时间，青竹没在场。",
+        "青竹又打电话把新时间告诉夜子。", "夜子看到集合地点在北门。",
+    )]
+    first = ["转述", "成立", 2, "周五", "小满", "当面"]
+    later = ["转述", "成立", 3, "周五", "青竹", "打电话"]
+    evidence = _selected(["含来源", later, first], lines, "夜子", "青竹和小满分别怎么告诉你的，改到周几？")
+    assert [(e["quote"], e["传话人"], e["传递方式"], e["提问顺序"]) for e in evidence] == [
+        ("周五", "小满", "当面", 2), ("周五", "青竹", "打电话", 1),
+    ]
+    with pytest.raises(ValueError, match="Duplicate story fact"):
+        _selected(["含来源", first, ["转述", "成立", 2, "周五", "青竹", "当面"]], lines, "夜子")
+    with pytest.raises(ValueError, match="Too many story sources"):
+        _selected(["含来源", first, later, ["目睹", "成立", 4, "北门"]], lines, "夜子")
+
+
 def test_relay_sources_share_the_original_quote_limit():
     from services.character_chat_selection import _selected
 

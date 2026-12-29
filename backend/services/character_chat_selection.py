@@ -156,7 +156,7 @@ def _question_hints(question, candidates, selected):
     lines = [c["quote"].casefold() for c in candidates]
     unique = {t for t in terms if sum(t in line for line in lines) == 1}
     sources = [key[0] for key in selected]
-    for (source, offset, _), item in selected.items():
+    for (source, offset, *_), item in selected.items():
         if source <= 0 or item["事实状态"] == "不明" or sources.count(source) != 1 or isinstance(item["提问顺序"], list):
             continue
         original = candidates[source - 1]["quote"]
@@ -231,7 +231,7 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
             continue
         if infer_scope and (background := _background_excerpt(fact, openings, references)):
             source, text, item = background
-            key = (source, text.index(item["quote"]), "")
+            key = (source, text.index(item["quote"]), "", source)
             if key in selected:
                 raise ValueError("Duplicate background excerpt")
             sources.add(source)
@@ -267,9 +267,15 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         candidate = candidates[i - 1]
         offset = candidate["quote"].index(span)
         source = (delivery, method, *excerpt[1:]) if status != "不明" else None
-        key = (i, offset, method)
-        for (line, start, prior_method), previous in selected.items():
-            if (line, start) != (i, offset) or method == prior_method:
+        # Two messengers may independently deliver the same correction.
+        key = (i, offset, method, delivery)
+        for prior, previous in selected.items():
+            line, start, prior_method, _ = prior
+            if (line, start) != (i, offset) or prior == key:
+                continue
+            if (scope == "含来源" and method == prior_method == "转述"
+                    and relay and "传话人" in previous and previous["quote"] == span
+                    and status == previous["事实状态"]):
                 continue
             if not (ordered and status == previous["事实状态"] == "成立"
                     and {method, prior_method} == {"亲历", "目睹"} and _distinct_events(previous["quote"], span)):
