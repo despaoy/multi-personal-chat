@@ -383,6 +383,14 @@ def story_question_text(question, *, perspective, mixed_scene=False):
     return outside
 
 
+def report_key(quote):
+    """Compare two-part notices by their clauses, keeping numeric commas intact."""
+    halves = re.split(r"[，；;]|(?<!\d),|,(?!\d)", quote)
+    if len(halves) == 2 and all(part.strip() for part in halves):
+        return tuple(part.strip() for part in halves)
+    return quote
+
+
 def _repeated_exchanges(rows, ranked, omitted, dates):
     """Keep contrasting reactions to the same report attached to their own turn."""
     groups = {}
@@ -391,7 +399,8 @@ def _repeated_exchanges(rows, ranked, omitted, dates):
         turn = omitted[loc["position"]]
         opposite, field = ("assistant", "reply") if item["role"] == "user" else ("user", "message")
         if plot_line(turn, opposite):
-            key = loc["session_id"], item.get("阶段"), opposite, item["quote"]
+            notice = report_key(item["quote"]) if item["role"] == "user" else item["quote"]
+            key = loc["session_id"], item.get("阶段"), opposite, notice
             groups.setdefault(key, {}).setdefault(turn[field], i)
     for (_, _, role, _), group in groups.items():
         if len(group) < 2:

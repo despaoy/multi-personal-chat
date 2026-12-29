@@ -16,6 +16,7 @@ from services.character_chat_recall import (
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     attributed_speech,
+    report_key,
     requests_original_words,
     story_position,
 )
@@ -63,7 +64,7 @@ def _paired_order(hits, indices, budget, scores, documents):
     for i, (loc, item) in enumerate(hits[:budget]):
         turn = loc.get("session_id"), loc["position"], item.get("阶段")
         if item["role"] == "user":
-            reports.setdefault((turn[0], turn[2], item["quote"]), {})[turn] = i
+            reports.setdefault((turn[0], turn[2], report_key(item["quote"])), {})[turn] = i
         else:
             replies.setdefault(turn, []).append(i)
     pairs = {}
@@ -572,15 +573,11 @@ def _report_parts(candidates):
     for response in candidates:
         for source in response.get("同轮输入", ()):
             item = candidates[source - 1]
-            key = item.get("阶段"), item["quote"]
+            key = item.get("阶段"), report_key(item["quote"])
             groups.setdefault(key, {}).setdefault(source, []).append(response["quote"])
     parts = {}
-    for (_, quote), reports in groups.items():
-        if len(set(map(tuple, reports.values()))) < 2:
-            continue
-        # Keep numeric separators such as 1,000 inside the same statement.
-        halves = re.split(r"[，；;]|(?<!\d),|,(?!\d)", quote)
-        if len(halves) == 2 and all(part.strip() for part in halves):
+    for (_, halves), reports in groups.items():
+        if isinstance(halves, tuple) and len(set(map(tuple, reports.values()))) >= 2:
             parts.update(dict.fromkeys(reports, halves))
     return dict(sorted(parts.items()))
 
@@ -589,8 +586,8 @@ def _received_candidates(candidates, parts, decisions):
     if not isinstance(decisions, list) or len(decisions) != len(parts):
         raise ValueError("Missing report reception")
     # A duplicate without a paired reaction cannot bypass the reception decision.
-    reports = {(candidates[i - 1].get("阶段"), candidates[i - 1]["quote"]) for i in parts}
-    visible = [{**item, "quote": ""} if item["role"] == "user" and (item.get("阶段"), item["quote"]) in reports
+    reports = {(candidates[i - 1].get("阶段"), halves) for i, halves in parts.items()}
+    visible = [{**item, "quote": ""} if item["role"] == "user" and (item.get("阶段"), report_key(item["quote"])) in reports
                else item for item in candidates]
     for (source, (front, back)), decision in zip(parts.items(), decisions, strict=True):
         item = candidates[source - 1]

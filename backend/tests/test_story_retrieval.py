@@ -442,11 +442,12 @@ def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("direct", [False, True])
-@pytest.mark.parametrize(("count", "separator"), [(8, "，"), (24, "，"), (8, ",")])
+@pytest.mark.parametrize(("count", "separator"), [(8, "，"), (24, "，"), (8, ","), (24, ", ")])
 async def test_reception_preserves_early_delivery_in_a_full_reader_window(story_session, direct, count, separator):
     _, session = story_session
     notice = f"广播重复通知：演出改为周五{separator}在西厅集合。"
-    turns = [dict(id=str(i), session_id=session["id"], message=notice,
+    first = notice.replace(", ", "，")
+    turns = [dict(id=str(i), session_id=session["id"], message=notice if i else first,
                   reply=("演出通知，" if direct else "") + ("只听到前半句。" if not i else f"第{i}遍没听见。"))
              for i in range(count)]
 
