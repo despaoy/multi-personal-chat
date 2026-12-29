@@ -286,7 +286,10 @@ async def select_evidence(question, candidates, generate, window, *, character=N
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if scene:
-            instruction += "\n当前位置按双方实际抵达、离开和后续变动判断，排除计划、回忆和他人的位置。其余各问分别核对知情范围。"
+            instruction += (
+                "\n当前位置按双方实际抵达、离开和后续变动判断，排除计划、回忆和他人的位置。"
+                "摘录要能辨认所在场所，同句中已知的具体落脚点也一并保留。其余各问分别核对知情范围。"
+            )
         body["character"] = character
         if branch_hypothesis:
             body["branch_hypothesis"] = branch_hypothesis

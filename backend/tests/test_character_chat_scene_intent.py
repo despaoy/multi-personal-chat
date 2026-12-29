@@ -1,6 +1,6 @@
 import pytest
 
-from services.character_chat_scene import asks_current_scene, asks_only_current_scene
+from services.character_chat_scene import asks_current_scene, asks_mixed_scene
 
 
 @pytest.mark.parametrize("message", [
@@ -11,7 +11,7 @@ from services.character_chat_scene import asks_current_scene, asks_only_current_
 ])
 def test_scene_question_keeps_the_location_shortcut(message):
     assert asks_current_scene(message)
-    assert asks_only_current_scene(message, "夜子")
+    assert not asks_mixed_scene(message, "夜子")
 
 
 @pytest.mark.parametrize("message", [
@@ -22,4 +22,11 @@ def test_scene_question_keeps_the_location_shortcut(message):
 ])
 def test_scene_question_cannot_hide_another_question(message):
     assert asks_current_scene(message)
-    assert not asks_only_current_scene(message, "夜子")
+    assert asks_mixed_scene(message, "夜子")
+
+
+def test_locative_complement_only_expands_mixed_review():
+    location = "夜子，咱们现在坐在哪儿呀？"
+    assert not asks_current_scene(location)
+    assert not asks_mixed_scene(location, "夜子")
+    assert asks_mixed_scene(location + "医生把手术安排在哪天了？", "夜子")

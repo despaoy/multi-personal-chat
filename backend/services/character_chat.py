@@ -55,7 +55,7 @@ from services.character_chat_scene import (
     SceneRecallError,
     allowed_scene_path,
     asks_current_scene,
-    asks_only_current_scene,
+    asks_mixed_scene,
     scene_hits,
     select_scene,
 )
@@ -517,10 +517,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 data["本轮提问日期（今天）"] = today
             return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
-        mixed_scene = (scene_question and complete_path and prose and task.mode == "roleplay"
-                       and not asks_only_current_scene(message, task.character))
+        mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
+                       and asks_mixed_scene(message, task.character))
         choose_story = complete_path and prose and input_kind == "story" and (not scene_question or mixed_scene)
-        if scene_question:
+        if scene_question or mixed_scene:
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
             # Only the contiguous direct parent can establish the location before this fork.
