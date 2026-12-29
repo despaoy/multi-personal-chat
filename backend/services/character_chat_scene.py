@@ -56,7 +56,7 @@ _FIND_PERSON = re.compile(
     r"|[跟和]你(?:碰|会|汇)|到你(?:跟前|手上)"
 )
 _POSITION_REQUEST = re.compile(r"(?:发|给|报)我?个?(?:你(?:现在)?的|具体)(?:位置|定位)")
-_VENUE_POINT = r"哪[间家层]|哪一层|哪个(?:出口|路口|房间|包间)"
+_VENUE_POINT = r"哪[间家层]|哪一层|哪个(?:出口|路口|房间|包间|厅)"
 _DIRECTIONS = re.compile(rf"哪[儿里边]|[往去到在]哪|{_VENUE_POINT}|怎么走|地点")
 _NONCURRENT = re.compile(r"昨天|明天|明早|下周|上次|假如|如果|要是")
 _VISIT_ROUTE = re.compile(
@@ -78,7 +78,8 @@ _LODGING = re.compile(
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
     rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|自己|人)?(?:{_PRESENT})?)"
-    rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站守住停]?在|[走回]?到)(?:哪边|{_WHERE})"
+    rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站守住停]?在|[走回跑游滑骑飞]?到)(?:哪边|{_WHERE})"
+    r"|[坐站住停]哪[儿里]"
     rf"|(?:[站守]?在|守(?:着|的是)?){_POST}|{_DESTINATION}|[搬跑躲]哪儿去了"
     r"|[坐站守住停]?在(?:哪儿|哪里)(?:来着|[\u3400-\u9fff]+[呢呀])|(?P<topic>的位置))"
     r"[了呢啊呀啦吗呗]*"
@@ -153,6 +154,9 @@ def asks_mixed_scene(message, character):
         # Normalize only the intent probe. Retrieval and generation use the original question.
         outside = re.sub(r"[^。！？!?；;\n]+[？?]?",
                          lambda m: "你在哪儿？" if _visit_route(m[0], character) else m[0], outside)
+    # “你现在进楼了吗，具体在哪儿” asks for one location across two clauses.
+    outside = re.sub(rf"(^|[，,。！？!?])你{_PRESENT}[进出到]\w{{1,6}}了吗[，,]\s*具体在(?={_WHERE})",
+                     r"\1你现在在", outside)
     locations = re.findall(_WHERE, outside)
     if not locations and not re.search(r"还在|位置|定位|地点|怎么走|几号|谁家|地方叫", outside) and not _LANDMARK.search(outside):
         return False
