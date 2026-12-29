@@ -997,7 +997,7 @@ def test_inconclusive_evidence_is_checked_but_never_shown():
     for scope in ("部分", "不知", "不明", "仅结果", "含来源"):
         assert _selected([scope, promise], lines, "夜子") == [{"知情范围": "不明", "事实状态": "未知"}]
     assert _selected(["含来源", promise, received], lines, "夜子") == [
-        {"quote": "收到了邮票", "知情范围": "部分", "获知方式": "亲历", "事实状态": "成立", "提问顺序": 2}
+        {"quote": "收到了邮票", "知情范围": "部分", "获知方式": "亲历", "事实状态": "成立", "提问顺序": 2, "未知项": [1]}
     ]
     assert _selected(["部分", promise, received], lines, "夜子") == [
         {"quote": "收到了邮票", "知情范围": "部分", "获知方式": "亲历", "事实状态": "成立"}
@@ -1011,7 +1011,7 @@ def test_explicit_unknown_subquestion_carries_no_evidence(marker):
     candidates = [{"quote": "班长转告夜子合唱在礼堂举行，夜子还不知道抽签顺序。"}]
     fact = ["转述", "成立", 1, "礼堂"]
     assert _selected(["部分", fact, [marker]], candidates, "夜子") == [
-        {"quote": "礼堂", "知情范围": "部分", "事实状态": "成立", "获知方式": "转述", "提问顺序": 1}
+        {"quote": "礼堂", "知情范围": "部分", "事实状态": "成立", "获知方式": "转述", "提问顺序": 1, "未知项": [2]}
     ]
 
 
@@ -1216,6 +1216,7 @@ def test_unknown_slot_does_not_consume_a_quote(scope, gap):
     assert all(item["知情范围"] == "部分" for item in evidence)
     assert [item["quote"] for item in evidence] == ["北楼", "南楼", "西楼"]
     assert [item["提问顺序"] for item in evidence] == [i + (i > gap) for i in (2, 3, 1)]
+    assert evidence[0]["未知项"] == [gap + 1]
 
 
 @pytest.mark.parametrize("mode", ["仅结果", "含来源", "部分"])
@@ -1246,6 +1247,18 @@ def test_one_excerpt_can_cover_all_three_questions():
     evidence = _selected(["仅结果", fact, fact, fact], [{"quote": quote}], "夜子")
     assert evidence == [{"quote": quote, "提问顺序": [1, 2, 3], "事实状态": "成立", "知情范围": "全部"}]
     assert "3项结果" in CreativeTask.answer_boundary(evidence)
+
+
+def test_shared_answer_keeps_middle_and_trailing_unknowns():
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    quote = "两队都住在南楼"
+    fact = ["转述", "成立", 1, quote]
+    evidence = _selected(["仅结果", fact, ["不明"], fact, ["不知"]], [{"quote": quote}], "夜子")
+    assert evidence[0]["提问顺序"] == [1, 3]
+    assert evidence[0]["未知项"] == [2, 4]
+    assert "第2、4项" in CreativeTask.answer_boundary(evidence)
 
 
 def test_unknown_slot_cannot_bypass_evidence_limit():

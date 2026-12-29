@@ -270,6 +270,11 @@ def _known_facts(scope, facts, candidates, question, opening=""):
         scope = "部分" if gaps or len(known) < len(selected) else "全部"
     for item in known:
         item["知情范围"] = scope
+    if ordered and scope == "部分":
+        # Keep unknown positions even after removing inconclusive excerpts.
+        gaps.update(item["提问顺序"] for item in selected.values() if item["事实状态"] == "不明")
+        if gaps:
+            known[0]["未知项"] = sorted(gaps)
     if question and len(known) > 1 and ordered:
         _question_hints(question, candidates, selected)
     return known

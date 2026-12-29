@@ -63,7 +63,12 @@ class CreativeTask:
                 "只有对方问到且条件充分时才给出推断。"
             )
             if scope == "部分":
-                reply += "对方猜我在做什么时，直接说摘录里的实际动作。其他没把握的事自然说不清楚，不推断结果或原因。"
+                reply += "对方猜我在做什么时，直接说摘录里的实际动作。"
+                if gaps := evidence[0].get("未知项"):
+                    positions = "、".join(map(str, gaps))
+                    reply += f"还要回应未知的第{positions}项。按人和事分别说清楚，谁的什么情况我不知道，不要报序号。"
+                else:
+                    reply += uncertain
             return reply
         if scope == "部分":
             return "\n已知答案仅限摘录。" + uncertain
