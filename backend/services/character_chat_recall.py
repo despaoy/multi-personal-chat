@@ -383,6 +383,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     event = _story_event_filter(question, terms)
     needles = terms | query | topics
     extra = {}
+    diversify = perspective and semantic and limit > STORY_READER_LIMIT
+    patterns = set()
+    repeats = set()
     rows = []
     omitted = {}
     for turn, allowed, compacted, index in reversed(indexed):
@@ -402,7 +405,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         omitted[turn["position"]] = turn
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
-            collect = semantic and len(extra) < limit
+            collect = semantic and len(extra) - len(repeats) < limit
             if not plot_line(turn, role) or (not collect and not any(t in text for t in needles)):
                 continue
             for sequence, line in reversed(list(enumerate(quote_lines(turn[key], dialogue=mixed_scene)))):
@@ -417,10 +420,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)
                 if words or overlap >= 2:
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
-                elif semantic and len(extra) < limit:
-                    # Only the local encoder sees unmatched text. Prefer recent distinct passages.
+                elif semantic and len(extra) - len(repeats) < limit:
                     key = (turn["session_id"], role, line)
-                    extra.setdefault(key, ({**location, "semantic_only": True}, _quote(turn, role, line, dates)))
+                    if key in extra:
+                        continue
+                    if diversify:
+                        # Keep recent values verbatim, but don't let numbered filler exhaust the encoder batch.
+                        pattern = (turn["session_id"], role, re.sub(r"\d+", "#", line))
+                        if pattern in patterns and len(extra) >= limit // 2:
+                            if len(extra) >= limit:
+                                continue
+                            repeats.add(key)
+                        patterns.add(pattern)
+                    extra[key] = ({**location, "semantic_only": True}, _quote(turn, role, line, dates))
 
     if semantic and limit > STORY_READER_LIMIT and len(rows) > STORY_READER_LIMIT:
         rows = _context_order(rows, question)
@@ -532,7 +544,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
     if extra and len(hits) < limit:
         direct = {(loc["session_id"], q["role"], q["quote"]) for loc, q in hits}
-        hits.extend(pair for key, pair in extra.items() if key not in direct)
+        keys = [key for key in extra if key not in direct]
+        if repeats and len(hits) + len(keys) > limit:
+            keys.sort(key=repeats.__contains__)
+        hits.extend(extra[key] for key in keys)
     hits = hits[:limit]
     # Mixed answers use only the reviewed excerpts, so there are no history copies to mask.
     if perspective and hits and not mixed_scene:

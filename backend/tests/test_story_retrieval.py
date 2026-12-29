@@ -242,6 +242,23 @@ def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     assert any(item["quote"] == fact for _, item in hits)
 
 
+def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
+    from services.character_chat_recall import story_candidates
+
+    change = "售票员在后台悄悄把票价调为十五元，还没挂牌也没通知任何人。"
+    lines = ["旧账本记着底价。", "此处禁止回看。", change, *(f"我翻到画册第{i}页。" for i in range(60)),
+             "今天的报价是12元。", "今天的报价是15元。"]
+    indexed = [
+        (dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), i != 1, False, i)
+        for i, line in enumerate(lines)
+    ]
+    hits = story_candidates("渡船票现在实际多少钱一张？", indexed, len(lines), 0, {},
+                            limit=48, semantic=True, perspective=True)
+    assert len(hits) == 48
+    assert {change, *lines[-2:]} <= {item["quote"] for _, item in hits}
+    assert all(loc["position"] > 1 for loc, _ in hits)
+
+
 @pytest.mark.parametrize("matches", [10, 60])
 def test_crowded_story_keeps_both_sides_of_a_matched_exchange(matches):
     from services.character_chat_recall import STORY_READER_LIMIT, story_candidates
