@@ -1173,20 +1173,35 @@ def test_two_messengers_in_one_delivery(reverse, link, order):
         assert "不能确定先后" in CreativeTask.answer_boundary(result)
 
 
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+@pytest.mark.parametrize("link", ["随后", "同时", ""])
 @pytest.mark.parametrize("swap", ["quote", "channel", "both"])
-def test_sequential_deliveries_cannot_exchange_evidence(swap):
+def test_paired_deliveries_cannot_exchange_evidence(scope, link, swap):
     from services.character_chat_selection import _selected
 
-    pool = [dict(role="user", quote="小满打电话告诉夜子八点出发，随后青竹当面告诉夜子去白塔集合。")]
+    pool = [dict(role="user", quote=f"小满打电话告诉夜子八点出发，{link}青竹当面告诉夜子去白塔集合。")]
     first = ["转述", "成立", [1, 1], "八点", "小满", "电话"]
     last = ["转述", "成立", [1, 1], "白塔", "青竹", "当面"]
-    assert [x["获知顺序"] for x in _selected(["含来源", last, first], pool, "夜子")] == [1, 2]
+    result = _selected([scope, last, first], pool, "夜子")
+    expected = [1, 2] if scope == "含来源" and link == "随后" else [None, None]
+    assert [item.get("获知顺序") for item in result] == expected
+    if scope == "仅结果":
+        assert all("传话人" not in item and "传递方式" not in item for item in result)
     if swap in ("quote", "both"):
         first[3], last[3] = last[3], first[3]
     if swap in ("channel", "both"):
         first[5], last[5] = last[5], first[5]
     with pytest.raises(ValueError, match="different speaker"):
-        _selected(["含来源", last, first], pool, "夜子")
+        _selected([scope, last, first], pool, "夜子")
+
+
+def test_parallel_deliveries_can_share_a_channel_without_an_order():
+    from services.character_chat_selection import _selected
+
+    pool = [dict(role="user", quote="小满打电话告诉夜子八点出发，青竹也用同样方式通知夜子去白塔。")]
+    result = _selected(["含来源", ["转述", "成立", [1, 1], "八点", "小满", "电话"],
+                        ["转述", "成立", [1, 1], "白塔", "青竹", "电话"]], pool, "夜子")
+    assert all(item["传递方式"] == "电话" and "获知顺序" not in item for item in result)
 
 
 @pytest.mark.parametrize("delayed", [False, True])

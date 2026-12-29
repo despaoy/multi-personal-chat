@@ -300,38 +300,41 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
-def _receipt_order(events, selected, candidates):
-    """Split a shared delivery only when both messengers anchor an explicit sequence."""
+def _receipt_order(events, selected, candidates, relays):
+    """Verify paired reports even when their order or attribution won't be shown."""
     order = {key: (key[3], 0) for key in events}
     for delivery in {key[3] for key in events}:
         group = [key for key in events if key[3] == delivery]
         if len(group) != 2:
             continue
-        clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", candidates[delivery - 1]["quote"])
+        text = candidates[delivery - 1]["quote"]
+        clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", text)
+        sequential = len(clauses) == 2
+        if len(clauses) == 1:
+            clauses = re.split(r"[，,；;]\s*(?:同时)?", text)
         if len(clauses) != 2:
             continue
         positions = {}
         for key in group:
-            sender = selected[key].get("传话人")
-            channel = selected[key].get("传递方式")
+            sender = relays[key].get("传话人")
+            channel = relays[key].get("传递方式")
             if sender and channel:
                 for i, clause in enumerate(clauses):
                     # A later recollection can mention an earlier messenger.
                     if clause.lstrip().startswith(sender) and sender not in clauses[1 - i]:
                         positions[i] = key
         if len(positions) == 2:
+            shared_channel = relays[group[0]]["传递方式"] == relays[group[1]]["传递方式"]
             for i, key in positions.items():
                 item = selected[key]
                 # An earlier dispatch supplies its own content. Direct reports
                 # must keep both the channel and the answer with their speaker.
-                if (item["传递方式"] not in clauses[i]
+                if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])
                         or (key[0] == delivery and _find_excerpt(clauses[i], item["quote"]) < 0)):
                     raise ValueError("Relay evidence belongs to a different speaker")
-            order[positions[1]] = (delivery, 1)
-    received = sorted(set(order.values()))
-    if len(received) > 1:
-        for key, event in order.items():
-            selected[key]["获知顺序"] = received.index(event) + 1
+            if sequential:
+                order[positions[1]] = (delivery, 1)
+    return order
 
 
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None):
@@ -479,9 +482,13 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
     # Compare delivery with firsthand observations, never with undated background.
-    if not results_only and any(key[2] == "转述" for key in verified):
+    if any(key[2] == "转述" for key in verified):
         events = [key for key in verified if key[0] > 0]
-        _receipt_order(events, selected, candidates)
+        order = _receipt_order(events, selected, candidates, relays)
+        received = sorted(set(order.values()))
+        if not results_only and len(received) > 1:
+            for key, event in order.items():
+                selected[key]["获知顺序"] = received.index(event) + 1
     # Place the character's receipt against verified openings, not the earlier dispatch.
     anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
     # Without visible attribution, order is the only remaining cue to when a fact was learned.
