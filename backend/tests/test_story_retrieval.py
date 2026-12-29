@@ -1502,6 +1502,26 @@ def test_crowded_relays_keep_matched_neighbors_from_the_same_speaker(senders, ga
 
 
 @pytest.mark.parametrize("limit", [16, 48])
+@pytest.mark.parametrize("repeat", [3, 15, 16, 48])
+def test_identical_notices_keep_distinct_senders_even_when_only_the_notice_matches(limit, repeat):
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "谁最早告诉你集合地点改到北门？"
+    notice = "集合地点改到北门。"
+    senders = ["青竹打来电话。"] + ["小满通过短信说。"] * repeat
+    indexed = [(dict(session_id="s", position=i, message=sender + notice, reply="嗯。"), True, False, i)
+               for i, sender in enumerate(senders)]
+    hits = story_candidates(question, indexed, len(indexed), 0, {}, limit=limit, semantic=True, perspective=True)
+    direct = [hit for hit in hits if not hit[0].get("semantic_only")]
+    pool = _shortlist(question, direct[:16], False, roleplay=True)
+    introductions = [pool[item["同条上句"] - 1]["quote"] for item in pool
+                     if item["quote"] == notice and "同条上句" in item]
+    assert introductions == [senders[0], senders[-1]]
+    assert len(hits) <= limit
+
+
+@pytest.mark.parametrize("limit", [16, 48])
 def test_repeated_intro_cannot_fill_the_reader_with_different_neighboring_sentences(limit):
     from services.character_chat_recall import story_candidates
 

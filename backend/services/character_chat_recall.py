@@ -411,6 +411,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     patterns = Counter()
     repeats = set()
     rows = []
+    neighbors = {}
     omitted = {}
     # A topic can be split differently in a question and a relay. Trace a short
     # chain of consecutive mentions back from a stronger match.
@@ -450,8 +451,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             check_hint = len(hinted) < limit and (turn["position"], role) in hinted_turns
             if not plot_line(turn, role) or (not collect and not check_hint and not any(t in text for t in needles)):
                 continue
-            lines = quote_lines(turn[key], dialogue=perspective or mixed_scene)
-            for sequence, line in reversed(list(enumerate(lines))):
+            lines = list(quote_lines(turn[key], dialogue=perspective or mixed_scene))
+            for sequence in reversed(range(len(lines))):
+                line = lines[sequence]
                 if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
                     continue
                 text = line.casefold()
@@ -467,6 +469,12 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     matched = linked_match(turn, shared, matched)
                 if matched:
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
+                    if perspective and len(lines) > 1:
+                        # The sender may not share any terms with the question.
+                        neighbors[story_position(rows[-1])] = (
+                            lines[sequence - 1] if sequence else None,
+                            lines[sequence + 1] if sequence + 1 < len(lines) else None,
+                        )
                 elif semantic:
                     # Scan newest first. Keep the latest and earliest marked receipts separately
                     # from unmarked repetitions, without letting boilerplate fill the batch.
@@ -590,21 +598,23 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *related, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
-    adjacent = {}
-    if len(ranked) > STORY_READER_LIMIT:
+    adjacent = set()
+    deferred = []
+    if len(ranked) > STORY_READER_LIMIT or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
         # A repeated sentence can introduce a different message or follow a different sender.
         if perspective:
-            adjacent = {story_position(row): row[1]["quote"] for row in rows}
+            adjacent = {story_position(row) for row in rows}
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
-            pos, speaker, seq = story_position(rows[i])
-            context = adjacent.get((pos, speaker, seq - 1)), adjacent.get((pos, speaker, seq + 1))
+            context = neighbors.get(story_position(rows[i]))
             contexts = seen.setdefault(key, set())
             # A correction can restore the exact original wording at a later turn.
             if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
+                if len(ranked) <= STORY_READER_LIMIT:
+                    deferred.append(rows[i][:2])
                 continue
             contexts.add(context)
             distinct.append(i)
@@ -679,6 +689,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
                 pair = ({**location, "sequence": index}, _quote(turn, role, line, dates))
                 hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]
+    # Keep repetitions that fit after pairing each distinct notice with its introduction.
+    hits.extend(pair for pair in deferred if pair not in hits)
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
