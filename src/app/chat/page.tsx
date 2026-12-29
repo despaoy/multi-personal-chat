@@ -95,6 +95,7 @@ function ChatWorkspace() {
   const [branchOrigin, setBranchOrigin] = useState<string>();
   const [pollError, setPollError] = useState('');
   const [snapshot, setSnapshot] = useState<CharacterChatSnapshot>();
+  const [replacedEnding, setReplacedEnding] = useState<string>();
   const [source, setSource] = useState('');
   const [title, setTitle] = useState(DEFAULT_SESSION_TITLE);
   const [acceptChange, setAcceptChange] = useState(false);
@@ -533,6 +534,11 @@ function ChatWorkspace() {
     return (!notice && !warning) || window.confirm(`${action}？${notice}${warning}`);
   }
 
+  async function refreshSession(id: string) {
+    await open(id);
+    await refreshSessions(characterId);
+  }
+
   async function reviseReply(change: { reply: string } | { restore_turn_id: string }) {
     if (!ending || !session || working || editing || generating) return;
     const payload = JSON.stringify([session.id, ending.id, session.revision, change]);
@@ -543,10 +549,14 @@ function ChatWorkspace() {
     pendingReply.current = null;
     setReplyDraft(undefined);
     try {
-      await open(session.id);
-      await refreshSessions(characterId);
+      await refreshSession(session.id);
       await refreshShared();
     } catch (cause) {
+      // The receipt confirms replacement, but only a fresh snapshot can restore derived state.
+      if (activeChat.current?.id === ending.id) {
+        setReplacedEnding(ending.id);
+        return;
+      }
       throw new Error('回复已保存，刷新失败。请刷新会话，无需重复保存。', { cause });
     }
   }
@@ -957,15 +967,15 @@ function ChatWorkspace() {
             角色设定从版本 {preview?.previous_character_revision} 更新为 {preview?.character_revision}。确认使用所展示的新设定，并按上方选择继承关系、记忆与对话。
           </label>}
           <Button disabled={!canStart}>{creation ? '开始创作' : '开始聊天'}</Button>
-        </form> : session && <>
+        </form> : session && replacedEnding && ending?.id === replacedEnding ? <>
+          <p role="alert">回复已保存，暂时无法读取最新剧情。请刷新会话，无需重复保存。</p>
+          <Button disabled={busy} onClick={() => void run(() => refreshSession(session.id))}>刷新会话</Button>
+        </> : session && <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-medium">{session.title}</h2>
             <p className="text-sm text-muted-foreground">{session.network_policy === 'local_only' ? '仅使用本地模型 · 未配置本地辅助模型时，记忆、关系和摘要需手动管理' : '允许使用已配置的云端模型'}</p>
             {turns.length > 0 && <Button disabled={busy} variant="outline" onClick={() => messageInput.current?.focus()}>跳到输入框</Button>}
-            <Button disabled={busy} variant="outline" onClick={() => void run(async () => {
-              await open(session.id);
-              await refreshSessions(characterId);
-            })}>刷新会话</Button>
+            <Button disabled={busy} variant="outline" onClick={() => void run(() => refreshSession(session.id))}>刷新会话</Button>
             {session.mode === 'branch' && session.source_turn_id && <Button disabled={busy} variant="outline"
               onClick={() => { if (session.source_turn_id) focusTurn(session.source_turn_id); }}>查看分支起点</Button>}
             {session.mode === 'branch' && session.source_session_id && <Button disabled={busy} variant="outline"

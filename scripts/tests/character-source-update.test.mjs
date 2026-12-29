@@ -1059,6 +1059,7 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     replaces_turn_id: 'different-input', can_restore_reply: false };
   const updates = [], sent = [];
   let generation;
+  let failRead = false;
   const replace = (id, reply, request_id) => {
     session = { ...session, revision: session.revision + 1 };
     turn = { ...turn, id, reply, request_id, replaces_turn_id: turn.id, can_restore_reply: true };
@@ -1068,7 +1069,10 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterChats: async () => ({ sessions: [session] }),
     listSharedChatMemories: async () => ({ memories: [] }),
-    getCharacterChat: async () => ({ session, turns: [turn], generation }),
+    getCharacterChat: async () => {
+      if (failRead) throw new Error('会话暂时不可读');
+      return { session, turns: [turn], generation };
+    },
     reviseCharacterReply: async (id, turnId, body) => {
       updates.push({ id, turnId, body });
       if (updates.length === 1) {
@@ -1101,7 +1105,15 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     await change(field('creative-reply'), '茶香。');
     await save();
     assert.equal(field('creative-reply').props.value, '茶香。');
+    failRead = true;
     await save();
+    assert.match(text(renderer.root), /回复已保存/);
+    assert.doesNotMatch(text(renderer.root), /雨声。|编辑回复|重新生成/);
+    failRead = false;
+    await click(renderer, '刷新会话');
+    assert.match(text(renderer.root), /茶香。/);
+    assert.equal(field('chat-message').props.value, '描写茶馆');
+    assert.equal(field('creative-input-kind').props.value, 'discussion');
     assert.deepEqual(updates[1], updates[0]);
     assert.ok(updates[0].body.request_id);
     assert.equal(updates[0].turnId, 'old');
