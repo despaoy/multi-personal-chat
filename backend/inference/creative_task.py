@@ -59,10 +59,10 @@ class CreativeTask:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = (
                 f"\n说全已知的{count}项结果，按摘录和问题线索对应到各自的人或事物，缺少对象名时看提问顺序。"
-                "像聊天一样只说答案，问到哪一项的来源才讲那一项的来历。"
+                "像聊天一样只说答案，问到来源才讲来历。摘录只有地点就只报地点，别补动作、对象或目的。"
             )
             if scope == "部分":
-                reply += uncertain
+                reply += "对方猜我在做什么时，直接说摘录里的实际动作。其他没把握的事自然说不清楚，不推断结果或原因。"
             return reply
         if scope == "部分":
             return "\n已知答案仅限摘录。" + uncertain
