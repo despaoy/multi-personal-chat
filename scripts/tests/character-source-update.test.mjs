@@ -1125,6 +1125,46 @@ for (const action of ['retract', 'correct', 'unchanged']) test(`memory correctio
   }
 });
 
+test('memory drafts survive a cancelled target switch and reopening the same correction', async () => {
+  const previous = globalThis.window;
+  let accept = false;
+  const prompts = [];
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} },
+    confirm: message => { prompts.push(message); return accept; } };
+  const memories = ['七点见', '北门见'].map((content, i) => ({ id: String(i), content, status: 'confirmed', origin: 'user' }));
+  const session = { id: 'room', character_id: character.id, character, title: '码头', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories } };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session, turns: [] }),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
+    const editor = () => renderer.root.findByProps({ id: 'memory-content' });
+    const edit = i => act(async () => buttons(renderer).filter(node => text(node) === '纠正')[i].props.onClick());
+    await change(editor(), '带上雨伞');
+    await edit(0);
+    assert.equal(editor().props.value, '带上雨伞');
+    accept = true;
+    await edit(0);
+    assert.equal(editor().props.value, memories[0].content);
+    await change(editor(), '八点见');
+    await edit(0);
+    assert.equal(editor().props.value, '八点见');
+    assert.equal(prompts.length, 2);
+    accept = false;
+    await edit(1);
+    assert.equal(editor().props.value, '八点见');
+    assert.equal(prompts.length, 3);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('saved memory deletion hides stale story evidence during a failed refresh without losing the draft', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };

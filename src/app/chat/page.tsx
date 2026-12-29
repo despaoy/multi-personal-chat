@@ -396,10 +396,11 @@ function ChatWorkspace() {
     finally { setBusy(false); }
   }, []);
 
+  const unsavedMemory = memoryDraft !== (memoryEditing?.content ?? '') ? '记忆草稿' : undefined;
   const sessionDrafts = [
     draft || editing ? '消息草稿' : undefined,
     relationshipDirty ? '关系草稿' : undefined,
-    memoryDraft !== (memoryEditing?.content ?? '') ? '记忆草稿' : undefined,
+    unsavedMemory,
   ];
   const branchDraft = branch && (branch.title || branch.hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
   const creationDraft = creation && (creation.premise || creation.config !== DEFAULT_CREATIVE)
@@ -677,8 +678,11 @@ function ChatWorkspace() {
         void run(() => saveMemory(session, content, { memoryId: memory.id, replaceIds: memory.replace_ids }));
       }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-        setMemoryEditing({ id: memory.id, content: memory.content });
-        setMemoryDraft(memory.content);
+        if (editingMemory?.id !== memory.id) {
+          if (!confirmDiscard(unsavedMemory)) return;
+          setMemoryEditing({ id: memory.id, content: memory.content });
+          setMemoryDraft(memory.content);
+        }
         memoryInput.current?.focus();
       }}>纠正</Button>
       {session.mode !== 'branch' && memory.status === 'confirmed' && <Button variant="ghost" size="sm" disabled={shareDisabled} onClick={() => {
@@ -690,7 +694,7 @@ function ChatWorkspace() {
         void update(() => api.deleteCharacterChatMemory(session.id, session.revision, memory.id));
       }}>删除</Button>
     </>;
-  }, [snapshot, busy, run, saveMemory, refreshAfterChange]);
+  }, [snapshot, busy, run, saveMemory, refreshAfterChange, editingMemory?.id, unsavedMemory]);
 
   function clearDeletionPreview() {
     setDeletionPreview(undefined);
