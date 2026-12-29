@@ -316,7 +316,8 @@ def _receipt_order(events, selected, candidates):
             channel = selected[key].get("传递方式")
             if sender and channel:
                 for i, clause in enumerate(clauses):
-                    if sender in clause and channel in clause and sender not in clauses[1 - i]:
+                    # A later recollection can mention an earlier messenger.
+                    if clause.lstrip().startswith(sender) and channel in clause and sender not in clauses[1 - i]:
                         positions[i] = key
         if len(positions) == 2:
             order[positions[1]] = (delivery, 1)

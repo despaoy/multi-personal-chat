@@ -1047,8 +1047,10 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
 @pytest.mark.parametrize(("reverse", "link", "order"), [
     (False, "随后", [1, 2]), (True, "随后", [2, 1]),
     (False, "同时", [None, None]), (False, "随后小满在场时", [None, None]),
+    (False, "随后夜子想起此前", [None, None]),
 ])
 def test_two_messengers_in_one_delivery(reverse, link, order):
+    from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected
 
     parts = ["小满打电话把站长托付的出发时间告诉夜子", "青竹当面告诉夜子在白塔集合"]
@@ -1059,6 +1061,8 @@ def test_two_messengers_in_one_delivery(reverse, link, order):
     result = _selected(["含来源", ["转述", "成立", [1, 2], "八点", "小满", "电话"],
                         ["转述", "成立", [2, 2], "白塔", "青竹", "当面"]], candidates, "夜子")
     assert [item.get("获知顺序") for item in result] == order
+    if not any(order):
+        assert "不能确定先后" in CreativeTask.answer_boundary(result)
 
 
 @pytest.mark.parametrize("delayed", [False, True])

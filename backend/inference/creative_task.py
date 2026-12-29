@@ -45,8 +45,14 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
-        delivery = ("问到获悉先后时，按获知顺序从小到大比较，区分亲身见闻和他人通知。晚收到的消息可能更早发出。"
-                    if any("获知顺序" in item for item in evidence) else "")
+        delivery = ""
+        ranks = [item["获知顺序"] for item in evidence if "获知顺序" in item]
+        if ranks:
+            delivery = "问到获悉先后时，按获知顺序从小到大比较，区分亲身见闻和他人通知。晚收到的消息可能更早发出。"
+            if len(set(ranks)) < len(ranks):
+                delivery += "同序的通知之间不能确定先后。"
+        elif sum("传话人" in item for item in evidence) > 1:
+            delivery = "若问谁先通知，说明不能确定先后，不按摘录排列猜测。"
         uncertain = "没把握的那一项"
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
