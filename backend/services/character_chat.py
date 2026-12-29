@@ -99,12 +99,13 @@ def _memories_for_prompt(memories, scope: ModelHistoryScope):
     return records, revised_turns
 
 
-def _roleplay_references(settings, memories, relationship_summary):
+def _roleplay_references(settings, memories, relationship_summary, *, updated_after_opening=False):
     """Only the perspective reviewer receives unfiltered branch notes."""
     notes = [dict(kind=_SETTING_LABELS[item["kind"]], title=item["title"], content=item["content"])
              for item in settings if item["enabled"]]
     if relationship_summary:
-        notes.append(dict(kind="相处背景", content=relationship_summary))
+        kind = "相处背景（当前分支开场后手动调整）" if updated_after_opening else "相处背景"
+        notes.append(dict(kind=kind, content=relationship_summary))
     notes.extend(dict(kind="已确认记忆", content=item["content"]) for item in memories)
     return tuple(notes)
 
@@ -550,7 +551,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     if review_role:
         if has_actor_card(creative["settings"], settings["name"]):
             identity = settings["persona"]
-        review_notes = _roleplay_references(creative["settings"], confirmed_memories, relationship_summary)
+        # A scoped review may omit inherited premises. Keep the timing on the
+        # relationship itself without copying it into the citable opening.
+        review_notes = _roleplay_references(
+            creative["settings"], confirmed_memories, relationship_summary,
+            updated_after_opening=bool(opening and "summary" in edits and edits["summary"][0] == len(session["hypothesis"])),
+        )
         # Keep style preferences, never free-text relationship evidence or manual edits.
         style = {k: relationship[k] for k in ("stage", "origin", "dimensions", "当前相处方式")
                  if k in relationship}

@@ -457,6 +457,38 @@ def story_session(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("before_fork", [True, False])
+async def test_mixed_question_preserves_when_the_manual_relationship_changed(story_session, before_fork):
+    repo, parent = story_session
+    pivot = repo.commit_turn(parent, "first", "天亮了。", "你好。", "test")
+
+    def rename(session):
+        sid = session["id"]
+        return repo.update_relationship("1", sid, repo.current_revision("1", sid), "familiar", "夜子称呼玩家小兰。")
+
+    if before_fork:
+        rename(parent)
+    child = repo.create("1", parent["character_id"], "新航程", hypothesis="夜子在北塔，称呼玩家青竹。",
+                        source_session_id=parent["id"], source_revision=repo.current_revision("1", parent["id"]),
+                        source_turn_id=pivot["id"])
+    if not before_fork:
+        child = rename(child)
+    request = prepare_request(child, [], "我们现在在哪里，我叫什么名字？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "小兰" not in str(messages) and "青竹" not in str(messages)
+            return "我不清楚。"
+        data = json.loads(messages[-1]["content"])
+        note, = data["references"]
+        assert ("开场后" in note["kind"]) == (not before_fork)
+        assert "小兰" in note["content"] and "小兰" not in data["branch_hypothesis"]
+        return '["不明"]'
+
+    await generate_character_response(request, generate)
+
+
+@pytest.mark.asyncio
 async def test_namesake_identity_disambiguates_without_becoming_a_citable_source(story_session):
     from services.character_chat_selection import StorySelectionError
 
