@@ -641,6 +641,39 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("pivot_kind", ["story", "discussion"])
+@pytest.mark.parametrize("at_opening", [True, False])
+async def test_nested_price_changes_follow_the_forks(story_session, pivot_kind, at_opening):
+    repo, root = story_session
+
+    def fork(session, line, premise, kind="story"):
+        turn = repo.commit_turn(session, session["id"], line, "嗯。", "fixture", input_kind=kind)
+        return repo.create("1", root["character_id"], "分叉", hypothesis=premise, source_session_id=session["id"],
+                           source_revision=session["revision"] + 1, source_turn_id=turn["id"])
+
+    original = "夜子看到票价十二元。"
+    parent = fork(root, original, "夜子接到通知，票价改为九元。")
+    change = "夜子读到票价再加两元。"
+    child = fork(parent, "窗外下着小雨。", change if at_opening else "夜子走进车站。", pivot_kind)
+    if not at_opening:
+        repo.commit_turn(child, "update", change, "嗯。", "fixture", input_kind="story")
+    session, turns = repo.snapshot("1", child["id"])
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "十一元。"
+        data = json.loads(messages[-1]["content"])
+        assert "九元" in data["branch_hypothesis"]["父开场"]
+        ids = {item["quote"]: item["id"] for item in data["candidates"]}
+        latest = "开场" if at_opening else ids[change]
+        return json.dumps(["沿革", [latest, "再加两元"], ["父开场", "改为九元"], [ids[original], "十二元"]])
+
+    request = prepare_request(session, turns, "夜子，票价几次调整后是多少？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert [item["quote"] for item in _answer_evidence(result)] == ["十二元", "改为九元", "再加两元"]
+
+
+@pytest.mark.asyncio
 async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(story_session):
     from services.character_chat_selection import StorySelectionError
 

@@ -385,11 +385,14 @@ def _timeline(records, candidates, openings, limit, references):
         candidate = candidates[source - 1]
         for span in _ordered_spans(candidate["quote"], by_source[source]):
             selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
-    # Place the current opening at its fork, then prepend the parent and undated background.
+    # Insert each opening before its own stage or the next one if no event from that stage survived.
     for source, (text, item, spans) in sorted(backgrounds.items(), reverse=True):
-        pivot = 0 if source < 0 else next(
-            (i for i, event in enumerate(selected) if event.get("阶段") == item.get("阶段")), len(selected)
-        )
+        pivot = 0
+        if source in (0, -1):
+            stages = {item.get("阶段")}
+            if source == -1 and "开场" in openings:
+                stages.add(openings["开场"][1])
+            pivot = next((i for i, event in enumerate(selected) if event.get("阶段") in stages), len(selected))
         selected[pivot:pivot] = [{**item, "quote": span, "知情范围": "沿革"} for span in _ordered_spans(text, spans)]
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)

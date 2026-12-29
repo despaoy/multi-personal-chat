@@ -600,7 +600,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             needs_path = mixed_scene or review_parts or any(s.get("knowledge") for s in summaries)
             path = allowed_scene_path(indexed[start:]) if needs_path else ()
             if review_parts and len(path) == len(indexed) - start:
-                parent_stage = starts.get(len(path)) if start < len(inherited) else None
+                # A blank child continues the parent stage even if all parent turns were discussions.
+                parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
                 review["父开场"] = (parent_opening, parent_stage)
             # Check later disclosures as well as earlier events, even when the transcript fits.
             facts = story_candidates(message, path if mixed_scene else indexed, len(indexed), len(indexed),
