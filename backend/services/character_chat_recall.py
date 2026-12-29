@@ -677,7 +677,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     deferred = []
     restored = []
     exchanges = []
-    if perspective and len(ranked) > MAX_RECOVERED_QUOTES:
+    if perspective and len(ranked) >= 2:
         exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates), fact_budget // 2))
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []

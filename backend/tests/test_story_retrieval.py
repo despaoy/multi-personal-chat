@@ -441,6 +441,36 @@ def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
 
 
 @pytest.mark.asyncio
+async def test_sparse_replay_keeps_first_receipt_and_intervening_correction(story_session):
+    _, session = story_session
+    notice = "农场广播：每人领六袋种子，到东库领取。"
+    correction = "场长当面告诉夜子，今天每人改领四袋种子，领取地点不变。"
+    events = {2: (notice, "六袋，东库，我记下了。"), 19: (correction, "好。"),
+              42: (notice, "屏幕上写着昨日录音重播，我听完就关了。")}
+    turns = []
+    for i in range(50):
+        message, reply = events.get(i, (f"第{i}夜，满天星光。", "嗯。"))
+        turns.append(dict(id=str(i), session_id=session["id"], message=message, reply=reply))
+
+    review = {}
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "不确定。"
+        review.update(json.loads(messages[-1]["content"]))
+        return '["不明"]'
+
+    request = prepare_request(session, turns, "夜子，今天领几袋种子，去哪个库房？刚才广播又改了吗？", complete_path=True)
+    await generate_character_response(request, generate)
+    first, replay = review["核对接收"]
+    candidates = review["candidates"]
+    assert [item["quote"] for item in candidates if item.get("同轮输入") in (first, replay)] == [
+        events[2][1], events[42][1],
+    ]
+    assert any(first < item["id"] < replay and item["quote"] == correction for item in candidates)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("direct", [False, True])
 @pytest.mark.parametrize(("count", "separator"), [(8, "，"), (24, "，"), (8, ","), (24, ", ")])
 async def test_reception_preserves_early_delivery_in_a_full_reader_window(story_session, direct, count, separator):
