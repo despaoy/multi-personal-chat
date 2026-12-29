@@ -156,18 +156,26 @@ def _relay_sources(candidates, source, span, relay):
 
 def _question_hints(question, candidates, selected):
     """Use one unambiguous phrase shared by the question and the source clause."""
+    # Unselected lines and unrelated clauses must not change which subject looks unique.
+    prefixes = {}
+    for key in selected:
+        source, offset, *_ = key
+        if source > 0:
+            text = candidates[source - 1]["quote"][:offset]
+            prefixes[key] = re.split(r"[，,；;。！？!?]", text)[-1].casefold()
     terms = recall_terms(question, None)
-    lines = [c["quote"].casefold() for c in candidates]
-    unique = {t for t in terms if sum(t in line for line in lines) == 1}
-    sources = [key[0] for key in selected]
-    for (source, offset, *_), item in selected.items():
-        if source <= 0 or item["事实状态"] == "不明" or sources.count(source) != 1 or isinstance(item["提问顺序"], list):
+    unique = {t for t in terms if sum(t in prefix for prefix in prefixes.values()) == 1}
+    sources = [key[0] for key in prefixes]
+    for key, prefix in prefixes.items():
+        source, offset, *_ = key
+        item = selected[key]
+        if sources.count(source) != 1 or isinstance(item["提问顺序"], list):
             continue
         original = candidates[source - 1]["quote"]
-        if original.rfind(item["quote"]) != offset:
+        quote = item["quote"].casefold()
+        if original.rfind(item["quote"]) != offset or any(t in quote or prefix.count(t) > 1 for t in terms):
             continue
-        prefix = re.split(r"[，,；;。！？!?]", original[:offset])[-1].casefold()
-        matches = sorted((t for t in unique if t in prefix and t not in item["quote"].casefold()), key=prefix.index)
+        matches = sorted((t for t in unique if t in prefix), key=prefix.index)
         phrase = "".join(matches)
         if phrase and phrase in prefix and phrase in question.casefold():
             item["问题线索"] = matches
@@ -400,7 +408,7 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         if gaps:
             known[0]["未知项"] = sorted(gaps)
     if question and len(known) > 1 and ordered:
-        _question_hints(question, candidates, selected)
+        _question_hints(question, candidates, {key: selected[key] for key in verified})
     return known
 
 

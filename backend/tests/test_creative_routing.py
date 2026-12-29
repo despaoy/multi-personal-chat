@@ -1607,6 +1607,35 @@ def test_question_hints_distinguish_similar_values_without_copying_other_clauses
     assert all("花园" not in str(item) for item in evidence)
 
 
+@pytest.mark.parametrize("extra", [["红色工具箱已经锁好了。"], []])
+@pytest.mark.parametrize("other", ["黄色工具箱编号三五八。", "红色箱子已锁好，黄色工具箱编号三五八。"])
+def test_other_clauses_cannot_assign_a_known_number_to_an_unknown_box(extra, other):
+    from services.character_chat_selection import _selected
+
+    question = "夜子，红色、绿色和黄色工具箱各是多少号？"
+    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
+    for prefix, expected in [("绿色工具箱旁边的", None), ("", ["红色"])]:
+        lines = [f"夜子抄下{prefix}红色工具箱编号七三一。", other, *extra]
+        first, last = _selected(decision, [{"quote": line} for line in lines], "夜子", question)
+        assert first["未知项"] == [2] and first["提问顺序"] == 1
+        assert first.get("问题线索") == expected and last["问题线索"] == ["黄色"]
+
+
+def test_repeated_subjects_in_both_clauses_leave_only_verified_positions():
+    from services.character_chat_selection import _selected
+
+    adjacent = [{"quote": f"夜子抄下{a}工具箱旁边的{b}工具箱编号{code}。"}
+                for a, b, code in (("绿色", "红色", "七三一"), ("红色", "黄色", "三五八"))]
+    decision = ["仅结果", ["亲历", "成立", 1, "七三一"], ["不明"], ["亲历", "成立", 2, "三五八"]]
+    evidence = _selected(decision, adjacent, "夜子", "红色、绿色和黄色工具箱各是多少号？")
+    assert [item["提问顺序"] for item in evidence] == [1, 3]
+    assert all("问题线索" not in item for item in evidence)
+    decision[1][-1] = "红色工具箱编号七三一"
+    decision[3][-1] = "黄色工具箱编号三五八"
+    first, last = _selected(decision, adjacent, "夜子", "红色、绿色和黄色工具箱各是多少号？")
+    assert "问题线索" not in first and "问题线索" not in last
+
+
 @pytest.mark.parametrize("line,expected", [
     ("夜子知道蓝色工具箱的旧号七三一已作废，红色工具箱才是七三一。", None),
     ("夜子在绿色工具箱旁捡到蓝色工具箱贴着的编号七三一。", None),
