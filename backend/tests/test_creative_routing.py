@@ -859,7 +859,7 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
         assert all(word in str(refs) for word in ("紫卡", "黑卡", "橙卡", "青卡", "绿卡"))
         if decision == "unknown":
             return '["不明"]'
-        index = next(i for i, text in enumerate(refs, 1) if "蓝卡" in text)
+        index = next(i for i, ref in enumerate(refs, 1) if "蓝卡" in ref["content"])
         return json.dumps(["仅结果", ["资料", index, "蓝卡"]])
 
     result = await generate_character_response(request, generate)
@@ -1094,6 +1094,26 @@ def test_split_relay_requires_adjacent_sentences_in_one_utterance(mixed):
     with pytest.raises(ValueError, match="Too many story sources"):
         _selected([*facts, ["亲历", "成立", 3, "北岸"], ["亲历", "成立", 4, "码头"]],
                   pool(hit(line, 1), hit("北岸。", 2), hit("码头。", 3)), "夜子")
+
+
+def test_background_quotes_are_bound_to_one_original_field():
+    from services.character_chat_selection import _selected
+
+    cards = [
+        dict(kind="人物卡", title="小满", content="夜子知道她是木匠。"),
+        dict(kind="人物卡", title="小满", content="同名船员独自看过蓝图。"),
+    ]
+
+    def select(*records):
+        return _selected(list(records), [], "夜子", references=cards)
+
+    answer = select("仅结果", ["资料", 1, "小满"], ["资料", 1, "木匠"])
+    assert [item["quote"] for item in answer] == ["小满", "木匠"]
+    for span in ("人物卡", "小满」：夜子", "小满\n夜子", "蓝图"):
+        with pytest.raises(ValueError, match="Invalid background excerpt"):
+            select("仅结果", ["资料", 1, span])
+        with pytest.raises(ValueError, match="Invalid background excerpt"):
+            select("沿革", ["资料", 1, span], ["资料", 1, "木匠"])
 
 
 def test_two_deliveries_of_one_correction_keep_their_own_sources():

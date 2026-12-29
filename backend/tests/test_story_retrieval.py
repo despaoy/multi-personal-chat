@@ -741,7 +741,7 @@ async def test_mixed_first_question_reviews_only_enabled_references_before_answe
         assert not body["candidates"]
         refs = body["references"]
         assert all(secret in str(refs) for secret in secrets)
-        facts = [["资料", next(i for i, text in enumerate(refs, 1) if word in text), word] for word in known]
+        facts = [["资料", next(i for i, ref in enumerate(refs, 1) if word in ref["content"]), word] for word in known]
         return json.dumps(["仅结果", *facts])
 
     request = prepare_request(session, [], question, complete_path=True)
@@ -769,7 +769,7 @@ async def test_mixed_review_rejects_stitched_memory_before_answering(story_sessi
 
     async def generate(*, messages, stream=True, **kwargs):
         refs = json.loads(messages[-1]["content"])["references"]
-        index = next(i for i, ref in enumerate(refs, 1) if "夜子在西站" in ref)
+        index = next(i for i, ref in enumerate(refs, 1) if "夜子在西站" in ref["content"])
         calls.append(stream)
         return json.dumps(["仅结果", ["资料", index, "夜子在东站"]])
 
@@ -799,7 +799,7 @@ async def test_manual_relationship_does_not_replace_the_current_opening(story_se
             if stream:
                 return "我在南亭。"
             body = json.loads(messages[-1]["content"])
-            assert any("东海" in ref for ref in body["references"])
+            assert any("东海" in ref["content"] for ref in body["references"])
             return json.dumps(["仅结果", ["开场", location], ["不明"]])
         return await generate_character_response(request, generate)
 

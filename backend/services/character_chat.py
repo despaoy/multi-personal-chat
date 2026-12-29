@@ -99,11 +99,11 @@ def _memories_for_prompt(memories, scope: ModelHistoryScope):
 
 def _roleplay_references(settings, memories, relationship_summary):
     """Only the perspective reviewer receives unfiltered branch notes."""
-    notes = [f"{_SETTING_LABELS[item['kind']]}「{item['title']}」：{item['content']}"
+    notes = [dict(kind=_SETTING_LABELS[item["kind"]], title=item["title"], content=item["content"])
              for item in settings if item["enabled"]]
     if relationship_summary:
-        notes.append(f"相处背景：{relationship_summary}")
-    notes.extend(f"已确认记忆：{item['content']}" for item in memories)
+        notes.append(dict(kind="相处背景", content=relationship_summary))
+    notes.extend(dict(kind="已确认记忆", content=item["content"]) for item in memories)
     return tuple(notes)
 
 
@@ -286,7 +286,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     if recall_wording:
         persona += "\n分段摘要的 summary 是转述。用户要原话时，从对应说话人的可见消息或 evidence 引文逐字摘录；只有转述时说明无法确认原句。"
     profile = persona
-    background = tuple(f"{label}：{settings[key]}" for label, key in (
+    background = tuple(dict(kind=label, content=settings[key]) for label, key in (
         ("初始场景", "scenario"), ("人物关系设定", "relationships")
     ) if settings[key])
     persona = ""
@@ -510,7 +510,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     # Keep role identity and style, but let the reviewer decide which card facts are known.
     reviewed_persona = profile + persona
-    persona = profile + "".join("\n" + note for note in background) + persona
+    persona = profile + "".join(f"\n{note['kind']}：{note['content']}" for note in background) + persona
 
     def with_summary_budget(request, budget=None):
         selected = prompt_summaries
