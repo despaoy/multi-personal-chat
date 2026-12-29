@@ -32,6 +32,15 @@ def test_locative_complement_only_expands_mixed_review():
     assert asks_mixed_scene(location + "医生把手术安排在哪天了？", "夜子")
 
 
+@pytest.mark.parametrize("location", ["你躲雨躲到哪儿去了？", "你找钥匙找到哪里去了？"])
+def test_destination_needs_another_question_and_current_perspective(location):
+    other = "花店老板娘拆出来的是什么呀？"
+    assert asks_mixed_scene(location + other, "夜子")
+    assert not asks_mixed_scene(location, "夜子")
+    assert not asks_mixed_scene(location.replace("你", "你昨天") + other, "夜子")
+    assert not asks_mixed_scene(f"她问“{location}”{other}", "夜子")
+
+
 def test_only_distinct_people_make_two_location_questions_compound():
     assert asks_mixed_scene("你现在在哪儿？我现在在哪儿？", "夜子")
     assert asks_mixed_scene("咱俩现在各在哪儿，你能说得准吗？", "夜子")

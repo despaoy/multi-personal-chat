@@ -26,16 +26,16 @@ class SceneRecallError(RuntimeError):
 _BOUNDARY = r"(?<![^，,。！？!?、\s])"
 _NOW = r"(?:现在|此刻|目前|这会儿|眼下|如今)(?:到底|究竟|已经|又|正)?"
 _SCENE_PREFIX = _BOUNDARY + r"(?:我们俩?|咱们|咱俩|我俩|我和你|你和我)?" + _NOW
-_SCENE_SUFFIX = (
-    r"(?:哪里|哪儿|哪一站|何处|什么地方|哪)"
-    r"(?:了|呢|啊|呀|啦)*[？?。！!，,\s]*(?:$|[？?，,])"
-)
+_WHERE = r"(?:哪里|哪儿|哪一站|何处|什么地方|哪)"
+_SCENE_END = r"(?:了|呢|啊|呀|啦)*[？?。！!，,\s]*(?:$|[？?，,])"
+_SCENE_SUFFIX = _WHERE + _SCENE_END
 
 _CURRENT_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|走到|到|在)" + _SCENE_SUFFIX)
-# Compound questions can express location with a locative complement (坐在、回到).
+# A repeated verb can introduce a destination (躲雨躲到哪儿去了).
+_DESTINATION = rf"(?P<verb>[\u3400-\u9fff])[\u3400-\u9fff]{{1,2}}(?P=verb)到{_WHERE}去了"
 _MIXED_SCENE = re.compile(
     rf"(?:{_SCENE_PREFIX}(?:各|分别)?|{_BOUNDARY}(?P<person>[你我])(?:这边|那边)?(?:{_NOW})?人?)"
-    + r"(?:身处|位于|[坐站住停]?在|[走回]?到)" + _SCENE_SUFFIX
+    rf"(?:(?:身处|位于|[坐站住停]?在|[走回]?到){_WHERE}|{_DESTINATION}){_SCENE_END}"
 )
 
 
