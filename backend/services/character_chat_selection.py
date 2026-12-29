@@ -317,9 +317,16 @@ def _receipt_order(events, selected, candidates):
             if sender and channel:
                 for i, clause in enumerate(clauses):
                     # A later recollection can mention an earlier messenger.
-                    if clause.lstrip().startswith(sender) and channel in clause and sender not in clauses[1 - i]:
+                    if clause.lstrip().startswith(sender) and sender not in clauses[1 - i]:
                         positions[i] = key
         if len(positions) == 2:
+            for i, key in positions.items():
+                item = selected[key]
+                # An earlier dispatch supplies its own content. Direct reports
+                # must keep both the channel and the answer with their speaker.
+                if (item["传递方式"] not in clauses[i]
+                        or (key[0] == delivery and _find_excerpt(clauses[i], item["quote"]) < 0)):
+                    raise ValueError("Relay evidence belongs to a different speaker")
             order[positions[1]] = (delivery, 1)
     received = sorted(set(order.values()))
     if len(received) > 1:

@@ -1173,6 +1173,22 @@ def test_two_messengers_in_one_delivery(reverse, link, order):
         assert "不能确定先后" in CreativeTask.answer_boundary(result)
 
 
+@pytest.mark.parametrize("swap", ["quote", "channel", "both"])
+def test_sequential_deliveries_cannot_exchange_evidence(swap):
+    from services.character_chat_selection import _selected
+
+    pool = [dict(role="user", quote="小满打电话告诉夜子八点出发，随后青竹当面告诉夜子去白塔集合。")]
+    first = ["转述", "成立", [1, 1], "八点", "小满", "电话"]
+    last = ["转述", "成立", [1, 1], "白塔", "青竹", "当面"]
+    assert [x["获知顺序"] for x in _selected(["含来源", last, first], pool, "夜子")] == [1, 2]
+    if swap in ("quote", "both"):
+        first[3], last[3] = last[3], first[3]
+    if swap in ("channel", "both"):
+        first[5], last[5] = last[5], first[5]
+    with pytest.raises(ValueError, match="different speaker"):
+        _selected(["含来源", last, first], pool, "夜子")
+
+
 @pytest.mark.parametrize("delayed", [False, True])
 @pytest.mark.parametrize("witnessed", [False, True])
 def test_delivery_order_is_independent_of_original_fact_and_question_order(delayed, witnessed):
