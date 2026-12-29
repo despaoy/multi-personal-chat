@@ -180,7 +180,7 @@ class CharacterChatRepository:
         return self._active_turns(owner, session_id)
 
     def story_start_states(self, session, segment):
-        """Trace inputs to their first use and replies to their actual generation.
+        """Return only the settings and cast IDs at input and reply creation.
 
         An edit retains the edited reply's origin. A restore skips the version
         it undoes. Only private edit/restore receipts exceed 128 characters.
@@ -189,13 +189,21 @@ class CharacterChatRepository:
         if not params:
             return {}
         ids = ",".join(f":{key}" for key in params)
+        # A full checkpoint also contains the entire accumulated summary and memory history.
+        cards = {
+            "sqlite": "json_extract(p.state_after_json, '$.creative.settings', '$.cast_ids')",
+            "postgres": """(
+                SELECT CAST(json_build_array(s.creative->'settings', s.cast_ids) AS TEXT)
+                FROM json_to_record(CAST(p.state_after_json AS JSON)) AS s(creative JSON, cast_ids JSON)
+            )""",
+        }[self.database.sql_dialect]
         rows = self.database.execute_sql(
             f"""
             SELECT c.id, c.role, CASE WHEN c.changed THEN (
-                SELECT p.state_after_json FROM character_chat_turns p
+                SELECT {cards} FROM character_chat_turns p
                 WHERE p.session_id=:session AND p.position=c.pos AND p.active=0
             ) ELSE (
-                SELECT p.state_after_json FROM character_chat_turns p
+                SELECT {cards} FROM character_chat_turns p
                 WHERE p.session_id=:session AND p.active=1 AND p.position<c.pos
                 ORDER BY p.position DESC LIMIT 1
             ) END AS prior FROM (
@@ -214,13 +222,25 @@ class CharacterChatRepository:
                     WHERE c.previous IS NOT NULL AND NOT c.changed
                       AND p.session_id=:session AND p.active=0 AND p.position<c.pos
                 )
-                SELECT id, role, pos, changed FROM chain WHERE changed OR previous IS NULL
+                SELECT id, CASE WHEN count(*)=2 THEN 'both' ELSE min(role) END AS role, pos, changed
+                FROM chain WHERE changed OR previous IS NULL
+                GROUP BY id, pos, changed
             ) c
             """,
             {**params, "owner": session["owner_user_id"], "session": session["id"]},
         )
-        return {(row["id"], row["role"]): json.loads(row["prior"]) if row["prior"] else session["baseline"]["state"]
-                for row in rows}
+        starts = {}
+        for row in rows:
+            if row["prior"] is None:
+                baseline = session["baseline"]["state"]
+                settings = baseline.get("creative", {}).get("settings", [])
+                cast_ids = baseline.get("cast_ids", {})
+            else:
+                settings, cast_ids = json.loads(row["prior"])
+            state = {"creative": {"settings": settings or []}, "cast_ids": cast_ids or {}}
+            for role in ("user", "assistant") if row["role"] == "both" else (row["role"],):
+                starts[row["id"], role] = state
+        return starts
 
     def local_story_turns(self, owner, session_id, *, before=None):
         """Only the active plot written here, without source snapshots or inherited turns."""
