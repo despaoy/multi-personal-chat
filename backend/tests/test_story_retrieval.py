@@ -1260,6 +1260,22 @@ def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
     assert old not in str(lookup(hints))
 
 
+@pytest.mark.parametrize("limit", [16, 48])
+def test_return_to_original_value_keeps_both_verified_occurrences(limit):
+    from services.character_chat_recall import story_candidates, story_position
+
+    lines = [f"站长当面通知夜子明天改在{gate}门集合。" for gate in "北南北南北"]
+    lines.extend(f"第{i}本封面印着站长当面通知夜子明天改在哪个门集合。" for i in range(55))
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", lines[i]) for i in range(5)}
+    hits = story_candidates("站长最后当面通知夜子明天改在哪个门集合？", indexed, len(lines), 0, {},
+                            limit=limit, semantic=True, perspective=True, hints=hints)
+    assert len(hits) == limit
+    reports = [loc["position"] for loc, _ in sorted(hits, key=story_position) if loc["position"] < 5]
+    assert reports == [0, 3, 4]
+
+
 @pytest.mark.parametrize("count", [1, 3, 4, 5])
 def test_many_marked_disclosures_keep_the_latest_correction(count):
     from services.character_chat_recall import story_candidates

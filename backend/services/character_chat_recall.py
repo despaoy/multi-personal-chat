@@ -513,9 +513,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *representatives.values(), *ranked]))
 
     # Keep independently matching disclosures together. An early hit must not hide a later correction.
+    disclosures = []
     if hints and len(ranked) > fact_budget:
         protected = direct if diversify and not mixed_scene else fact_budget
-        disclosures = []
         for i in ranked:
             location, item = rows[i][:2]
             if (location["position"], item["role"], item["quote"]) in hints:
@@ -533,14 +533,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     if len(ranked) > STORY_READER_LIMIT:
-        distinct = {}
+        distinct = []
+        seen = set()
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
-            distinct.setdefault(key, i)
+            # A correction can restore the exact original wording at a later turn.
+            if key in seen and i not in disclosures:
+                continue
+            seen.add(key)
+            distinct.append(i)
             if len(distinct) == limit:
                 break
-        ranked = list(distinct.values()) if semantic else list(dict.fromkeys([*distinct.values(), *ranked]))
+        ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
 
     def following(pair, excluded=None):
