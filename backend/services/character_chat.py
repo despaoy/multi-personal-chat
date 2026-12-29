@@ -257,7 +257,7 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None):
     origins = {}
     namesakes = []
     for index, (position, role, quote) in enumerate(sources, 1):
-        if name not in name_key(quote):
+        if not name or name not in name_key(quote):
             continue
         if position < len(history):
             source = history[position]

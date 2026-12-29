@@ -223,6 +223,20 @@ async def test_cast_requires_an_available_actor_and_verified_source(branch, fiel
 
 
 @pytest.mark.asyncio
+async def test_pasted_names_cannot_disambiguate_cast_by_invisible_spacing(branch):
+    session, turn, _ = _cast_session(branch, "roleplay")
+    cards = session["state"]["creative"]["settings"]
+    for card, title in zip(cards, ["白鹭", "青岚", "小满", "\u200b", "司\ufeff书", "小\u200b满"], strict=True):
+        card["title"] = title
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[])
+    await enrich_summary(session, [turn], "job", config=CONFIG, completion=writer)
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    assert payload["cast"] == ["白鹭"]
+    assert payload["turns"][0]["同名卡"] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
 async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card(branch):
     repo, session = branch
     card = dict(id="a", kind="character", title=" 司书 ", content="未公开的船长设定",

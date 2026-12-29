@@ -4,14 +4,17 @@ from unicodedata import normalize
 
 
 def name_key(text):
-    """Compare canonically equivalent names without rewriting stored evidence."""
+    """Ignore pasted zero-width spaces and BOMs only in identity comparisons."""
+    text = text.replace("\u200b", "").replace("\ufeff", "")
     return normalize("NFC", text.strip().casefold())
 
 
 def has_actor_card(settings, name):
     key = name_key(name)
-    return any(card["enabled"] and card["kind"] == "character"
-               and name_key(card["title"]) == key for card in settings)
+    return bool(key) and any(
+        card["enabled"] and card["kind"] == "character" and name_key(card["title"]) == key
+        for card in settings
+    )
 
 
 def plot_line(turn, role):

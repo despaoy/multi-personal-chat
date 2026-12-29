@@ -88,6 +88,7 @@ def knowledge_cast(state, character_name):
     cards = [item for item in state["creative"]["settings"] if item["kind"] == "character" and item["enabled"]]
     names = Counter(name_key(item["title"]) for item in cards)
     names[name_key(character_name)] += 1
+    names.pop("", None)  # An invisible title cannot identify a witness.
     return {
         item["title"]: ids[item["id"]] for item in cards
         if item.get("track_knowledge") and ids.get(item["id"]) and names[name_key(item["title"])] == 1
