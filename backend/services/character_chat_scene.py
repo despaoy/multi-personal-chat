@@ -36,9 +36,12 @@ _CURRENT_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|走到|到|在)" 
 _DESTINATION = rf"(?P<verb>[\u3400-\u9fff])[\u3400-\u9fff]{{1,2}}(?P=verb)到{_WHERE}去了"
 _REQUEST = r"(?:(?:先|再|能|请|方便)?(?:(?:跟我|给我)?说(?:说|下)|告诉我)|还有|你知道|想问下)"
 _OTHER_QUESTION = re.compile(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]|在哪.*[啊呢呀]$")
+_PRESENT = rf"(?:{_NOW}|此时|正)(?:具体|实际|本人|人)?"
+_POST = r"(?:哪边的)?(?:哪[个号]|几号)(?:窗口|检票口|岗亭?|摊位?)"
 _CURRENT_LOCATION = re.compile(
-    rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_NOW}(?:具体)?[坐站住停]?在"
+    rf"(?:(?:{_GROUP})?|(?P<person>[你我])){_PRESENT}[坐站守住停]?在"
     r"(?:(?:哪里|哪儿|何处|什么地方)[\u3400-\u9fff]*"
+    r"|哪(?:扇门[边旁口]?|[个座处扇]\w{1,7}(?:值班|值守|验票|站岗))[呢啊呀]*"
     r"|(?P<venue>[\u3400-\u9fff]{1,10})(?:什么位置|哪个位置|哪一头|哪里|哪儿)[呢啊呀]*)"
 )
 _LANDMARK = re.compile(r"(?:[你我]身?)?(?:附近|旁边|周围)有什么(?:地标|好认的|显眼的)")
@@ -62,9 +65,10 @@ _VENUE_QUESTION = re.compile(
 )
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
-    rf"(?:(?:{_GROUP}|咱)?{_NOW}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_NOW})?)"
-    rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站住停]?在|[走回]?到)(?:哪边|{_WHERE})"
-    rf"|{_DESTINATION}|[搬跑躲]哪儿去了|在(?:哪儿|哪里)[\u3400-\u9fff]+[呢呀]|(?P<topic>的位置))"
+    rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_PRESENT})?)"
+    rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站守住停]?在|[走回]?到)(?:哪边|{_WHERE})"
+    rf"|(?:[站守]?在|守(?:着|的是)?){_POST}|{_DESTINATION}|[搬跑躲]哪儿去了"
+    r"|在(?:哪儿|哪里)[\u3400-\u9fff]+[呢呀]|(?P<topic>的位置))"
     r"[了呢啊呀啦吗呗]*"
 )
 
@@ -131,7 +135,7 @@ def asks_mixed_scene(message, character):
         outside = re.sub(r"[^。！？!?；;\n]+[？?]?",
                          lambda m: "你在哪儿？" if _visit_route(m[0], character) else m[0], outside)
     locations = re.findall(_WHERE, outside)
-    if not locations and not re.search(r"还在|位置|定位|地点|怎么走", outside) and not _LANDMARK.search(outside):
+    if not locations and not re.search(r"还在|位置|定位|地点|怎么走|几号", outside) and not _LANDMARK.search(outside):
         return False
     subjects, implicit_location, other = set(), False, False
     # A particle can separate two location questions written without punctuation.
