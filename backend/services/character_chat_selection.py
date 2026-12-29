@@ -122,14 +122,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=()):
     candidates = []
+    namesakes = ()
     if hits or scenes:
         try:
-            sources = [] if identity_for and not identity else None
+            sources = [] if identity_for else None
             candidates = await asyncio.to_thread(
                 _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes, sources=sources,
             )
             if sources:
-                identity = await asyncio.to_thread(identity_for, sources)
+                historical, namesakes = await asyncio.to_thread(identity_for, sources)
+                identity = identity or historical
         except Exception as exc:
             raise StorySelectionError() from exc
     # Even a single matching line may contain information the character never learned.
@@ -141,7 +143,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
-                                 branch_hypothesis=branch_hypothesis, scene=mixed_scene,
+                                 branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
                                  openings=openings, references=(*references, *background))
 
 
@@ -495,7 +497,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=()):
+                          scene=False, openings=None, references=(), namesakes=()):
     body = {} if character else {"question": question}
     timeline_limit = MAX_RECOVERED_QUOTES + int(bool(character and scene))
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
@@ -518,6 +520,9 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "先比对原话中人物的身份与 identity。身份不符或无法辨认时，即使姓名完全相同，"
                 "也不能把那个人的见闻当作本人的；没有另行告知的证据就填不明。"
             )
+        if namesakes:
+            body["同名卡"] = namesakes
+            instruction += "\n同名卡列出写作时存在同名人物卡的候选编号。只提示核对身份，不证明谁知情，未列出也不保证是本人。"
         if any("同条上句" in c for c in candidates):
             instruction += (
                 "\n同条上句只表示同一发言中紧邻的前一句。若上句明确转告、下句接着给出内容，"

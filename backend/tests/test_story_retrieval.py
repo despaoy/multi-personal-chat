@@ -530,6 +530,9 @@ async def test_removed_namesake_only_disambiguates_eligible_lines(story_session,
     review, = reviews
     assert ("蓝旗" in str(review)) == (not blocked)
     assert review.get("identity") == (None if blocked else "沉着")
+    assert [item["quote"] for item in review["candidates"] if item["id"] in review.get("同名卡", [])] == (
+        [] if blocked else ["船长夜子独自看见蓝旗。"]
+    )
 
 
 @pytest.mark.parametrize("at_input,at_reply", [(True, True), (False, True), (True, False)])
@@ -549,6 +552,10 @@ def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_inpu
     if at_reply != at_input:
         turn = repo.commit_turn(set_card(at_reply), "reroll", turn["message"], "夜子看见黄旗。", "test",
                                 replace_turn_id=turn["id"])
+    current = repo.get("1", sid)
+    sources = [(0, "user", turn["message"]), (0, "assistant", turn["reply"])]
+    expected = [i for i, active in enumerate((at_input, at_reply), 1) if active]
+    assert _historical_identity(current, [turn], repo.story_start_states, sources) == ("沉着", expected)
     parent = set_card(False)
     for title in ("新航程", "从继承点再分叉"):
         child = repo.create("1", parent["character_id"], title, source_session_id=parent["id"],
@@ -556,9 +563,7 @@ def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_inpu
         repo.delete_sessions("1", [parent])
         parent = repo.get("1", child["id"])
         assert "海燕" not in str(parent["baseline"])
-        for role, field, expected in (("user", "message", at_input), ("assistant", "reply", at_reply)):
-            identity = _historical_identity(parent, [], None, [(0, role, turn[field])])
-            assert identity == ("沉着" if expected else None)
+        assert _historical_identity(parent, [], None, sources) == ("沉着", expected)
 
 
 @pytest.mark.parametrize("previous_card", [False, True])
@@ -580,9 +585,9 @@ def test_fork_overrides_only_a_stale_namesake_checkpoint(story_session, previous
     assert "namesake_roles" not in first
     assert last.get("namesake_roles") == ([] if previous_card else None)
     sources = [(1, "user", new["message"]), (1, "assistant", new["reply"])]
-    assert _historical_identity(child, [], None, sources) is None
+    assert _historical_identity(child, [], None, sources) == (None, [])
     last.pop("namesake_roles", None)  # Legacy snapshot
-    assert _historical_identity(child, [], None, sources) == ("沉着" if previous_card else None)
+    assert _historical_identity(child, [], None, sources) == (("沉着", [1, 2]) if previous_card else (None, []))
 
 
 def test_unpunctuated_questions_only_expand_roleplay_review():

@@ -251,8 +251,9 @@ def _historical_identity(session, turns, start_states, sources):
     name = settings["name"].strip().casefold()
     history = session["baseline"]["history"]
     local = {}
-    origins = set()
-    for position, role, quote in sources:
+    origins = {}
+    namesakes = []
+    for index, (position, role, quote) in enumerate(sources, 1):
         if name not in quote.casefold():
             continue
         if position < len(history):
@@ -261,7 +262,7 @@ def _historical_identity(session, turns, start_states, sources):
                 continue
             if "namesake_roles" in source:
                 if role in source["namesake_roles"]:
-                    return settings["persona"]
+                    namesakes.append(index)
                 continue
             # Inherited snapshots have no parent baseline. Never consult a live parent.
             if position and history[position - 1]["session_id"] == history[position]["session_id"]:
@@ -269,16 +270,16 @@ def _historical_identity(session, turns, start_states, sources):
                 if previous.get("character_revision") == session["character_revision"] and has_actor_card(
                     previous.get("state_after", {}).get("creative", {}).get("settings", ()), name
                 ):
-                    return settings["persona"]
+                    namesakes.append(index)
         else:
             turn = turns[position - len(history)]
             local[turn["id"]] = turn
-            origins.add((turn["id"], role))
+            origins.setdefault((turn["id"], role), []).append(index)
     if local and start_states:
         for key, state in start_states(session, local.values()).items():
             if key in origins and has_actor_card(state.get("creative", {}).get("settings", ()), name):
-                return settings["persona"]
-    return None
+                namesakes.extend(origins[key])
+    return (settings["persona"] if namesakes else None), sorted(namesakes)
 
 
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
