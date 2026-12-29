@@ -71,6 +71,13 @@ export function useCharacterChatGeneration(
   const [streamRequest, setStreamRequest] = useState<{ sessionId: string; requestId: string } | null>(null);
   const pending = useRef<PendingMessage | null>(null);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
+  // The server committed a newer version. Draft changes and polling timeouts cannot undo that.
+  const [invalidated, setInvalidated] = useState<{ id: string; revision: number }>();
+  const staleSnapshot = !!invalidated && snapshot?.session.id === invalidated.id
+    && snapshot.session.revision === invalidated.revision;
+  function invalidateSnapshot() {
+    if (snapshot) setInvalidated({ id: snapshot.session.id, revision: snapshot.session.revision });
+  }
   const sessionId = snapshot?.session.id;
   const generation = snapshot?.generation;
   const pendingGeneration = generationPending(snapshot);
@@ -83,7 +90,7 @@ export function useCharacterChatGeneration(
   const sourceUnavailable = creative?.sources === 'off' || !snapshot?.session.source_corpus_id;
   const editMissing = !!editing && (creative ? latest?.id !== editing : !snapshot?.turns.some(turn => turn.id === editing));
   const unchangedQuestion = !!editing && !!latest && !ending && draft.trim() === latest.message.trim();
-  const canSend = !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
+  const canSend = !staleSnapshot && !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
     && !pendingGeneration && (!enrichmentPending || !!creative || !!editing);
 
   const resetDraft = useCallback((message = '', turnId?: string, inputKind: CreativeInputKind = 'story') => {
@@ -127,7 +134,7 @@ export function useCharacterChatGeneration(
   }) {
     const session = snapshot?.session;
     const last = regenerate ? ending : undefined;
-    if (!session || (regenerate ? !last || editing || generating : !canSend)) return;
+    if (!session || staleSnapshot || (regenerate ? !last || editing || generating : !canSend)) return;
     const message = last?.message ?? draft;
     const target = last?.id ?? editing;
     const kind = last ? last.input_kind ?? 'story' : inputKind;
@@ -158,7 +165,10 @@ export function useCharacterChatGeneration(
       if (!regenerate) resetDraft();
       await reloadSession();
     } catch (error) {
-      if (saved && sessionUnavailable(error)) throw error;
+      if (saved) {
+        invalidateSnapshot();
+        if (sessionUnavailable(error)) throw error;
+      }
       let response: CharacterChatSnapshot | undefined;
       try {
         response = await reloadSession();
@@ -194,7 +204,7 @@ export function useCharacterChatGeneration(
     ? streamRequest.requestId
     : generation?.status === 'running' ? generation.request_id : undefined;
 
-  const recovering = recovery?.sessionId === sessionId ? recovery : null;
+  const recovering = recovery && recovery.sessionId === sessionId && (!recovery.saved || staleSnapshot) ? recovery : null;
   const generating = pendingGeneration || !!recovering;
   const polling = !!sessionId && (generating || !!enrichmentPending) && !paused;
   const waitingRevision = enrichmentPending && !generating
@@ -253,6 +263,6 @@ export function useCharacterChatGeneration(
     };
   }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, reconcileDraft, recovering, waitingRevision, previous]);
 
-  return { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
+  return { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion, staleSnapshot, invalidateSnapshot,
     editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError: recovering?.error };
 }

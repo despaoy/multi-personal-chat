@@ -499,7 +499,7 @@ test('chat distinguishes a prior failure, a new explained failure and a committe
   }
 });
 
-test('a saved reply survives failed reads without turning the sent message back into a draft', async t => {
+for (const refresh of ['poll', 'manual']) test(`a saved reply survives failed reads and unlocks on ${refresh} refresh`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const session = { id: 'room', revision: 4 };
   const turns = [];
@@ -507,9 +507,10 @@ test('a saved reply survives failed reads without turning the sent message back 
     sendCharacterChat: async (_, body) => { turns.push(body); return body; },
     getCharacterChat: async () => ({ session: { ...session, revision: 5 }, turns }),
   })('src/hooks/useCharacterChatGeneration.ts');
-  let chat, renderer;
+  let chat, renderer, applySnapshot;
   function Probe() {
     const [snapshot, onPoll] = React.useState({ session, turns: [{ id: 'turn' }] });
+    applySnapshot = onPoll;
     chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll });
     return null;
   }
@@ -523,9 +524,20 @@ test('a saved reply survives failed reads without turning the sent message back 
     assert.equal(chat.editing, undefined);
     assert.equal(chat.polling, true);
     await act(async () => chat.setDraft('下一句'));
-    await act(async () => t.mock.timers.tick(1500));
+    assert.equal(chat.canSend, false);
+    if (refresh === 'manual') {
+      const latest = { session: { ...session, revision: 5 }, turns };
+      await act(async () => {
+        chat.reconcileDraft(latest);
+        applySnapshot(latest);
+      });
+    } else {
+      await act(async () => t.mock.timers.tick(1500));
+    }
     assert.equal(chat.polling, false);
+    assert.equal(chat.generating, false);
     assert.equal(chat.draft, '下一句');
+    assert.equal(chat.canSend, true);
     assert.equal(turns.length, 1);
 
     await act(async () => assert.rejects(chat.send({
@@ -1047,7 +1059,8 @@ test('creative ending changes confirm only manual records anchored to this turn 
   }
 });
 
-test('creative revisions preserve the next draft, retry safely and follow the current input kind', async () => {
+test('creative revisions preserve the next draft, retry safely and follow the current input kind', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const previous = globalThis.window;
   const originalEvents = globalThis.EventSource;
   globalThis.EventSource = class extends EventTarget { close() {} };
@@ -1120,9 +1133,19 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     await click(renderer, '恢复上一版回复');
     assert.equal(updates[2].body.restore_turn_id, 'old');
     assert.equal(updates[2].turnId, 'manual');
+    failRead = true;
     await click(renderer, '重新生成');
     assert.equal(sent[0].replace_turn_id, 'restored');
     assert.equal(sent[0].input_kind, 'author');
+    await act(async () => t.mock.timers.tick(61_000));
+    await act(async () => t.mock.timers.tick(3000));
+    assert.doesNotMatch(text(renderer.root), /雨声。|编辑回复|重新生成/);
+    assert.equal(button(renderer, '发送').props.disabled, true);
+    failRead = false;
+    await click(renderer, '刷新会话');
+    assert.match(text(renderer.root), /风铃轻响。/);
+    assert.equal(button(renderer, '发送').props.disabled, false);
+    assert.equal(sent.length, 1);
     assert.equal(field('chat-message').props.value, '描写茶馆');
     assert.equal(field('creative-input-kind').props.value, 'discussion');
     // Same text and input kind, but recovering the failed regeneration would replace the ending.

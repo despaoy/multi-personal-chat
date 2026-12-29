@@ -95,7 +95,6 @@ function ChatWorkspace() {
   const [branchOrigin, setBranchOrigin] = useState<string>();
   const [pollError, setPollError] = useState('');
   const [snapshot, setSnapshot] = useState<CharacterChatSnapshot>();
-  const [replacedEnding, setReplacedEnding] = useState<string>();
   const [source, setSource] = useState('');
   const [title, setTitle] = useState(DEFAULT_SESSION_TITLE);
   const [acceptChange, setAcceptChange] = useState(false);
@@ -224,7 +223,7 @@ function ChatWorkspace() {
     if (removeSessions([id])) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
-  const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion,
+  const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion, staleSnapshot, invalidateSnapshot,
     editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
   const previousAttempt = generation && generation.status !== 'running' && generation.request_id === watchedRequest
@@ -554,7 +553,7 @@ function ChatWorkspace() {
     } catch (cause) {
       // The receipt confirms replacement, but only a fresh snapshot can restore derived state.
       if (activeChat.current?.id === ending.id) {
-        setReplacedEnding(ending.id);
+        invalidateSnapshot();
         return;
       }
       throw new Error('回复已保存，刷新失败。请刷新会话，无需重复保存。', { cause });
@@ -967,10 +966,11 @@ function ChatWorkspace() {
             角色设定从版本 {preview?.previous_character_revision} 更新为 {preview?.character_revision}。确认使用所展示的新设定，并按上方选择继承关系、记忆与对话。
           </label>}
           <Button disabled={!canStart}>{creation ? '开始创作' : '开始聊天'}</Button>
-        </form> : session && replacedEnding && ending?.id === replacedEnding ? <>
-          <p role="alert">回复已保存，暂时无法读取最新剧情。请刷新会话，无需重复保存。</p>
-          <Button disabled={busy} onClick={() => void run(() => refreshSession(session.id))}>刷新会话</Button>
-        </> : session && <>
+        </form> : session && <>
+          {staleSnapshot ? <div className="space-y-2">
+            <p role="alert">{polling && pollError ? pollError : '回复已保存，暂时无法读取最新会话。请刷新会话，无需重复保存。'}</p>
+            <Button disabled={busy} onClick={() => void run(() => refreshSession(session.id))}>刷新会话</Button>
+          </div> : <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-medium">{session.title}</h2>
             <p className="text-sm text-muted-foreground">{session.network_policy === 'local_only' ? '仅使用本地模型 · 未配置本地辅助模型时，记忆、关系和摘要需手动管理' : '允许使用已配置的云端模型'}</p>
@@ -1201,6 +1201,7 @@ function ChatWorkspace() {
               messageInput.current?.focus();
             }}>恢复到输入框</Button>}
           </div>}
+          </>}
           <form className="space-y-3 rounded-xl border p-4" onSubmit={event => {
             event.preventDefault();
             void sendMessage(event.currentTarget);
