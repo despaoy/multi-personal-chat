@@ -395,6 +395,14 @@ def grams(text):
     return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
 
+def _requested_dates(question):
+    """Keep explicit dates distinct when grouping otherwise identical notices."""
+    dates = set(re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", question))
+    for year, month, day in re.findall(r"(?<!\d)(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]", question):
+        dates.add(f"{year}-{int(month):02}-{int(day):02}")
+    return dates
+
+
 def _between_matches(hits, omitted, dates, query):
     """Find a unique intervening line linked to each endpoint by a different cue."""
     (start, left), (end, right) = sorted(hits, key=story_position)
@@ -710,6 +718,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     adjacent = set()
     deferred = []
+    dated = {}
     restored = []
     exchanges = []
     if perspective and len(ranked) >= 2:
@@ -723,9 +732,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             adjacent = {story_position(row) for row in rows}
         name = name_key(actor) if actor else None
         repeats_by_actor = {}
+        group_dates = perspective and len(ranked) > fact_budget
+        requested = _requested_dates(question) if group_dates and dates else set()
         for i in ranked:
             location, item = rows[i][:2]
-            key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
+            key = (location["session_id"], item.get("阶段"), item["role"], item["quote"])
+            date = item.get("dialogue_date")
+            if not group_dates or (date and (date in requested or date[4:] in requested)):
+                key += (date,)
             mentions_actor = name and name in name_key(item["quote"])
             if mentions_actor:
                 source = omitted[location["position"]]
@@ -736,6 +750,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
                 if perspective and context in contexts:
                     latest = contexts[context]
+                    if date and date != rows[latest][1].get("dialogue_date") and len(dated) < fact_budget:
+                        dated.setdefault((latest, date), i)
                     if mentions_actor and latest in distinct[:MAX_RECOVERED_QUOTES]:
                         group = repeats_by_actor.setdefault(latest, [latest])
                         if len(group) < STORY_READER_LIMIT * MAX_RECOVERED_QUOTES:
@@ -760,13 +776,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             first = earliest[latest]
             loc, item = rows[latest][:2]
             topic = grams(item["quote"]) & query
-            if first not in distinct and topic and any(
+            different_day = rows[first][1].get("dialogue_date") != item.get("dialogue_date")
+            if first not in distinct and (different_day or topic and any(
                 story_position(rows[first]) < story_position(rows[j]) < story_position(rows[latest])
                 and rows[j][0]["session_id"] == loc["session_id"]
                 and rows[j][1].get("阶段") == item.get("阶段")
-                and rows[j][1]["quote"] != item["quote"] and topic <= grams(rows[j][1]["quote"])
+                and rows[j][1]["quote"] != item["quote"]
+                and len(topic & grams(rows[j][1]["quote"])) >= min(2, len(topic))
                 for j in distinct
-            ):
+            )):
                 distinct.append(first)
                 restored.append(rows[first][:2])
         ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
@@ -864,6 +882,11 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             hits.extend(missing)
             paired.add(exchange_key(rows[i][0]))
     # Keep repetitions that fit after pairing each distinct notice with its introduction.
+    for i in dated.values():
+        if len(hits) >= fact_budget:
+            break
+        if rows[i][:2] not in hits:
+            hits.append(rows[i][:2])
     hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
     if perspective and semantic and len(hits) == 2 and (middle := _between_matches(hits, omitted, dates, query)):
         hits.append(middle)

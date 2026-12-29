@@ -1931,6 +1931,24 @@ def test_saturated_lexical_pool_still_scores_marked_paraphrases(position):
     assert lines[position] not in str(pool(hints))
 
 
+@pytest.mark.parametrize("limit", [16, 48])
+@pytest.mark.parametrize("date_query", ["", "1月10日", "2025-01-10"])
+def test_repeated_notifications_keep_first_change_and_requested_day(limit, date_query):
+    from services.character_chat_recall import story_candidates
+
+    original = "港务员当面告诉夜子，登船时间为八点。"
+    lines = [original, "夜子收到更正，登船改到九点。"] + [original] * 23
+    indexed = [(dict(id=str(i), session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    dates = {str(i): f"2025-01-{i+1:02}" for i in range(len(lines))} if date_query else {}
+    question = f"夜子，登船时间最早、{date_query}和最后分别是几点？"
+    hits = story_candidates(question, indexed, len(lines), 0, dates, limit=limit, semantic=True, perspective=True)
+    positions = {loc["position"] for loc, _ in hits[:8]}
+    assert {0, 1, 24} <= positions
+    if dates:
+        assert 9 in positions
+
+
 @pytest.mark.parametrize("repetitions", [1, 60])
 def test_marked_paraphrases_keep_returns_without_filling_the_embedding_batch(repetitions):
     from services.character_chat_recall import story_candidates
