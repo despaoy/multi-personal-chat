@@ -12,6 +12,26 @@ from character.story import plot_line
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 STORY_QUOTE_CHARS = 140
+_HORIZONTAL_SPACE = " \t\u3000"
+_SENTENCE_END = ("。", "！", "？", ".", "!", "?")
+
+
+def _has_introduction(original, left):
+    while left and original[left - 1] in _HORIZONTAL_SPACE:
+        left -= 1
+    return left > 0 and original[left - 1] in "：:"
+
+
+def attributed_speech(line):
+    """Does the line contain a complete quotation with its own introduction?"""
+    if "：" not in line and ":" not in line:
+        return False
+    try:
+        _, quotes = masked_quotes(line)
+    except ValueError:
+        return False
+    return any(text.rstrip().endswith(_SENTENCE_END) and _has_introduction(line, left)
+               for left, _, text in quotes)
 
 
 def quote_spans(original, *, dialogue=False):
@@ -30,10 +50,10 @@ def quote_spans(original, *, dialogue=False):
     if dialogue:
         previous = None
         for left, right, text in quotes:
-            if text.rstrip().endswith(("。", "！", "？", ".", "!", "?")):
+            if text.rstrip().endswith(_SENTENCE_END):
                 endings.add(right)
-            attributed = right in endings and left > 0 and original[left - 1] in "：:"
-            if previous and attributed and original[previous].isalnum():
+            attributed = right in endings and _has_introduction(original, left)
+            if previous and attributed and original[previous:left].lstrip(_HORIZONTAL_SPACE)[:1].isalnum():
                 boundaries.add(previous)
             previous = right if attributed else None
     for match in re.finditer(r"[^。！？.!?\n]+[。！？.!?]*", masked):

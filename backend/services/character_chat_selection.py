@@ -15,6 +15,7 @@ from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
+    attributed_speech,
     requests_original_words,
     story_position,
 )
@@ -108,7 +109,10 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if roleplay and "session_id" in loc:
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
-            if previous == (scope, loc["sequence"]):
+            # A second independently attributed speech cannot borrow the first speaker.
+            if previous == (scope, loc["sequence"]) and not (
+                attributed_speech(candidates[-1]["quote"]) and attributed_speech(item["quote"])
+            ):
                 item = {**item, "同条上句": len(candidates)}
             previous = scope, loc["sequence"] + 1
         candidates.append(item)

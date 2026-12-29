@@ -1144,6 +1144,27 @@ def test_adjacent_attributed_speeches_can_be_verified_for_different_listeners():
         assert list(quote_lines(text, dialogue=True)) == [text]
 
 
+@pytest.mark.parametrize("space", ["", " ", "\t", "　"])
+def test_independent_speeches_cannot_borrow_the_previous_speaker(space):
+    from services.character_chat_recall import quote_lines, story_candidates
+    from services.character_chat_selection import _selected, _shortlist
+
+    first = f"阿晴打电话告诉夜子：{space}“七点出发。”"
+    second = f"洛安私下对小兰说：{space}「九点出发。」"
+    message = first + space + second
+    assert list(quote_lines(message, dialogue=True)) == [first, second]
+    assert list(quote_lines(message)) == [message]
+    question = "夜子，阿晴打电话告诉你几点出发？"
+    turn = dict(session_id="s", position=0, message=message, reply="嗯。")
+    hits = story_candidates(question, [(turn, True, False, 0)], 1, 0, {}, limit=16, semantic=True, perspective=True)
+    pool = _shortlist(question, hits, False, roleplay=True)
+    assert [item["quote"] for item in pool] == [first, second]
+    correct = ["转述", "成立", [1, 1], "七点", "阿晴", "电话"]
+    assert _selected(["含来源", correct], pool, "夜子")[0]["quote"] == "七点"
+    with pytest.raises(ValueError, match="Invalid relay excerpt"):
+        _selected(["含来源", ["转述", "成立", [2, 1], "九点", "阿晴", "电话"]], pool, "夜子")
+
+
 def test_mixed_review_splits_oversized_passages_between_speeches():
     from services.character_chat_recall import quote_lines
 
