@@ -1142,6 +1142,26 @@ def test_two_deliveries_of_one_correction_keep_their_own_sources():
         _selected(["含来源", first, later, ["目睹", "成立", 4, "北门"]], lines, "夜子")
 
 
+def test_result_only_orders_by_receipt_without_disclosing_messengers():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": text} for text in (
+        "老师托阿岚通知夜子周四排练。", "小满短信告诉夜子周六排练。", "阿岚打电话把老师交代的日期告诉夜子。",
+    )]
+    earlier = ["转述", "成立", [2, 2], "周六", "小满", "短信"]
+    later = ["转述", "成立", [1, 3], "周四", "阿岚", "打电话"]
+    evidence = _selected(["仅结果", later, earlier], lines, "夜子")
+    assert [(e["quote"], e["提问顺序"]) for e in evidence] == [("周六", 2), ("周四", 1)]
+    assert not any(field in str(evidence) for field in ("阿岚", "小满", "短信", "打电话"))
+
+    lines[1] = {"quote": "小满短信告诉夜子老师交代的日期。"}
+    earlier = ["转述", "成立", [1, 2], "周四", "小满", "短信"]
+    repeated = _selected(["仅结果", later, earlier], lines, "夜子")
+    assert [(e["quote"], e["提问顺序"]) for e in repeated] == [("周四", 2), ("周四", 1)]
+    with pytest.raises(ValueError, match="Duplicate story fact"):
+        _selected(["仅结果", later, ["转述", "否定", *earlier[2:]]], lines, "夜子")
+
+
 def test_repeated_cancellation_keeps_both_deliveries_and_rejects_conflicting_status():
     from services.character_chat_selection import _selected
 

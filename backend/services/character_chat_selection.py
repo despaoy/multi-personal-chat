@@ -242,7 +242,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
         raise ValueError("Invalid knowledge scope")
 
     selected = {}
-    excerpts = {}
+    relays = {}
     sources = set()
     deliveries = set()
     for position, fact in enumerate(facts, 1):
@@ -292,22 +292,21 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = candidate["quote"].index(span)
-        source = (delivery, method, *excerpt[1:]) if status != "不明" else None
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
             line, start, prior_method, _ = prior
             if (line, start) != (i, offset) or prior == key:
                 continue
-            if (scope == "含来源" and method == prior_method == "转述"
-                    and relay and "传话人" in previous and previous["quote"] == span
+            if (infer_scope and method == prior_method == "转述"
+                    and relay and relays[prior] and previous["quote"] == span
                     and status == previous["事实状态"]):
                 continue
             if not (ordered and status == previous["事实状态"] == "成立"
                     and {method, prior_method} == {"亲历", "目睹"} and _distinct_events(previous["quote"], span)):
                 raise ValueError("Duplicate story fact")
         if key in selected:
-            if not ordered or source is None or source != excerpts[key]:
+            if not ordered or status == "不明" or relay != relays[key]:
                 raise ValueError("Duplicate story fact")
             shared = selected[key]
             if shared["quote"] != span:
@@ -319,7 +318,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
             if shared["事实状态"] != status:
                 shared["事实状态"] = "以原文为准"
             continue
-        excerpts[key] = source
+        relays[key] = relay if status != "不明" else None
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "事实状态": status}
         # Arrival is part of the timeline even when the messenger is omitted.
@@ -342,7 +341,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
     for key, item in selected.items():
         if "传话人" not in item or "传递方式" in item:
             continue
-        if (excerpts[key][0], item["quote"], item["传话人"]) in deliveries:
+        if (key[3], item["quote"], item["传话人"]) in deliveries:
             del item["传话人"]
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
@@ -355,8 +354,10 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
                 selected[key]["获知顺序"] = received.index(key[3]) + 1
     # Place the character's receipt against verified openings, not the earlier dispatch.
     anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
-    if anchors:
+    # Without visible attribution, order is the only remaining cue to when a fact was learned.
+    if results_only or anchors:
         verified.sort(key=lambda key: key[3])
+    if anchors:
         for key in verified:
             item = selected[key]
             stage = item.get("获知阶段", item.get("阶段"))
