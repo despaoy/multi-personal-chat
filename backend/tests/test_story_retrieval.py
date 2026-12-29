@@ -162,9 +162,7 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
         assert [item["quote"] for item in pool] == [call, hearing]
         return '["部分",["转述","成立",1,"明早六点"]]'
 
-    reviewed = set()
-    result = await select_story(question, hits, generate, 8192, True, character="夜子", reviewed=reviewed)
-    assert reviewed == {(1, "user", 0), (1, "assistant", 0)}
+    result = await select_story(question, hits, generate, 8192, True, character="夜子")
     assert result == [{"role": "user", "quote": "明早六点", "知情范围": "部分", "获知方式": "转述", "事实状态": "成立"}]
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
@@ -496,7 +494,7 @@ async def test_roleplay_hides_all_copies_of_a_reviewed_sentence(story_session, d
     result = await generate_character_response(request, generate)
     content = "".join(m["content"] for m in result.plan.messages)
     assert "寒鸦" not in content
-    assert "你冷吗？" in content
+    assert "你冷吗？" not in content
 
 
 async def _review_exchange(story_session, early, late, question, trimmed, decision, premise="-"):

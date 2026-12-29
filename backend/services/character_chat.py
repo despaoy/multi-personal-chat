@@ -47,7 +47,6 @@ from services.character_chat_recall import (
     STORY_READER_LIMIT,
     paired_evidence,
     parallel_terms,
-    quote_spans,
     requests_original_words,
     story_candidates,
     trimmed_dialogue_quotes,
@@ -232,31 +231,6 @@ _SETTING_LABELS = {
 }
 
 
-def _visible_story_history(history, turns, reviewed):
-    """Replace only reviewed spans. Their authorized view travels in the evidence block."""
-    visible = list(history)
-    hidden = {}
-    for position, role, sequence in reviewed:
-        hidden.setdefault((position, role), set()).add(sequence)
-    for index, turn in enumerate(turns):
-        for offset, field in enumerate(("message", "reply")):
-            i = 2 * index + offset
-            item = history[i]
-            skip = hidden.get((turn["position"], item["role"]))
-            if not skip:
-                continue
-            original = turn[field]
-            content = item["content"]
-            if not content.endswith(original):
-                raise StorySelectionError()
-            prefix = len(content) - len(original)
-            for seq, (start, end) in reversed(list(enumerate(quote_spans(original, dialogue=True)))):
-                if seq in skip:
-                    content = content[:prefix + start] + "…" + content[prefix + end:]
-            visible[i] = {**item, "content": content}
-    return visible
-
-
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
                     input_kind="story", complete_path=False, story_vectors=False):
     creative = session["state"].get("creative")
@@ -311,10 +285,11 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     recall_wording = bool(summaries) and requests_original_words(message)
     if recall_wording:
         persona += "\n分段摘要的 summary 是转述。用户要原话时，从对应说话人的可见消息或 evidence 引文逐字摘录；只有转述时说明无法确认原句。"
-    if settings["scenario"]:
-        persona += "\n初始场景：" + settings["scenario"]
-    if settings["relationships"]:
-        persona += "\n人物关系设定：" + settings["relationships"]
+    profile = persona
+    background = tuple(f"{label}：{settings[key]}" for label, key in (
+        ("初始场景", "scenario"), ("人物关系设定", "relationships")
+    ) if settings[key])
+    persona = ""
     # Unrelated example turns can be mistaken for events or speakers in a story.
     examples = () if prose else tuple(settings["examples"])
     if examples:
@@ -533,6 +508,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     required = {i for i, segment in enumerate(summaries)
                 if any(source["turn_id"] in non_restorable for source in segment["sources"])}
 
+    # Keep role identity and style, but let the reviewer decide which card facts are known.
+    reviewed_persona = profile + persona
+    persona = profile + "".join("\n" + note for note in background) + persona
+
     def with_summary_budget(request, budget=None):
         selected = prompt_summaries
         selected_indices = range(len(summaries))
@@ -581,7 +560,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             data = {**base, "conversation_summaries": sections}
             if dates:
                 data["本轮提问日期（今天）"] = today
-            return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
+            return replace(request.character_context, profile_context=reviewed_persona if reviewed else persona,
+                           conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
         choose_story = complete_path and prose and input_kind == "story" and (not scene_question or mixed_scene)
         if scene_question or review_role:
@@ -646,7 +626,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 return None
             if choose_story:
                 hits, scenes, review = await asyncio.to_thread(review_candidates, primary, folded)
-                reviewed = set()
                 hypothesis = premise if character else ""
                 if "父开场" in review:
                     # Put source labels on the actual snapshots, never inside user-authored text.
@@ -656,37 +635,17 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     ]
                     hypothesis = {"更早背景": parts[:-len(names)], **dict(zip(names, parts[-len(names):], strict=True))}
                 quotes = await select_story(message, hits, generate, window, story_vectors,
-                                            character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
+                                            character=character, scenes=scenes,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
-                                            references=review_notes)
+                                            references=review_notes, background=background if character else ())
                 if mixed_scene and (indexed or review or review_notes):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.
                     if quotes == []:
                         quotes = [{"知情范围": "不明", "事实状态": "未知"}]
-                    return StoryView(quotes or [], [], reference_context([]))
-                if not quotes or "知情范围" not in quotes[0]:
+                elif not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
-                if CreativeTask.single_report(quotes):
-                    return StoryView(quotes, [], reference_context([], reviewed=True))
-                # Rebudget only the previously visible history. A shorter excerpt must
-                # never make the omitted source turn or its summary fit again.
-                positions = {pos for pos, _, _ in reviewed}
-                omitted = {t["id"] for t, *_ in indexed if t["position"] in positions}
-                sections = [prompt_summaries[i] for i in selected_indices
-                            if not any(s["turn_id"] in omitted for s in summaries[i]["sources"])]
-                originals, visible = [], []
-                history = request.complete_history or request.history
-                offset = 0
-                for turn, _, compact, pos in indexed:
-                    if turn["id"] in non_restorable:
-                        continue
-                    if pos >= (folded if compact else primary):
-                        originals.append(turn)
-                        visible.extend(history[offset:offset + 2])
-                    offset += 2
-                visible = _visible_story_history(visible, originals, reviewed)
-                return StoryView(quotes, visible, reference_context(sections, reviewed=True))
+                return StoryView(quotes or [], reference_context([], reviewed=True))
             scene = await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
                                        parent_id=parent)
             return [scene] if scene else None

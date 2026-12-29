@@ -47,7 +47,7 @@ def _mixed_fact_order(order, scores, documents):
     return chosen + remaining
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes=()):
+def _shortlist(question, hits, vectors, *, roleplay=False, scenes=()):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -96,10 +96,6 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
         for hit in [*hits[:MIXED_FACT_BUDGET], *scenes, *hits[MIXED_FACT_BUDGET:]]:
             merged.setdefault(chronology(hit), hit)
         hits = list(merged.values())[:limit]
-    if reviewed is not None:
-        for loc, item in hits:
-            reviewed.add((loc["position"], item["role"], loc["sequence"]))
-            reviewed.update(loc.get("occurrences", ()))
     candidates = []
     previous = None
     for loc, item in sorted(hits, key=chronology):
@@ -113,13 +109,13 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
     return candidates
 
 
-async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None,
-                       branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=()):
+async def select_story(question, hits, generate, window, vectors, *, character=None,
+                       branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=()):
     candidates = []
     if hits or scenes:
         try:
             candidates = await asyncio.to_thread(
-                _shortlist, question, hits, vectors, roleplay=bool(character), reviewed=reviewed, scenes=scenes,
+                _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes,
             )
         except Exception as exc:
             raise StorySelectionError() from exc
@@ -133,7 +129,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
             return None
     return await select_evidence(question, candidates, generate, window, character=character,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene,
-                                 openings=openings, references=references)
+                                 openings=openings, references=(*references, *background))
 
 
 def _relay_sources(candidates, source, span, relay):

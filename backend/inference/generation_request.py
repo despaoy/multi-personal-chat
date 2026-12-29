@@ -155,21 +155,15 @@ class RetrievalResult:
 
 @dataclass(frozen=True)
 class StoryView:
-    """Role-visible excerpts and the history that remained after truncation."""
+    """A factual answer can use only the reviewed view of the story."""
 
     quotes: list[Message]
-    history: list[Message]
     context: CompiledCharacterContext
 
     def apply(self, request: GenerationRequest) -> GenerationRequest:
-        # A branch opening is indexed from the end of the original transcript.
-        openings = request.branch_openings
-        if openings:
-            distance = 2 * openings[0][0]
-            history = request.complete_history or request.history
-            if tuple(self.history[-distance:]) != tuple(history[-distance:]):
-                openings = ()
-        return replace(request, history=self.history, character_context=self.context, branch_openings=openings,
+        return replace(request, persona_prompt=self.context.profile_context,
+                       history=[], character_context=self.context, branch_openings=(),
+                       trimmed_dialogue_quotes=None, creator_reference="", creator_examples=(),
                        complete_history=(), folded_turn_offsets=(), with_summary_budget=None,
                        select_trimmed_dialogue=None, selected_quotes=self.quotes)
 
@@ -697,7 +691,9 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                     continue
                 kept = (m for i, m in enumerate(request.complete_history) if i not in removed)
                 return finish((*fixed, *kept, current), 0, count)
-    if request.trimmed_dialogue_quotes and plan.should_generate and plan.history_policy == "conversation":
+    if (request.trimmed_dialogue_quotes or request.selected_quotes) and (
+        plan.should_generate and plan.history_policy == "conversation"
+    ):
         omitted = sum(m["role"] == "user" for m in request.history) - sum(
             m["role"] == "user" for m in plan.messages[:-1]
         )

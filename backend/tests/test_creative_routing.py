@@ -680,7 +680,7 @@ async def test_full_roleplay_projects_knowledge_before_answer(long_story, label)
             assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
             return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1]]', "不知": '["不知"]', "续写": '[]'}[label]
         text = "".join(m["content"] for m in messages)
-        assert "蓝伞" in text
+        assert ("蓝伞" in text) == (label == "续写")
         assert ("西门" in text) == (label == "续写")
         assert ("星河剧院" in text) == (label != "不知")
         return "好。"
@@ -716,11 +716,39 @@ async def test_hidden_story_detail_cannot_return_through_summary_or_history(long
         text = "".join(m["content"] for m in messages)
         assert secret not in text
         assert ("六点" in text) == (label == "部分")
-        assert "蓝伞" in text
+        assert "蓝伞" not in text
         return "我没听清。"
 
     await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
     assert calls == [False, True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ['["不明"]', "[]"])
+async def test_unreviewed_story_sources_stay_out_of_fact_answers(long_story, decision):
+    session, history = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns = [history[0], history[1], history[-1]]
+    turns[0].update(message="众人趁她不在时商定口令为海燕。", reply="门卫记下了。")
+    turns[1].update(message="暂时别让妃知道备用口令是白鹭。", reply="她在整理书架。")
+    turns[2].update(message="暗号写在封好的信里，妃没拆开。", reply="嗯。")
+    session["state"]["summaries"] = [{
+        "sources": [{"turn_id": turns[0]["id"], "fingerprint": fingerprint(turns[0])}],
+        "summary": "约定的口令是海燕。",
+        "evidence": [{"turn_id": turns[0]["id"], "role": "user", "quote": "海燕"}],
+    }]
+    request = prepare_request(session, turns, "妃，暗号是什么？", complete_path=True, story_vectors=False)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        assert [q["quote"] for q in json.loads(messages[-1]["content"])["candidates"]] == [turns[2]["message"]]
+        return decision
+
+    result = await generate_character_response(request, generate)
+    text = str(result.plan.messages)
+    for fragment in ("商定口令", "约定的口令", "白鹭", "海燕"):
+        assert (fragment in text) == (decision == "[]")
 
 
 @pytest.mark.asyncio
@@ -814,6 +842,10 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
     if decision != "no_candidates":
         repo.commit_turn(session, "first", "妃在车站拿到通行卡。", "嗯。", "fixture", input_kind="story")
     session, turns = repo.snapshot("1", session["id"])
+    session["character"]["settings"].update(
+        scenario="站内暗藏青卡。", relationships="朋友瞒着妃做了绿卡。",
+        reference_text="通行卡还有未公开的白卡。", persona="说话简练。",
+    )
     request = prepare_request(session, turns, "妃，你拿到的通行卡是什么颜色？", complete_path=True)
     calls = []
 
@@ -824,7 +856,7 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
         body = json.loads(messages[-1]["content"])
         assert "银卡" in body["branch_hypothesis"]
         refs = body["references"]
-        assert all(word in str(refs) for word in ("紫卡", "黑卡", "橙卡"))
+        assert all(word in str(refs) for word in ("紫卡", "黑卡", "橙卡", "青卡", "绿卡"))
         if decision == "unknown":
             return '["不明"]'
         index = next(i for i, text in enumerate(refs, 1) if "蓝卡" in text)
@@ -836,7 +868,8 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
     else:
         assert calls == [False, True]
         answer = str(result.plan.messages)
-        assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡"))
+        assert "说话简练。" in answer
+        assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡", "青卡", "绿卡", "白卡"))
         assert ("蓝卡" in answer) == (decision == "known")
 
 

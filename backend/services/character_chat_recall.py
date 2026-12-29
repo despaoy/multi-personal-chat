@@ -2,7 +2,6 @@
 
 import re
 from collections import Counter
-from functools import lru_cache
 from itertools import islice, pairwise
 from math import fsum, log
 
@@ -310,28 +309,6 @@ def _context_order(rows, question):
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
 
 
-def _track_story_copies(hits, turns, dates):
-    """Deduplication saves reader space, but every copy still needs its own history mask."""
-    @lru_cache(maxsize=64)
-    def sentences(text):
-        return tuple(quote_lines(text, dialogue=True))
-
-    groups = {}
-    for location, item in hits:
-        scope = location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"]
-        lines = groups.setdefault(scope, {})
-        location["occurrences"] = lines.setdefault(item["quote"], set())
-    for turn in turns:
-        day = dates.get(turn["id"]) if dates else None
-        for role, field in (("user", "message"), ("assistant", "reply")):
-            lines = groups.get((turn["session_id"], turn.get("plot_stage"), day, role))
-            if not lines or not plot_line(turn, role) or not any(line in turn[field] for line in lines):
-                continue
-            for sequence, line in enumerate(sentences(turn[field])):
-                if line in lines:
-                    lines[line].add((turn["position"], role, sequence))
-
-
 def _spoken_question(outside):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
     clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…啊呀"))[-1].strip()
@@ -562,11 +539,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if repeats and len(hits) + len(keys) > limit:
             keys.sort(key=repeats.__contains__)
         hits.extend(extra[key] for key in keys)
-    hits = hits[:limit]
-    # Mixed answers use only the reviewed excerpts, so there are no history copies to mask.
-    if perspective and hits and not mixed_scene:
-        _track_story_copies(hits, omitted.values(), dates)
-    return hits
+    return hits[:limit]
 
 
 def paired_evidence(candidates, quotes):
