@@ -1074,6 +1074,52 @@ test('creative ending changes confirm only manual records anchored to this turn 
   }
 });
 
+for (const action of ['retract', 'correct', 'unchanged']) test(`memory correction checks its original target after ${action}`, async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
+  const memory = { id: 'meeting', content: '七点会面', status: 'confirmed', origin: 'user', source_turn_id: 'last' };
+  const session = { id: 'room', character_id: character.id, character, title: '码头', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [memory],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const updated = { ...session, revision: 6, state: { ...session.state,
+    memories: [action === 'correct' ? { ...memory, content: '九点会面' } : memory] } };
+  const writes = [];
+  let changed = false;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => {
+      if (changed && action === 'retract') throw new Error('断线');
+      return { session: changed ? updated : session, turns: [{ id: 'last', message: '约好时间', reply: '好的。' }],
+        creative_summary: { status: 'ready', pending_turns: 1 } };
+    },
+    retractCharacterChat: async () => {
+      changed = true;
+      return { ...session, revision: 5, state: { ...session.state, memories: [] } };
+    },
+    summarizeCreativeChat: async () => { changed = true; return updated; },
+    saveCharacterChatMemory: async (...args) => { writes.push(args); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
+    const editor = () => renderer.root.findByProps({ id: 'memory-content' });
+    await click(renderer, '纠正');
+    await change(editor(), '八点会面');
+    await click(renderer, action === 'retract' ? '从此处撤回' : '整理剧情');
+    assert.ok(changed);
+    assert.equal(editor().props.value, '八点会面');
+    assert.equal(button(renderer, '保存记忆').props.disabled, action !== 'unchanged');
+    const form = renderer.root.findAllByType('form').find(node => text(node).includes('保存记忆'));
+    await act(async () => form.props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(writes, action === 'unchanged' ? [['room', 6, '八点会面', 'meeting', undefined]] : []);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('saved memory deletion hides stale story evidence during a failed refresh without losing the draft', async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };

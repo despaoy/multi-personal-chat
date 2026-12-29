@@ -126,7 +126,7 @@ function ChatWorkspace() {
   const [unopenedSession, setUnopenedSession] = useState<string>();
   const [localOnly, setLocalOnly] = useState(false);
   const [memoryDraft, setMemoryDraft] = useState('');
-  const [memoryEditing, setMemoryEditing] = useState<string>();
+  const [memoryEditing, setMemoryEditing] = useState<{ id: string; content: string }>();
   const [memoryTurn, setMemoryTurn] = useState<string>();
   const memoryPanel = useRef<HTMLDetailsElement>(null);
   const memoryInput = useRef<HTMLTextAreaElement>(null);
@@ -144,7 +144,9 @@ function ChatWorkspace() {
   const relationshipStage = stageDraft ?? relationship?.stage ?? 'stranger';
   const relationshipSummary = summaryDraft ?? relationship?.summary ?? '';
   const relationshipDimensions = { ...relationship?.dimensions, ...dimensionDraft };
-  const editingMemory = memoryEditing ? session?.state.memories.find(item => item.id === memoryEditing) : undefined;
+  const editingMemory = memoryEditing ? session?.state.memories.find(item =>
+    item.id === memoryEditing.id && item.content === memoryEditing.content) : undefined;
+  const staleMemory = !!memoryEditing && !editingMemory;
   const editingExcerpt = editingMemory && eventExcerpt(editingMemory);
   const staleBranch = !!branch && !!snapshot && !hasTurn(snapshot, branch.turnId);
   const defaultBranchTitle = session ? `${session.title} · 分支`.slice(0, 100) : '';
@@ -670,7 +672,7 @@ function ChatWorkspace() {
         void run(() => saveMemory(session, content, memory.id, memory.replace_ids));
       }}>{memory.fact_kind === 'shared_event' ? '确认整条记忆' : '确认记忆'}</Button>}
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
-        setMemoryEditing(memory.id);
+        setMemoryEditing({ id: memory.id, content: memory.content });
         setMemoryDraft(memory.content);
         memoryInput.current?.focus();
       }}>纠正</Button>
@@ -1111,11 +1113,12 @@ function ChatWorkspace() {
             </MemoryList>
             <form className="mt-3 space-y-2" onSubmit={event => {
               event.preventDefault();
-              void run(() => saveMemory(session, memoryDraft, memoryEditing));
+              if (!staleMemory) void run(() => saveMemory(session, memoryDraft, memoryEditing?.id));
             }}>
               <Label htmlFor="memory-content">{memoryEditing ? '纠正记忆内容' : '添加会话记忆'}{editingExcerpt && ` · 「${editingExcerpt}」`}</Label>
               <textarea ref={memoryInput} id="memory-content" required maxLength={2000} disabled={busy} rows={2} className="w-full rounded-md border bg-background p-2" value={memoryDraft} onChange={event => setMemoryDraft(event.target.value)} />
-              <Button disabled={busy || !memoryDraft.trim()}>保存记忆</Button>
+              {staleMemory && <p role="alert" className="text-sm text-destructive">原记忆已修改或移除。请先复制草稿，再取消编辑并核对最新记忆。</p>}
+              <Button disabled={busy || staleMemory || !memoryDraft.trim()}>保存记忆</Button>
               {memoryEditing && <Button type="button" variant="ghost" disabled={busy} onClick={() => { setMemoryEditing(undefined); setMemoryDraft(''); }}>取消</Button>}
             </form>
           </details>
