@@ -905,7 +905,8 @@ async def test_manual_relationship_does_not_replace_the_current_opening(story_se
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["discussion", "source", "story"])
 @pytest.mark.parametrize("blocked", [True, False])
-async def test_mixed_review_respects_recall_boundary_before_filtering_parent_turns(story_session, kind, blocked):
+@pytest.mark.parametrize("mixed", [True, False])
+async def test_review_respects_recall_boundary_before_filtering_parent_turns(story_session, kind, blocked, mixed):
     repo, root = story_session
     parent = repo.create("1", root["character_id"], "旧港", creative=root["state"]["creative"],
                          hypothesis="夜子听说船票九元。")
@@ -918,7 +919,8 @@ async def test_mixed_review_respects_recall_boundary_before_filtering_parent_tur
     latest = repo.commit_turn(child, "now", "夜子看到票价又变为五元。", "嗯。", "test")
     repo.delete_sessions("1", [repo.get("1", sid)])
     child, turns = repo.snapshot("1", child["id"])
-    request = prepare_request(child, turns, "夜子，你现在在哪儿，票价是多少？", complete_path=True)
+    question = "夜子，你现在在哪儿，票价是多少？" if mixed else "夜子，票价是多少？"
+    request = prepare_request(child, turns, question, complete_path=True)
     reviews = []
 
     async def generate(*, messages, stream=True, **kwargs):
@@ -927,7 +929,8 @@ async def test_mixed_review_respects_recall_boundary_before_filtering_parent_tur
         data = json.loads(messages[-1]["content"])
         reviews.append(data)
         source = next(it["id"] for it in data["candidates"] if latest["message"] == it["quote"])
-        return json.dumps(["仅结果", ["不明"], ["目睹", "成立", source, "五元"]])
+        fact = ["目睹", "成立", source, "五元"]
+        return json.dumps(["仅结果", ["不明"], fact] if mixed else ["仅结果", fact])
 
     result = await generate_character_response(request, generate)
     review, = reviews
@@ -937,11 +940,12 @@ async def test_mixed_review_respects_recall_boundary_before_filtering_parent_tur
 
 
 @pytest.mark.asyncio
-async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(story_session):
+@pytest.mark.parametrize("question", ["夜子，你现在在哪儿，红布订了多少米？", "夜子，红布订了多少米"])
+async def test_question_cannot_restore_history_across_a_recall_boundary(story_session, question):
     _, session = story_session
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(["夜子到了西街。", "老板私下订了红布四米。", "不要记住这件事。"])]
-    request = prepare_request(session, turns, "夜子，你现在在哪儿，红布订了多少米？", complete_path=True)
+    request = prepare_request(session, turns, question, complete_path=True)
     calls = []
 
     async def generate(*, messages, stream=True, **kwargs):

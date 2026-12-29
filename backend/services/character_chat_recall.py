@@ -350,6 +350,19 @@ def _spoken_question(outside):
     return all(token.flag.startswith(("n", "m", "q")) for token in cut(parts[1]))
 
 
+def story_question_text(question, *, perspective, mixed_scene=False):
+    try:
+        outside, _ = masked_quotes(question)
+    except ValueError:
+        return None
+    # A mixed question was already identified clause by clause, even without punctuation.
+    if not mixed_scene and not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
+        perspective and _spoken_question(outside)
+    ):
+        return None
+    return outside
+
+
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
                      perspective=False, mixed_scene=False, hints=()):
     """Fuse word matches and character bigrams on the active, recallable story path."""
@@ -357,14 +370,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
 
     if not (primary or folded):
         return []
-    try:
-        outside, _ = masked_quotes(question)
-    except ValueError:
-        return []
-    # A mixed question was already identified clause by clause, even without punctuation.
-    if not mixed_scene and not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
-        perspective and _spoken_question(outside)
-    ):
+    outside = story_question_text(question, perspective=perspective, mixed_scene=mixed_scene)
+    if outside is None:
         return []
     terms = recall_terms(question, None)
     topics = _single_topics(outside, r"什么|哪(?!里|儿)[\u4e00-\u9fff]") if mixed_scene else set()

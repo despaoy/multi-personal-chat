@@ -14,7 +14,7 @@ from itertools import chain
 from character.chat_relationship import relationship_dimension_guidance
 from character.decision_policy import relationship_stage_guidance
 from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
-from character.memory_extractor import memory_write_allowed
+from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
@@ -49,6 +49,7 @@ from services.character_chat_recall import (
     parallel_terms,
     requests_original_words,
     story_candidates,
+    story_question_text,
     trimmed_dialogue_quotes,
 )
 from services.character_chat_scene import (
@@ -170,14 +171,17 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _hidden_recall_start(session, turns):
-    """Keep the last restriction even when its discussion or source turn is removed."""
+def _review_recall_start(session, turns):
+    """Find the last recall boundary before discussions and source queries disappear."""
     history = session["baseline"]["history"]
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
+    revision = session.get("character_revision")
     for back, turn in enumerate(chain(reversed(turns), reversed(history))):
-        if turn.get("input_kind", "story") not in ("story", "author") and (
-            turn["id"] in excluded or not all(memory_write_allowed(turn[k]) for k in ("message", "reply"))
-        ):
+        inherited = back >= len(turns)
+        wrong_version = inherited and (revision is None or turn.get("character_revision") != revision)
+        hidden = turn.get("input_kind", "story") not in ("story", "author")
+        restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
+        if wrong_version or turn["id"] in excluded or "restricted" in restrictions or (hidden and "sensitive" in restrictions):
             return len(history) + len(turns) - back
     return 0
 
@@ -252,8 +256,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     opening = parent_opening = ""
+    recall_start = _review_recall_start(session, turns) if review_role else 0
     if review_role:
-        recall_start = _hidden_recall_start(session, turns)
         raw = _branch_openings(session, turns, session["hypothesis"], {})
         opening, parent_opening = _review_openings(session, turns, raw, recall_start)
         if parent_opening:
@@ -608,14 +612,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
             needs_path = mixed_scene or review_parts or any(s.get("knowledge") for s in summaries)
             path = allowed_scene_path(indexed[start:]) if needs_path else ()
-            if mixed_scene and recall_start:
+            eligible = indexed
+            if recall_start:
+                eligible = [row for row in indexed if row[0]["position"] >= recall_start]
                 path = [row for row in path if row[0]["position"] >= recall_start]
             if review_parts and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
                 parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
                 review["父开场"] = (parent_opening, parent_stage)
             # Check later disclosures as well as earlier events, even when the transcript fits.
-            facts = story_candidates(message, path if mixed_scene else indexed, len(indexed), len(indexed),
+            facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
                                      hints=knowledge_hints(summaries, path, session.get("character_id"), revision))
             if not mixed_scene:
@@ -645,15 +651,17 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                         voice + text for _, text in review_parts
                     ]
                     hypothesis = dict(zip(names, parts[-len(names):], strict=True))
-                    if not mixed_scene:
+                    if not mixed_scene and not recall_start:
                         hypothesis = {"更早背景": parts[:-len(names)], **hypothesis}
-                elif mixed_scene and session.get("source_turn_id"):
+                elif (mixed_scene or recall_start) and session.get("source_turn_id"):
                     # The combined premise also contains inherited openings outside the allowed path.
                     hypothesis = voice + opening if opening else ""
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
+                if quotes is None and recall_start and story_question_text(message, perspective=True) is not None:
+                    quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if mixed_scene and (indexed or review or review_notes):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.
