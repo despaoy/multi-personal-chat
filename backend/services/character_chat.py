@@ -246,12 +246,14 @@ _SETTING_LABELS = {
 }
 
 
-def _historical_identity(session, turns, start_states, sources):
+def _historical_identity(session, turns, start_states, sources, *, cache=None):
     """Resolve namesakes only for shortlisted lines, without exposing retired card text."""
     settings = session["character"]["settings"]
     name = settings["name"].strip().casefold()
     history = session["baseline"]["history"]
     local = {}
+    if cache is None:
+        cache = {}
     origins = {}
     namesakes = []
     for index, (position, role, quote) in enumerate(sources, 1):
@@ -274,12 +276,16 @@ def _historical_identity(session, turns, start_states, sources):
                     namesakes.append(index)
         else:
             turn = turns[position - len(history)]
-            local[turn["id"]] = turn
-            origins.setdefault((turn["id"], role), []).append(index)
+            key = (turn["id"], role)
+            if key not in cache:
+                local[turn["id"]] = turn
+            origins.setdefault(key, []).append(index)
     if local and start_states:
         for key, state in start_states(session, local.values()).items():
-            if key in origins and has_actor_card(state.get("creative", {}).get("settings", ()), name):
-                namesakes.extend(origins[key])
+            cache[key] = has_actor_card(state.get("creative", {}).get("settings", ()), name)
+    for key, indices in origins.items():
+        if cache.get(key):
+            namesakes.extend(indices)
     return (settings["persona"] if namesakes else None), sorted(namesakes)
 
 
@@ -305,7 +311,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     opening = parent_opening = ""
     recall_start, sensitive = _review_recall_scope(session, turns) if review_role else (0, set())
-    identity_for = partial(_historical_identity, session, turns, story_start_states) if review_role else None
+    # Share only per-speaker flags between deduplication and the final shortlist of this request.
+    identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
         raw = _branch_openings(session, turns, session["hypothesis"], {})
         opening, parent_opening = _review_openings(session, turns, raw, recall_start)

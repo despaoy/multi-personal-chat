@@ -385,7 +385,10 @@ def story_question_text(question, *, perspective, mixed_scene=False):
 
 def _identity_variants(rows, groups, earliest, identity_for):
     """Resolve repeated reports in one bounded batch, including the earliest occurrence."""
+    # A single report can use the slots that would otherwise go to other reports.
+    per_group = STORY_READER_LIMIT * MAX_RECOVERED_QUOTES // len(groups)
     for latest, group in groups.items():
+        del group[per_group - 1:]
         if latest in earliest and earliest[latest] not in group:
             group.append(earliest[latest])
     indices = [i for group in groups.values() for i in group]
@@ -640,7 +643,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     latest = contexts[context]
                     if name and latest in distinct[:MAX_RECOVERED_QUOTES] and name in item["quote"].casefold():
                         group = repeats_by_actor.setdefault(latest, [latest])
-                        if len(group) < STORY_READER_LIMIT - 1:
+                        if len(group) < STORY_READER_LIMIT * MAX_RECOVERED_QUOTES:
                             group.append(i)
                     if story_position(rows[i]) < story_position(rows[earliest.get(latest, latest)]):
                         earliest[latest] = i

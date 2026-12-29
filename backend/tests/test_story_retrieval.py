@@ -571,7 +571,7 @@ async def test_removed_namesake_only_disambiguates_eligible_lines(story_session,
 @pytest.mark.parametrize("fork", [False, True])
 @pytest.mark.parametrize("enabled_at", [0, -1, 8], ids=["first", "last", "middle"])
 @pytest.mark.parametrize("count,question", [
-    (17, "夜子，你看到什么颜色的旗子？"), (16, "夜子，我们现在在哪里，你看到什么颜色的旗子？"),
+    (32, "夜子，你看到什么颜色的旗子？"), (16, "夜子，我们现在在哪里，你看到什么颜色的旗子？"),
 ])
 async def test_repeated_report_preserves_distinct_namesake_contexts(story_session, fork, enabled_at, count, question):
     repo, session = story_session
@@ -600,9 +600,17 @@ async def test_repeated_report_preserves_distinct_namesake_contexts(story_sessio
         reviews.append(json.loads(messages[-1]["content"]))
         return '["不明"]'
 
-    request = prepare_request(session, turns, question, complete_path=True,
-                              story_start_states=repo.story_start_states)
+    checked = set()
+
+    def read_starts(current, segment):
+        ids = {turn["id"] for turn in segment}
+        assert checked.isdisjoint(ids)
+        checked.update(ids)
+        return repo.story_start_states(current, segment)
+
+    request = prepare_request(session, turns, question, complete_path=True, story_start_states=read_starts)
     await generate_character_response(request, generate)
+    assert bool(checked) == (not fork)
     review, = reviews
     marked = [item["id"] in review.get("同名卡", []) for item in review["candidates"] if item["quote"] == report]
     if enabled_at == 8:
