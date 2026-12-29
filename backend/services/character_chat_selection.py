@@ -346,8 +346,9 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             )
             if opening:
                 instruction += (
-                    '仅当角色当前所在地点由最后一次开场明确给出且之后未移动，地点项用 ["开场","成立",地点原文]。'
-                    "不用改写前的旧地点。计划、他人位置和其他事实不能这样引用。"
+                    '角色现址取自 candidates 时用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
+                    '仅当现址取自 branch_hypothesis 最后一次开场且之后未移动，用 ["开场","成立",地点原文]，不带编号。'
+                    "不用改写前的旧地点。计划、他人位置和其他事实不能引用开场。"
                 )
             else:
                 instruction += "开场只帮助判断，不可摘录。"

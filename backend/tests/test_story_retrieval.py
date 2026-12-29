@@ -561,6 +561,8 @@ async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(stor
     ("她推门走进侧厅。", "夜子你这会儿在哪呢，红布定了多少米，我给忘了。", "夜子把{}色样品收好。"),
     ("夜子抱着节目单去了灯光控制室。", "夜子，你现在在哪儿，红布定了多少米？", "夜子在纸上记下{}色样品编号。"),
     ("夜子坐在售票窗旁。", "夜子，你现在在哪儿，红布定了多少米？", "夜子把{}色样品收好。"),
+    ("夜子就在候船大厅。", "夜子，你现在在哪儿，红布定了多少米？", "夜子在整理{}色样品。"),
+    ("旧书店门外的遮雨棚下，夜子正抱着画册。", "夜子，你现在在哪儿，红布定了多少米？", "夜子在看{}色样品。"),
 ])
 async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, arrival, question, action):
     _, session = story_session

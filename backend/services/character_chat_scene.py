@@ -94,6 +94,22 @@ _INSTRUCTION = """从虚构对话中找出说话人和听者此刻共同所在�
 _SCENE_CHANGE = re.compile(r"抵达|到达|离开|更正|说错|[来走回赶搬转]到|[走搬跑跨]进|[到进去]了")
 
 
+def _scene_description(quote):
+    """Favor current and spatial descriptions over ongoing actions (在想)."""
+    if re.match(_NOW, quote):
+        return True
+    from jieba.posseg import cut
+
+    # A place name alone may be the object of a discussion. Look for a spatial
+    # word or a noun phrase introduced by 在, without inferring unknown names.
+    locative = False
+    for word, tag in cut(quote, HMM=False):
+        if tag == "s" or (locative and tag in ("ns", "x")):
+            return True
+        locative = word.endswith("在") or (locative and tag.startswith(("n", "f", "uj")))
+    return locative
+
+
 def _candidates(rows, *, ranked=False, character=None):
     # Prefer shared actions over repetitive filler, preserving chronology for the judge.
     seen, patterns = set(), set()
@@ -119,6 +135,8 @@ def _candidates(rows, *, ranked=False, character=None):
                     elif priority and len(preferred) < STORY_READER_LIMIT // 4:
                         # Keep recent context, then look past routine activity (听到, 在想).
                         bucket = preferred
+                    elif priority and len(moves) < STORY_READER_LIMIT and _scene_description(quote):
+                        bucket = moves
                     elif re.search(r"[在到进去走]", quote):
                         bucket = possible
                     elif priority:
