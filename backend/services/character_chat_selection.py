@@ -195,15 +195,14 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  openings=openings, references=(*references, *background))
 
 
+_NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
+
+
 def _cuts_number(text, offset):
     if not 0 < offset < len(text):
         return False
-    left, right = text[offset - 1], text[offset]
-    if left in ".．" and offset >= 2:
-        left = text[offset - 2]
-    elif right in ".．" and offset + 1 < len(text):
-        right = text[offset + 1]
-    return left.isdecimal() and right.isdecimal()
+    return ((text[offset - 1].isdecimal() and text[offset].isdecimal())
+            or bool(_NUMBER_SEPARATOR.match(text, offset - 1) or _NUMBER_SEPARATOR.match(text, offset)))
 
 
 def _find_excerpt(text, span, start=0):

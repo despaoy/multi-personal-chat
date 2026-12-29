@@ -1580,11 +1580,14 @@ def test_independent_speeches_cannot_borrow_the_previous_speaker(space):
         _selected(["含来源", ["转述", "成立", [2, 1], "九点", "阿晴", "电话"]], pool, "夜子")
 
 
-@pytest.mark.parametrize("part", ["25元", "车费12", "２５元", "75米", ".75米", "红布3", "红布3.", "５斤"])
+@pytest.mark.parametrize("part", [
+    "25元", "车费12", "２５元", "75米", ".75米", "红布3", "红布3.", "５斤",
+    "押金1", "押金1,", "250元", ",250元", "345,678.90元",
+])
 def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     from services.character_chat_selection import _selected
 
-    text = "小兰当面告诉夜子车费125元，餐费１２５元，红布3.75米，茶叶２．５斤。"
+    text = "小兰当面告诉夜子车费125元，餐费１２５元，红布3.75米，茶叶２．５斤，押金1,250元，总额12,345,678.90元。"
     candidates = [{"quote": text}, {"quote": "减免5元。"}]
     for review in (
         ["仅结果", ["目睹", "成立", 1, part]],
@@ -1600,7 +1603,7 @@ def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
 def test_verified_number_uses_its_actual_position_after_a_longer_number():
     from services.character_chat_selection import _selected
 
-    candidates = [{"quote": "原价125元，优惠0.25元，折后50元，补贴后25元。"}]
+    candidates = [{"quote": "总价1,025元，原价125元，优惠0.25元，折后50元，补贴后25元。"}]
     review = ["仅结果", ["目睹", "成立", 1, "25元"], ["目睹", "成立", 1, "50元"]]
     evidence = _selected(review, candidates, "夜子")
     assert [(item["quote"], item["提问顺序"]) for item in evidence] == [("50元", 2), ("25元", 1)]
