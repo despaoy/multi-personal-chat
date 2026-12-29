@@ -68,6 +68,21 @@ def initial_state():
     return {"relationship": {"stage": "stranger", "summary": ""}, "memories": []}
 
 
+def _creative_checkpoint(turn):
+    """Keep the selected transcript and recall restrictions, not personal chat state."""
+    previous = turn.get("state_after")
+    if previous is not None and "creative" in previous:
+        return turn
+    checkpoint = turn.copy()
+    checkpoint.pop("relationship_edits", None)
+    if previous is not None:
+        state = initial_state()
+        if "summary_excluded_turn_ids" in previous:
+            state["summary_excluded_turn_ids"] = previous["summary_excluded_turn_ids"]
+        checkpoint["state_after"] = state
+    return checkpoint
+
+
 def finish_pending_processing(state, status):
     for field in ("memory_processing", "relationship_processing", "summary_processing"):
         if state.get(field) == "pending":
@@ -566,7 +581,10 @@ class CharacterChatRepository:
                 selected = history[-1]
                 if "state_after" not in selected or "character_revision" not in selected:
                     raise ValueError("这段旧版继承记录未保存逐轮状态，无法准确创建分支")
-                state = selected["state_after"]
+                # Earlier inherited turns can themselves become the next fork point.
+                if creative is not None and "creative" not in selected["state_after"]:
+                    history = [_creative_checkpoint(turn) for turn in history]
+                state = history[-1]["state_after"]
                 character = self.characters.get(owner, character_id, selected["character_revision"])
                 # Preserve the premise at the selected point when branching again.
                 previous_hypothesis = selected.get("hypothesis", "")

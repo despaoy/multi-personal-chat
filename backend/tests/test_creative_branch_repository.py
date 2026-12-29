@@ -111,6 +111,43 @@ def test_ordinary_creation_and_fork_do_not_rewrite_the_source_checkpoint(chat):
     assert "creative" not in repo.get("owner", ordinary["id"])["state"]
 
 
+def test_creative_fork_keeps_dialogue_without_replaying_private_checkpoints(chat):
+    repo, character = chat
+    args = ("owner", character, "海岛")
+    source = repo.create(*args, network_policy="local_only")
+    sid = source["id"]
+    first = repo.commit_turn(source, "first", "看海吗？", "好。", "test")
+    source = repo.manage_memory("owner", sid, source["revision"] + 1, content="日常偏好")
+    source = repo.update_relationship("owner", sid, source["revision"], "close", "日常称呼")
+    state = dict(source["state"], summaries=[{"summary": "日常摘要"}],
+                 relationship_proposal={"summary": "日常建议"}, summary_excluded_turn_ids=[first["id"]])
+    second = repo.commit_turn(source, "second", "船来了。", "走吧。", "test", state=state)
+    source = repo.get("owner", sid)
+
+    def fork(parent, turn, **options):
+        return repo.create(*args, source_session_id=parent["id"], source_revision=parent["revision"],
+                           source_turn_id=turn["id"], **options)
+
+    story = fork(source, second, creative=CREATIVE)
+    history = story["baseline"]["history"]
+    assert story["network_policy"] == "local_only"
+    assert [(t["message"], t["reply"]) for t in history] == [("看海吗？", "好。"), ("船来了。", "走吧。")]
+    assert story["state"] == story["baseline"]["state"]
+    assert story["state"]["summary_excluded_turn_ids"] == [first["id"]]
+    assert history[-1]["state_after"]["summary_excluded_turn_ids"] == [first["id"]]
+    for checkpoint in [story["state"], *(t["state_after"] for t in history), fork(story, first)["state"]]:
+        assert checkpoint["memories"] == []
+        assert checkpoint["relationship"] == {"stage": "stranger", "summary": ""}
+        assert "relationship_proposal" not in checkpoint and "summaries" not in checkpoint
+
+    scene = repo.commit_turn(story, "scene", "船靠岸了。", "上岛吧。", "test")
+    updated = repo.manage_memory("owner", story["id"], story["revision"] + 1, content="岛上只有夜晚")
+    assert [m["content"] for m in fork(updated, scene)["state"]["memories"]] == ["岛上只有夜晚"]
+    assert repo.retract("owner", story["id"], scene["id"], updated["revision"])["state"] == story["state"]
+    assert repo.get("owner", sid) == source
+    assert fork(source, first)["state"]["memories"] == source["state"]["memories"]
+
+
 def test_locked_setting_requires_explicit_unlock_and_current_revision(chat):
     repo, character = chat
     story = repo.create("owner", character, "长夜", creative=CREATIVE)
