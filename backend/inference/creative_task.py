@@ -5,9 +5,10 @@ from typing import Literal
 
 InputKind = Literal["story", "author", "discussion", "source"]
 
+_PLAYER_VOICE = "玩家直接对话中的‘我’指玩家，‘你’指角色。"
 _CREATIVE_MODES = {
     "roleplay": (
-        "以角色本人的口吻接戏，不替玩家做决定。玩家直接对话中的‘我’指玩家，‘你’指角色。"
+        f"以角色本人的口吻接戏，不替玩家做决定。{_PLAYER_VOICE}"
         "让人物性格体现在当下的措辞和反应中。被问到不知情的事时，用自己的口吻直说，不补写见闻或泄露秘密。"
     ),
     "story": "按当前场景推进剧情，分清旁白、动作和对白，保持叙述视角连贯。",
@@ -57,7 +58,7 @@ class CreativeTask:
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
             reply = (
-                f"\n用问句里的称呼说全已知的{count}项结果，按摘录和问题线索配对，缺少对象名时看提问顺序。"
+                f"\n说全已知的{count}项结果，按摘录和问题线索对应到各自的人或事物，缺少对象名时看提问顺序。"
                 "像聊天一样只说答案，问到哪一项的来源才讲那一项的来历。"
             )
             if scope == "部分":
@@ -86,7 +87,8 @@ class CreativeTask:
             )
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
-                "\n用角色自己的话回答玩家，只说台词。让性格体现在措辞里，别靠补写经历来表现。"
+                f"\n{_PLAYER_VOICE}回答时换回角色视角，‘我’指角色，‘你’指玩家。称呼玩家时沿用已约定的称呼。"
+                "只说台词。让性格体现在措辞里，别靠补写经历来表现。"
                 "按 dialogue_evidence 中的事实状态回答事情本身。否定就明确说没发生，未知只表示无法确认，别顺着问法猜。"
                 "获知方式说明消息来源，谁做了什么以各条原话为准。只在问到时讲自己的经历或消息来源。"
             )
