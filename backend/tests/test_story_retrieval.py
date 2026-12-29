@@ -669,6 +669,70 @@ async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(
 
 
 @pytest.mark.asyncio
+async def test_mixed_first_question_reviews_only_enabled_references_before_answering(story_session):
+    from character.chat_relationship import RelationshipDimensions
+
+    repo, root = story_session
+    setting = dict(id="trip", kind="outline", title="车站", enabled=True, locked=True,
+                   content="夜子在西站。站长私下改签了柳叶号。")
+    disabled = {**setting, "id": "unused", "enabled": False, "content": "取消的芙蓉号。"}
+    session = repo.create("1", root["character_id"], "出行",
+                          creative={**root["state"]["creative"], "settings": [setting, disabled]})
+    session = repo.manage_memory("1", session["id"], session["revision"], content="夜子拿着蓝卡。有人暗中藏了银卡。")
+    session = repo.update_relationship("1", session["id"], session["revision"], "familiar",
+                                       "我叫小兰。我的真名海棠只有馆长知道。", RelationshipDimensions(tone="playful"))
+    question = "夜子，你现在在哪儿，带了什么卡，怎么称呼我？"
+    known = ["西站", "蓝卡", "小兰"]
+    secrets = ["柳叶号", "银卡", "海棠"]
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "芙蓉号" not in str(messages)
+        if stream:
+            return "我在西站，带了蓝卡，小兰。"
+        body = json.loads(messages[-1]["content"])
+        assert not body["candidates"]
+        refs = body["references"]
+        assert all(secret in str(refs) for secret in secrets)
+        facts = [["资料", next(i for i, text in enumerate(refs, 1) if word in text), word] for word in known]
+        return json.dumps(["仅结果", *facts])
+
+    request = prepare_request(session, [], question, complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert calls == [False, True]
+    assert {item["quote"] for item in _answer_evidence(result)} == set(known)
+    assert all(secret not in str(result.plan.messages) for secret in secrets)
+    assert "轻松打趣" in str(result.plan.messages)
+
+    calls.clear()
+    request = prepare_request(session, [], question, complete_path=True, input_kind="author")
+    result = await generate_character_response(request, generate)
+    assert calls == [True]
+    assert all(secret in str(result.plan.messages) for secret in secrets)
+
+
+@pytest.mark.asyncio
+async def test_mixed_review_rejects_stitched_memory_before_answering(story_session):
+    from services.character_chat_selection import StorySelectionError
+
+    repo, session = story_session
+    session = repo.manage_memory("1", session["id"], session["revision"], content="夜子在西站等人，小满在东站。")
+    request = prepare_request(session, [], "夜子，你在哪儿，谁在那儿等人？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        refs = json.loads(messages[-1]["content"])["references"]
+        index = next(i for i, ref in enumerate(refs, 1) if "夜子在西站" in ref)
+        calls.append(stream)
+        return json.dumps(["仅结果", ["资料", index, "夜子在东站"]])
+
+    with pytest.raises(StorySelectionError):
+        await generate_character_response(request, generate)
+    assert calls == [False]
+
+
+@pytest.mark.asyncio
 async def test_manual_relationship_does_not_replace_the_current_opening(story_session):
     from services.character_chat_selection import StorySelectionError
 
@@ -685,15 +749,17 @@ async def test_manual_relationship_does_not_replace_the_current_opening(story_se
     request = prepare_request(child, turns, "夜子，你现在在哪儿，红布多少钱？", complete_path=True)
 
     async def review(location):
-        async def generate(*, stream=True, **kwargs):
+        async def generate(*, messages, stream=True, **kwargs):
             if stream:
                 return "我在南亭。"
+            body = json.loads(messages[-1]["content"])
+            assert any("东海" in ref for ref in body["references"])
             return json.dumps(["仅结果", ["开场", location], ["不明"]])
         return await generate_character_response(request, generate)
 
     result = await review("南亭")
     assert _answer_evidence(result)[0]["quote"] == "南亭"
-    assert "东海" in str(result.plan.messages)
+    assert "东海" not in str(result.plan.messages)
     for location in ("北桥", "东海"):
         with pytest.raises(StorySelectionError):
             await review(location)
