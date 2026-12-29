@@ -354,6 +354,13 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
             del item["传话人"]
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
+    # Only rank visible deliveries. A message composed first can arrive last.
+    if not results_only and any(origin != delivery for origin, _, _, delivery in verified):
+        notices = [key for key in verified if key[2] == "转述"]
+        received = sorted({key[3] for key in notices})
+        if len(received) > 1:
+            for key in notices:
+                selected[key]["获知顺序"] = received.index(key[3]) + 1
     known = _story_order(((key[0], selected[key]) for key in verified), openings)
     if not known and scope != "全部":
         return [{"知情范围": "不明", "事实状态": "未知"}]

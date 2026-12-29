@@ -60,6 +60,8 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
+        delivery = ("获知顺序按本人收到通知的先后排列，晚收到的消息可能更早发出。"
+                    if any("获知顺序" in item for item in evidence) else "")
         uncertain = "没把握的那一项，用自己的口吻说“我不清楚”。别推断事情有没有结果，也不用解释原因。"
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
@@ -82,9 +84,9 @@ class CreativeTask:
             if scope == "部分":
                 reply += "对方猜我在做什么时，直接说摘录里的实际动作。"
                 reply += uncertain
-            return reply
+            return reply + delivery
         if scope == "部分":
-            return "\n已知答案仅限摘录。" + uncertain
+            return "\n已知答案仅限摘录。" + uncertain + delivery
         if scope in ("不知", "不明"):
             return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
         if "获知方式" not in evidence[0]:

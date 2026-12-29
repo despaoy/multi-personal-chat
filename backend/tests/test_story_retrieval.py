@@ -674,6 +674,23 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
     assert {e["quote"] for e in _answer_evidence(result)} == {"南亭" if premise else "北塔", "蓝色票根"}
 
 
+@pytest.mark.parametrize("delayed", [False, True])
+def test_delivery_order_is_independent_of_original_fact_and_question_order(delayed):
+    from services.character_chat_selection import _selected
+
+    source = {"role": "user", "quote": "站长托青竹通知夜子，渡船八点开。", "阶段": "剧情阶段0"}
+    direct = {"role": "user", "quote": "小满当面通知夜子渡船九点开。", "阶段": "剧情阶段1"}
+    relay = {"role": "user", "quote": "青竹终于打电话把站长托付的班次告诉夜子。", "阶段": "剧情阶段1"}
+    unknown = {"role": "user", "quote": "老板私下又改成十点。", "阶段": "剧情阶段1"}
+    candidates = [source, unknown, direct, relay] if delayed else [source, unknown, relay, direct]
+    decision = ["含来源", ["转述", "成立", candidates.index(direct) + 1, "九点", "小满", "当面"],
+                ["不明"], ["转述", "成立", candidates.index(relay) + 1, "八点", "青竹", "电话"]]
+    result = _selected(decision, candidates, "夜子")
+    assert [(item["quote"], item["提问顺序"]) for item in result] == [("八点", 3), ("九点", 1)]
+    assert [item["获知顺序"] for item in result] == ([2, 1] if delayed else [1, 2])
+    assert result[0]["未知项"] == [2] and "十点" not in str(result)
+
+
 def test_shared_opening_answer_requires_a_unique_excerpt():
     from services.character_chat_selection import _selected
 
