@@ -1209,6 +1209,32 @@ def test_opening_is_neither_dialogue_nor_a_source_for_indirect_reports():
         _selected(["仅结果", location], lines, "夜子")
 
 
+@pytest.mark.parametrize("stages,pivot", [
+    (["父", "当前"], 1),
+    (["父", "父"], 2),
+    (["当前", "当前"], 0),
+])
+def test_timeline_uses_the_verified_fork_even_when_one_side_is_trimmed(stages, pivot):
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": text, "阶段": stage} for text, stage in zip(("原价十二元", "再加两元"), stages)]
+    place = ["开场", "成立", "北塔"]
+
+    def select(*records):
+        return _selected(["沿革", *records], lines, "夜子", opening="夜子坐在北塔。", opening_stage="当前")
+
+    original, update = [1, "原价十二元"], [2, "再加两元"]
+    evidence = select(update, ["不明", 2], original, place)
+    assert evidence[0]["未知项"] == [2]
+    assert evidence[pivot]["来源"] == "当前分支开场"
+    assert evidence[pivot]["阶段"] == "当前"
+    assert [item["quote"] for i, item in enumerate(evidence) if i != pivot] == ["原价十二元", "再加两元"]
+    for invalid in ([place], [original, ["开场", "南塔"]], [original, place, place],
+                    [[1, "原价"], [1, "十二元"], update, place]):
+        with pytest.raises(ValueError):
+            select(*invalid)
+
+
 def test_results_only_still_checks_messenger_and_source():
     from services.character_chat_selection import _selected
 

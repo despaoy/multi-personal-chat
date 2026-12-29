@@ -114,7 +114,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
 
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None,
-                       branch_hypothesis="", scenes=(), opening=""):
+                       branch_hypothesis="", scenes=(), opening="", opening_stage=None):
     if not hits and not scenes:
         return None
     try:
@@ -132,7 +132,8 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
     return await select_evidence(question, candidates, generate, window, character=character,
-                                 branch_hypothesis=branch_hypothesis, scene=bool(scenes), opening=opening)
+                                 branch_hypothesis=branch_hypothesis, scene=bool(scenes),
+                                 opening=opening, opening_stage=opening_stage)
 
 
 def _relay_sources(candidates, source, span, relay):
@@ -172,6 +173,15 @@ def _question_hints(question, candidates, selected):
             item["问题线索"] = matches
 
 
+def _opening_location(record, opening):
+    if not isinstance(record, list) or record[:-1] not in (["开场"], ["开场", "成立"]):
+        return None
+    span = record[-1]
+    if not isinstance(span, str) or not span.strip() or len(span) > 140 or span not in opening:
+        raise ValueError("Invalid opening location")
+    return {"role": "user", "quote": span, "来源": "当前分支开场", "事实状态": "成立"}
+
+
 def _known_facts(scope, facts, candidates, question, opening=""):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
@@ -198,14 +208,12 @@ def _known_facts(scope, facts, candidates, question, opening=""):
     for position, fact in enumerate(facts, 1):
         if position in gaps:
             continue
-        if infer_scope and isinstance(fact, list) and fact[:-1] in (["开场"], ["开场", "成立"]):
-            span = fact[-1]
-            if not isinstance(span, str) or not span.strip() or len(span) > 140 or span not in opening or 0 in sources:
-                raise ValueError("Invalid opening location")
+        if infer_scope and (location := _opening_location(fact, opening)):
+            if 0 in sources:
+                raise ValueError("Duplicate opening location")
             # Separate from dialogue IDs so an opening cannot supply an indirect relay.
             sources.add(0)
-            selected[0, 0] = {"role": "user", "quote": span, "来源": "当前分支开场", "事实状态": "成立",
-                              "提问顺序": position}
+            selected[0, 0] = {**location, "提问顺序": position}
             continue
         if not isinstance(fact, list) or len(fact) not in (3, 4, 5, 6):
             raise ValueError("Invalid story fact")
@@ -314,12 +322,18 @@ def _ordered_spans(text, spans):
     return valid[0]
 
 
-def _timeline(records, candidates):
+def _timeline(records, candidates, opening, opening_stage):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
     by_source = {}
+    location = None
     for record in records:
+        if place := _opening_location(record, opening):
+            if location:
+                raise ValueError("Duplicate opening location")
+            location = place
+            continue
         if record in (["不知"], ["不明"]):
             unnumbered = True
             continue  # Older readers gave no question number. Record order is chronological.
@@ -336,26 +350,32 @@ def _timeline(records, candidates):
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
         by_source.setdefault(source, []).append(span)
-    if not 1 <= sum(map(len, by_source.values())) <= MAX_RECOVERED_QUOTES:
+    if not by_source or sum(map(len, by_source.values())) + bool(location) > MAX_RECOVERED_QUOTES:
         raise ValueError("Invalid story timeline")
     selected = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
         for span in _ordered_spans(candidate["quote"], by_source[source]):
             selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
+    if location:
+        # The shortlist can contain only parent dialogue, so use the actual fork boundary.
+        if opening_stage:
+            location["阶段"] = opening_stage
+        pivot = next((i for i, item in enumerate(selected) if item.get("阶段") == opening_stage), len(selected))
+        selected.insert(pivot, {**location, "知情范围": "沿革"})
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)
     return selected
 
 
-def _selected(items, candidates, character, question=None, *, opening=""):
+def _selected(items, candidates, character, question=None, *, opening="", opening_stage=None):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
     if character:
         if items[0] == "沿革":
-            selected = _timeline(items[1:], candidates)
+            selected = _timeline(items[1:], candidates, opening, opening_stage)
         else:
             question = question.replace(character, " ") if question else None
             selected = _known_facts(items[0], items[1:], candidates, question, opening)
@@ -369,7 +389,7 @@ def _selected(items, candidates, character, question=None, *, opening=""):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis="",
-                          scene=False, opening=""):
+                          scene=False, opening="", opening_stage=None):
     body = {} if character else {"question": question}
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
@@ -396,7 +416,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             if opening:
                 instruction += (
                     '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
-                    '仅当现址取自 branch_hypothesis 最后一次开场且之后未移动，用 ["开场","成立",地点原文]，不带编号。'
+                    '仅当现址取自 branch_hypothesis 最后一次开场且之后未移动，用 ["开场","成立",地点原文]，沿革也如此，不带编号。'
                     "不用改写前的旧地点。计划、他人位置和其他事实不能引用开场。"
                 )
             else:
@@ -415,7 +435,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        return _selected(json.loads(result), candidates, character, question, opening=opening)
+        return _selected(json.loads(result), candidates, character, question, opening=opening, opening_stage=opening_stage)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

@@ -591,7 +591,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
                                             branch_hypothesis=premise if character else "",
-                                            opening=opening if openings else "")
+                                            opening=opening if openings else "", opening_stage=starts.get(len(turns)))
                 if mixed_scene and indexed:
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.
