@@ -466,7 +466,8 @@ async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, 
     _, session = story_session
     secret = "夜子走后，掌柜才把红布定为四米。"
     earlier = "咱俩从旧码头出发去买红布。"
-    lines = [earlier, "不要记住这件事。", arrival, secret, *(f"我检查了第{i}批红布样品。" for i in range(36))]
+    actions = [f"夜子把{color}色样品收好。" for color in "红黄蓝绿紫橙黑白粉灰金银青棕靛翠"]
+    lines = [earlier, "不要记住这件事。", arrival, secret, *actions, *(f"我检查了第{i}批红布样品。" for i in range(36))]
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(lines)]
     request = prepare_request(session, turns, question, complete_path=True)

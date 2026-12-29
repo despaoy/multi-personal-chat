@@ -81,10 +81,13 @@ _INSTRUCTION = """从虚构对话中找出说话人和听者此刻共同所在�
 例：1我们在车站。2你走了，我留下。选0。"""
 
 
+_SCENE_CHANGE = re.compile(r"[在到进去走]|抵达|离开|更正|说错")
+
+
 def _candidates(rows, *, ranked=False, character=None):
     # Prefer shared actions over repetitive filler, preserving chronology for the judge.
     seen, patterns = set(), set()
-    preferred, repeated, others = [], [], []
+    preferred, actions, repeated, others = [], [], [], []
     for turn, omitted in reversed(rows):
         for role, key in (("assistant", "reply"), ("user", "message")):
             if not plot_line(turn, role):
@@ -94,18 +97,23 @@ def _candidates(rows, *, ranked=False, character=None):
                     continue
                 priority = (character and character in quote) or re.search(r"我|你|咱|俩|共同|一起|抵达|离开|更正|说错", quote)
                 bucket = preferred if priority else others
+                pattern = None
                 if ranked and priority:
                     # Repeated actions differing only by a number should not crowd out a move.
                     pattern = re.sub(r"\d+", "#", quote)
                     if pattern in patterns:
                         bucket = repeated
-                    patterns.add(pattern)
+                    elif len(preferred) >= STORY_READER_LIMIT // 4 and not _SCENE_CHANGE.search(quote):
+                        # Keep recent actions first, then look past routine activity for earlier moves.
+                        bucket = actions
                 if len(bucket) < STORY_READER_LIMIT:
+                    if pattern:
+                        patterns.add(pattern)
                     seen.add(quote)
                     bucket.append((len(seen), turn, seq, omitted, {"role": role, "quote": quote}))
         if len(preferred) == STORY_READER_LIMIT:
             break
-    best = (preferred + repeated + others)[:STORY_READER_LIMIT]
+    best = (preferred + actions + repeated + others)[:STORY_READER_LIMIT]
     if not ranked:
         best.sort(key=lambda item: item[0], reverse=True)
     return [item[1:] for item in best]
