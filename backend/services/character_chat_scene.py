@@ -74,7 +74,7 @@ _LODGING = re.compile(
 )
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
-    rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_PRESENT})?)"
+    rf"(?:(?:{_GROUP}|咱)?{_PRESENT}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|自己|人)?(?:{_PRESENT})?)"
     rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站守住停]?在|[走回]?到)(?:哪边|{_WHERE})"
     rf"|(?:[站守]?在|守(?:着|的是)?){_POST}|{_DESTINATION}|[搬跑躲]哪儿去了"
     r"|[坐站守住停]?在(?:哪儿|哪里)(?:来着|[\u3400-\u9fff]+[呢呀])|(?P<topic>的位置))"
@@ -159,10 +159,14 @@ def asks_mixed_scene(message, character):
         outside = re.sub(r"(?<=[呢啊呀啦呗])(?=\w)", "，", outside)
     for part in re.findall(r"[^，,。！!；;、\s？?]+\s*[？?]*", outside):
         clause = part.rstrip("？?").strip()
+        named = clause.startswith(character)
         clause = clause.removeprefix(character).removesuffix(character).strip()
         if not clause:
             continue
-        match = _MIXED_SCENE.fullmatch(clause)
+        # Retain the addressee in “夜子人在哪儿” and “夜子今晚住哪儿，人现在在哪儿”.
+        addressed = named or (clause.startswith("人") and outside.lstrip().startswith(character))
+        match = _MIXED_SCENE.fullmatch("你" + clause) if addressed else None
+        match = match or _MIXED_SCENE.fullmatch(clause)
         if match and (not match["topic"] or match["request"]):
             subjects.add(match["person"])
         elif (current := _CURRENT_LOCATION.fullmatch(clause) or _LODGING.fullmatch(clause)) and (

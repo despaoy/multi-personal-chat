@@ -44,6 +44,9 @@ def test_destination_needs_another_question_and_current_perspective(location):
 
 @pytest.mark.parametrize("location", [
     "夜子你现在在哪呢？",
+    "夜子人在哪儿，",
+    "夜子在哪儿，",
+    "你自己在哪儿？",
     "你还在客栈等船吗？",
     "你是不是还在售票亭？",
     "你还在家吧，",
@@ -104,6 +107,13 @@ def test_combined_location_requests(message):
     assert asks_mixed_scene(message, "夜子")
 
 
+def test_named_location_subject_survives_a_clause_break():
+    assert asks_mixed_scene("夜子今晚住哪儿，人现在在哪儿，船改到什么时候开？", "夜子")
+    assert asks_mixed_scene("船什么时候开，夜子人在哪儿？", "夜子")
+    assert not asks_mixed_scene("夜子人现在在哪儿？你现在在哪儿？", "夜子")
+    assert not asks_mixed_scene("夜子现在在哪儿？夜子在哪儿？", "夜子")
+
+
 @pytest.mark.parametrize("message", [
     "你现在在哪儿呀快告诉我？",
     "夜子你现在在哪，我不知道你在哪",
@@ -123,6 +133,9 @@ def test_combined_location_requests(message):
     "你在哪里遇见他？花束要扎几束？",
     "你在哪儿等到他？他带什么证件？",
     "小满在哪儿等车？要带什么证件？",
+    "夜子，小满人现在在哪儿，船几点开？",
+    "夜子，机器人现在在哪儿，电池还剩多少？",
+    "夜子的行李现在在哪儿，谁拿走的？",
     "你明天在哪里等车？要带什么证件？",
     "我去哪儿接你妹妹？她带了几件行李？",
     "我去找你同学，怎么走？你拿到票没？",
