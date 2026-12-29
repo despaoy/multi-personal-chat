@@ -91,13 +91,13 @@ _INSTRUCTION = """从虚构对话中找出说话人和听者此刻共同所在�
 例：1我们在车站。2你走了，我留下。选0。"""
 
 
-_SCENE_CHANGE = re.compile(r"[在到进去走]|抵达|离开|更正|说错")
+_SCENE_CHANGE = re.compile(r"抵达|到达|离开|更正|说错|[来走回赶搬转]到|[走搬跑跨]进|[到进去]了")
 
 
 def _candidates(rows, *, ranked=False, character=None):
     # Prefer shared actions over repetitive filler, preserving chronology for the judge.
     seen, patterns = set(), set()
-    preferred, moves, actions, repeated, others = [], [], [], [], []
+    preferred, moves, possible, actions, repeated, others = [], [], [], [], [], []
     for turn, omitted in reversed(rows):
         for role, key in (("assistant", "reply"), ("user", "message")):
             if not plot_line(turn, role):
@@ -109,16 +109,19 @@ def _candidates(rows, *, ranked=False, character=None):
                 bucket = preferred if priority else others
                 pattern = None
                 if ranked:
-                    # A movement can be described without repeating the character's name.
-                    movement = _SCENE_CHANGE.search(quote)
-                    if not priority and movement:
-                        bucket = moves
                     # Repeated actions differing only by a number should not crowd out a move.
                     pattern = re.sub(r"\d+", "#", quote)
                     if pattern in patterns:
                         bucket = repeated
-                    elif priority and len(preferred) >= STORY_READER_LIMIT // 4 and not movement:
-                        # Keep recent actions first, then look past routine activity for earlier moves.
+                    elif _SCENE_CHANGE.search(quote):
+                        # A change can be described without repeating the character's name.
+                        bucket = preferred if priority else moves
+                    elif priority and len(preferred) < STORY_READER_LIMIT // 4:
+                        # Keep recent context, then look past routine activity (听到, 在想).
+                        bucket = preferred
+                    elif re.search(r"[在到进去走]", quote):
+                        bucket = possible
+                    elif priority:
                         bucket = actions
                 if len(bucket) < STORY_READER_LIMIT:
                     if pattern:
@@ -127,7 +130,7 @@ def _candidates(rows, *, ranked=False, character=None):
                     bucket.append((len(seen), turn, seq, omitted, {"role": role, "quote": quote}))
         if len(preferred) == STORY_READER_LIMIT:
             break
-    best = (preferred + moves + actions + others + repeated)[:STORY_READER_LIMIT]
+    best = (preferred + moves + possible + actions + others + repeated)[:STORY_READER_LIMIT]
     if not ranked:
         best.sort(key=lambda item: item[0], reverse=True)
     return [item[1:] for item in best]

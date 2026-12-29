@@ -555,16 +555,18 @@ async def test_mixed_review_preserves_report_and_excludes_unreviewed_update(stor
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("arrival, question", [
-    ("咱俩抵达了青石镇。", "红布定了多少米，我们现在在哪儿？"),
-    ("夜子进了西翼展厅。", "咱俩现在各在哪儿，你能说得准吗？"),
-    ("她推门走进侧厅。", "夜子你这会儿在哪呢，红布定了多少米，我给忘了。"),
+@pytest.mark.parametrize("arrival, question, action", [
+    ("咱俩抵达了青石镇。", "红布定了多少米，我们现在在哪儿？", "夜子把{}色样品收好。"),
+    ("夜子进了西翼展厅。", "咱俩现在各在哪儿，你能说得准吗？", "夜子把{}色样品收好。"),
+    ("她推门走进侧厅。", "夜子你这会儿在哪呢，红布定了多少米，我给忘了。", "夜子把{}色样品收好。"),
+    ("夜子抱着节目单去了灯光控制室。", "夜子，你现在在哪儿，红布定了多少米？", "夜子在纸上记下{}色样品编号。"),
+    ("夜子坐在售票窗旁。", "夜子，你现在在哪儿，红布定了多少米？", "夜子把{}色样品收好。"),
 ])
-async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, arrival, question):
+async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, arrival, question, action):
     _, session = story_session
     secret = "夜子走后，掌柜才把红布定为四米。"
     earlier = "咱俩从旧码头出发去买红布。"
-    actions = [f"夜子把{color}色样品收好。" for color in "红黄蓝绿紫橙黑白粉灰金银青棕靛翠"]
+    actions = [action.format(color) for color in "红黄蓝绿紫橙黑白粉灰金银青棕靛翠"]
     lines = [earlier, "不要记住这件事。", arrival, secret, *actions, *(f"我检查了第{i}批红布样品。" for i in range(36))]
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(lines)]
