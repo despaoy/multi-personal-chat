@@ -95,7 +95,8 @@ function ChatWorkspace() {
   const [branchOrigin, setBranchOrigin] = useState<string>();
   const [pollError, setPollError] = useState('');
   const [snapshot, setSnapshot] = useState<CharacterChatSnapshot>();
-  const [source, setSource] = useState('');
+  const [continuation, setContinuation] = useState<Pick<CharacterChatSession, 'id' | 'title'>>();
+  const source = continuation?.id ?? '';
   const [title, setTitle] = useState(DEFAULT_SESSION_TITLE);
   const [acceptChange, setAcceptChange] = useState(false);
   const [previewResult, setPreview] = useState<ContinuationPreview>();
@@ -200,6 +201,7 @@ function ChatWorkspace() {
   }, []);
   const removeSessions = useCallback((ids: string[]) => {
     const removed = new Set(ids);
+    setContinuation(current => current && removed.has(current.id) ? undefined : current);
     setDeletedInboxSessions(previous => new Set([...previous, ...ids]));
     setSessions(previous => previous.filter(item => !removed.has(item.id)));
     setSharedMemories(previous => previous.filter(item => !removed.has(item.source_session_id)));
@@ -214,7 +216,6 @@ function ChatWorkspace() {
     setCreativeDraft(undefined);
     setReplyDraft(undefined);
     setNewSession(true);
-    setSource('');
     setBranch(undefined);
     return true;
   }, [characterId]);
@@ -301,7 +302,7 @@ function ChatWorkspace() {
     setCreation(undefined);
     setCreativeDraft(undefined);
     setReplyDraft(undefined);
-    setSource('');
+    setContinuation(undefined);
     setNewSession(false);
     setUnopenedSession(undefined);
     return response;
@@ -355,7 +356,7 @@ function ChatWorkspace() {
     setCreation(undefined);
     setCreativeDraft(undefined);
     setReplyDraft(undefined);
-    setSource('');
+    setContinuation(undefined);
     setAcceptChange(false);
     resetCreation();
     setNewSession(true);
@@ -427,7 +428,7 @@ function ChatWorkspace() {
       setUnopenedSession(id);
       setNewSession(true);
       setBranch(undefined);
-      setSource('');
+      setContinuation(undefined);
       setError(`会话已创建，打开失败。请重新打开，无需重复创建。${error instanceof Error ? error.message : error}`);
       return;
     }
@@ -709,7 +710,6 @@ function ChatWorkspace() {
         preview_related_session_ids: deletionPreview.related.map(item => item.id),
       });
       if (removeSessions(result.deleted_session_ids)) resetDraft();
-      setSource('');
       await refreshSessions(characterId); await refreshShared();
     } catch (error) {
       if (error instanceof ApiRequestError && [404, 409].includes(error.status)) await refreshSessions(characterId);
@@ -787,7 +787,7 @@ function ChatWorkspace() {
           setUnopenedSession(undefined);
           resetCreation();
           setBranch(undefined);
-          setNewSession(true); setSource(''); setAcceptChange(false); setSelectedShared([]);
+          setNewSession(true); setContinuation(undefined); setAcceptChange(false); setSelectedShared([]);
         }}>新会话</Button>
         {characterId && <CreativeBranchTree key={characterId} characterId={characterId}
           activeId={newSession ? undefined : session?.id} disabled={busy} onOpen={selectSession}
@@ -871,11 +871,14 @@ function ChatWorkspace() {
             const independent = event.target.value === 'creative';
             setCreation(independent ? { premise: '', config: DEFAULT_CREATIVE } : undefined);
             if (independent) setSelectedShared([]);
-            setSource(independent ? '' : event.target.value);
+            const selected = sessions.find(item => item.id === event.target.value);
+            setContinuation(selected && { id: selected.id, title: selected.title });
             setAcceptChange(false);
           }}>
             <option value="">从初识开始</option>
             <option value="creative">独立创作（不继承私人记忆）</option>
+            {continuation && !sessions.some(item => item.id === source) &&
+              <option value={source}>延续「{continuation.title}」</option>}
             {sessions.filter(item => item.mode !== 'branch').map(item => <option key={item.id} value={item.id}>延续「{item.title}」</option>)}
           </select>
           {creation && <>
@@ -994,7 +997,7 @@ function ChatWorkspace() {
               if (!confirmDiscard(branchDraft)) return;
               setBranch(undefined);
               resetCreation();
-              setSource(session.id); setNewSession(true);
+              setContinuation({ id: session.id, title: session.title }); setNewSession(true);
             }}>延续此会话</Button>}
           </div>
           {session.hypothesis && <p className="rounded-lg bg-muted p-3">剧情假设：{session.hypothesis}</p>}

@@ -1546,6 +1546,62 @@ test('retry after creation only reads the saved session even if details and list
   }
 });
 
+for (const target of ['keep', 'remove']) test(`deleting a chat only clears its own continuation draft (source: ${target})`, async () => {
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=remove'), history: { replaceState() {} } };
+  const source = { id: 'keep', title: '旧旅途', revision: 3, character_id: character.id, mode: 'initial' };
+  const remove = { ...source, id: 'remove', title: '待删会话' };
+  let deleted = false, submitted;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: deleted ? [] : [remove, source] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async () => ({ session: { ...remove, character, baseline: { history: [] },
+      state: { relationship: { stage: 'stranger' }, memories: [] } }, turns: [] }),
+    getContinuationPreview: async id => ({
+      source_session_id: id, source_revision: 3, character_revision: 2, previous_character_revision: 1,
+      changes: {}, relationship: { stage: 'familiar', summary: '旧摘要' }, memories: [],
+    }),
+    previewCharacterChatDeletion: async () => ({ selected: [remove], related: [] }),
+    deleteCharacterChats: async () => { deleted = true; return { deleted_session_ids: [remove.id] }; },
+    createCharacterChat: async body => { submitted = body; throw new Error('断线'); },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = id => renderer.root.findByProps({ id });
+    const check = async (label, checked = true) => {
+      const item = renderer.root.findAllByType('label').find(node => text(node).includes(label));
+      await act(async () => item.findByType('input').props.onChange({ target: { checked } }));
+    };
+    await click(renderer, '新会话');
+    await change(input('chat-source'), target);
+    await check('修订后带入');
+    await change(input('revised-relationship-summary'), '只保留钥匙');
+    await check('带入原始对话文字', false);
+    await check('确认使用所展示的新设定');
+    await check('待删会话');
+    await click(renderer, '预览删除范围');
+    await click(renderer, '永久删除 1 个会话');
+    assert.ok(deleted);
+    if (target === remove.id) {
+      assert.equal(input('chat-source').props.value, '');
+      assert.doesNotMatch(text(renderer.root), /旧摘要|修订后带入/);
+      return;
+    }
+    assert.equal(input('chat-source').props.value, source.id);
+    assert.match(text(input('chat-source')), /延续「旧旅途」/);
+    assert.equal(input('revised-relationship-summary').props.value, '只保留钥匙');
+    await act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    assert.equal(submitted.source_session_id, source.id);
+    assert.equal(submitted.revised_relationship_summary, '只保留钥匙');
+    assert.equal(submitted.inherit_history, false);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('continuation binds a new source edition only after user selection', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = { location: new URL('https://chat.example.invalid/chat'), history: { replaceState() {} } };
