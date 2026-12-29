@@ -1135,6 +1135,22 @@ def test_two_deliveries_of_one_correction_keep_their_own_sources():
         _selected(["含来源", first, later, ["目睹", "成立", 4, "北门"]], lines, "夜子")
 
 
+def test_repeated_cancellation_keeps_both_deliveries_and_rejects_conflicting_status():
+    from services.character_chat_selection import _selected
+
+    lines = [{"quote": line} for line in (
+        "老师宣布七点的班车不开了。", "阿林用电话通知夜子。", "阿晴又用短信通知夜子。",
+    )]
+    first = ["转述", "否定", [1, 2], "七点的班车不开了", "阿林", "电话"]
+    last = ["转述", "否定", [1, 3], "七点的班车不开了", "阿晴", "短信"]
+    evidence = _selected(["含来源", last, ["不明"], first], lines, "夜子")
+    assert [(e["传话人"], e["提问顺序"], e["获知顺序"]) for e in evidence] == [("阿林", 3, 1), ("阿晴", 1, 2)]
+    assert evidence[0]["未知项"] == [2]
+    assert all(e["事实状态"] == "以原文为准" and e["quote"] == first[3] for e in evidence)
+    with pytest.raises(ValueError, match="Duplicate story fact"):
+        _selected(["含来源", first, ["转述", "成立", *last[2:]]], lines, "夜子")
+
+
 def test_direct_reports_keep_arrival_order_without_limiting_the_number_of_answers():
     from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected

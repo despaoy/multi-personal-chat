@@ -346,9 +346,6 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         # Keep the question order even when the timeline below reverses it.
         if ordered:
             item["提问顺序"] = position
-            # A reader may reject the player's premise while quoting the correct result.
-            if status == "否定":
-                item["事实状态"] = "以原文为准"
         if not results_only:
             item.update({"获知方式": method, **relay})
         selected[key] = item
@@ -381,6 +378,9 @@ def _known_facts(scope, facts, candidates, question, openings=None, references=(
         scope = "部分" if gaps or len(known) < len(selected) else "全部"
     for item in known:
         item["知情范围"] = scope
+        # Compare deliveries before interpreting a denial as a correction of the player's premise.
+        if ordered and item["事实状态"] == "否定":
+            item["事实状态"] = "以原文为准"
     if ordered and scope == "部分":
         # Keep unknown positions even after removing inconclusive excerpts.
         gaps.update(item["提问顺序"] for item in selected.values() if item["事实状态"] == "不明")
