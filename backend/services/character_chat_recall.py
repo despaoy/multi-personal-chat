@@ -600,6 +600,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     adjacent = set()
     deferred = []
+    restored = []
     if len(ranked) > STORY_READER_LIMIT or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
@@ -640,10 +641,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 for j in distinct
             ):
                 distinct.append(first)
+                restored.append(rows[first][:2])
         ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
     # Only direct facts can request adjacent context. Never expand a neighbor recursively.
     anchors = hits[:MAX_RECOVERED_QUOTES]
+    # A first sentence has no introduction to recover. Reuse only those spare
+    # lookups for reinstated notices that fell below the strongest matches.
+    spare = sum(not loc["sequence"] for loc, _ in anchors)
+    anchors.extend([hit for hit in restored if hit[0]["sequence"] and hit not in anchors][:spare])
 
     def following(pair, excluded=None):
         turn, anchor = pair

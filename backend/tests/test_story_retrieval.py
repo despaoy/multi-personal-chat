@@ -1650,6 +1650,24 @@ def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
 
 
 @pytest.mark.parametrize("limit", [16, 48])
+@pytest.mark.parametrize("noise", [2, 24])
+def test_reinstated_notice_keeps_the_first_delivery_when_a_lookup_is_unused(limit, noise):
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "谁最早告诉你集合地点，后来又改到哪里，最后呢？"
+    lines = [f"青竹打来电话。集合地点是{gate}门。" for gate in "北南北"] + ["集合地点登记表放在桌上。"] * noise
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates(question, indexed, len(lines), 0, {}, limit=limit, semantic=True, perspective=True)
+    direct = [hit for hit in hits if not hit[0].get("semantic_only")]
+    pool = _shortlist(question, direct, False, roleplay=True)
+    notices = [item for item in pool if item["quote"].startswith("集合地点是")]
+    assert [item["quote"] for item in notices] == ["集合地点是北门。", "集合地点是南门。", "集合地点是北门。"]
+    assert all(pool[item["同条上句"] - 1]["quote"] == "青竹打来电话。" for item in notices)
+
+
+@pytest.mark.parametrize("limit", [16, 48])
 @pytest.mark.parametrize("gates", ["北南北", "北北南北", "北南北北", "北北北北"])
 def test_unmarked_reinstatement_survives_deduplication_in_spare_slots(limit, gates):
     from services.character_chat_recall import story_candidates, story_position
