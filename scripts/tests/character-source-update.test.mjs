@@ -1954,7 +1954,7 @@ test('a delayed chat link cannot replace the session selected while it loads', a
   }
 });
 
-test('a saved relationship survives a failed refresh without reviving proposals or failed jobs', async () => {
+for (const revision of [5, 6]) test(`saved relationship at revision ${revision} survives failed refresh without reviving proposals`, async () => {
   const previous = globalThis.window;
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
   const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
@@ -1962,18 +1962,21 @@ test('a saved relationship survives a failed refresh without reviving proposals 
       relationship: { stage: 'familiar', summary: '同学' },
       relationship_proposal: { id: 'p', stage: 'close', summary: '挚友', evidence: [] } } };
   const writes = [];
+  const saved = { ...session, revision, state: { memories: [], relationship: { stage: 'close', summary: '挚友' } } };
+  let offline = true;
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterChats: async () => ({ sessions: [session] }),
     listSharedChatMemories: async () => ({ memories: [] }),
     getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
     getCharacterChat: async () => {
-      if (writes.length) throw new Error('断线');
+      if (writes.length && offline) throw new Error('断线');
+      if (writes.length) return { session: saved, turns: [] };
       return { session, turns: [], enrichment_retryable: true };
     },
     resolveChatRelationshipProposal: async (...args) => {
       writes.push(args);
-      return { ...session, revision: 5, state: { memories: [], relationship: { stage: 'close', summary: '挚友' } } };
+      return saved;
     },
     updateChatRelationship: async (...args) => { writes.push(args); throw new Error('保存失败'); },
   });
@@ -1983,8 +1986,16 @@ test('a saved relationship survives a failed refresh without reviving proposals 
     const input = id => renderer.root.findByProps({ id });
     await change(input('chat-message'), '下一句');
     await click(renderer, '接受建议');
-    assert.match(text(renderer.root), /关系已保存.*断线/);
+    assert.match(text(renderer.root), /关系已保存/);
     assert.doesNotMatch(text(renderer.root), /接受建议|保留原关系|重试后台整理/);
+    if (revision === 6) {
+      assert.equal(button(renderer, '发送').props.disabled, true);
+      offline = false;
+      await click(renderer, '刷新会话');
+      assert.equal(button(renderer, '发送').props.disabled, false);
+    } else {
+      assert.match(text(renderer.root), /断线/);
+    }
     assert.equal(input('relationship-summary').props.value, '挚友');
     assert.equal(input('chat-message').props.value, '下一句');
     await change(input('relationship-summary'), '邻居');
@@ -1992,7 +2003,7 @@ test('a saved relationship survives a failed refresh without reviving proposals 
     await act(async () => form.props.onSubmit({ preventDefault() {} }));
     assert.match(text(renderer.root), /保存失败/);
     assert.equal(input('relationship-summary').props.value, '邻居');
-    assert.deepEqual(writes.map(args => args.slice(0, 4)), [['room', 4, 'p', true], ['room', 5, 'close', '邻居']]);
+    assert.deepEqual(writes.map(args => args.slice(0, 4)), [['room', 4, 'p', true], ['room', revision, 'close', '邻居']]);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;

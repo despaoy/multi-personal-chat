@@ -595,14 +595,16 @@ function ChatWorkspace() {
   async function refreshSettings(saved: CharacterChatSession, label = '关系') {
     if (!snapshot) return;
     const { session } = snapshot;
-    // Only this change committed. Keep the read-only memory conflict metadata from GET.
-    if (saved.id === session.id && saved.revision === session.revision + 1) {
-      applySnapshot({
-        ...snapshot, enrichment_pending: false, enrichment_retryable: false,
-        session: { ...session, revision: saved.revision, state: { ...saved.state, memories: session.state.memories } },
-      });
-      resetRelationshipDraft();
+    // A later revision can include another tab's edits to turns or shared memories.
+    if (saved.id !== session.id || saved.revision !== session.revision + 1) {
+      return refreshAfterChange(session.id, `${label}已保存`);
     }
+    // Only this change committed. Keep the read-only memory conflict metadata from GET.
+    applySnapshot({
+      ...snapshot, enrichment_pending: false, enrichment_retryable: false,
+      session: { ...session, revision: saved.revision, state: { ...saved.state, memories: session.state.memories } },
+    });
+    resetRelationshipDraft();
     try {
       await open(session.id);
       await refreshSessions(characterId);
