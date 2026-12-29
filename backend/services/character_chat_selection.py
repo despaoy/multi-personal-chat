@@ -114,7 +114,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
 
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None,
-                       branch_hypothesis="", scenes=(), openings=None):
+                       branch_hypothesis="", scenes=(), openings=None, mixed_scene=False):
     candidates = []
     if hits or scenes:
         try:
@@ -132,7 +132,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
     return await select_evidence(question, candidates, generate, window, character=character,
-                                 branch_hypothesis=branch_hypothesis, scene=bool(scenes or openings),
+                                 branch_hypothesis=branch_hypothesis, scene=mixed_scene,
                                  openings=openings)
 
 
@@ -325,14 +325,14 @@ def _ordered_spans(text, spans):
             start = offset + len(span)
         return True
 
-    # At most three excerpts, so at most six orders even in a repetitive passage.
+    # At most four excerpts, so at most 24 orders even in a repetitive passage.
     valid = [order for order in permutations(spans) if matches(order)]
     if len(valid) != 1:
         raise ValueError("Missing or ambiguous story timeline")
     return valid[0]
 
 
-def _timeline(records, candidates, openings):
+def _timeline(records, candidates, openings, limit):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -359,7 +359,7 @@ def _timeline(records, candidates, openings):
             raise ValueError("Invalid story excerpt")
         by_source.setdefault(source, []).append(span)
     count = sum(map(len, by_source.values())) + sum(map(len, opening_spans.values()))
-    if not 1 <= count <= MAX_RECOVERED_QUOTES or (not by_source and len(records) == 1):
+    if not 1 <= count <= limit or (not by_source and len(records) == 1):
         raise ValueError("Invalid story timeline")
     selected = []
     for source in sorted(by_source):
@@ -382,14 +382,14 @@ def _timeline(records, candidates, openings):
     return selected
 
 
-def _selected(items, candidates, character, question=None, *, openings=None):
+def _selected(items, candidates, character, question=None, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES):
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if not items:
         return []
     if character:
         if items[0] == "沿革":
-            selected = _timeline(items[1:], candidates, openings)
+            selected = _timeline(items[1:], candidates, openings, timeline_limit)
         else:
             question = question.replace(character, " ") if question else None
             selected = _known_facts(items[0], items[1:], candidates, question, openings)
@@ -405,6 +405,7 @@ def _selected(items, candidates, character, question=None, *, openings=None):
 async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis="",
                           scene=False, openings=None):
     body = {} if character else {"question": question}
+    timeline_limit = MAX_RECOVERED_QUOTES + int(bool(character and scene))
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if scene:
@@ -443,6 +444,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             else:
                 instruction += "开场只帮助判断，不可摘录。"
         instruction += _TIMELINE
+        if scene:
+            instruction += f"仅沿革可为地点多留一段，合计最多{timeline_limit}段，按需摘取。"
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
     if character:
         body["question"] = question
@@ -456,7 +459,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        return _selected(json.loads(result), candidates, character, question, openings=openings)
+        return _selected(json.loads(result), candidates, character, question,
+                         openings=openings, timeline_limit=timeline_limit)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

@@ -636,7 +636,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     hypothesis = {"更早背景": parts[:-len(names)], **dict(zip(names, parts[-len(names):], strict=True))}
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
-                                            branch_hypothesis=hypothesis, openings=review)
+                                            branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene)
                 if mixed_scene and (indexed or review):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.

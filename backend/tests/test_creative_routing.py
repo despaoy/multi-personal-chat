@@ -936,6 +936,28 @@ def test_numbered_unknown_in_ordered_answers_must_match_its_position():
             select(["不明", index])
 
 
+@pytest.mark.asyncio
+async def test_only_mixed_scene_timelines_allow_a_fourth_excerpt():
+    from services.character_chat_selection import StorySelectionError, select_evidence
+
+    lines = [{"quote": text} for text in ("十八张", "交出五张", "到了南岸", "补了两张", "等船")]
+    records = [[i, line["quote"]] for i, line in enumerate(lines, 1)]
+
+    async def review(items, scene=True):
+        async def generate(**kwargs):
+            return json.dumps(items)
+        return await select_evidence("你在哪儿，还有几张票？", lines, generate, 8192, character="夜子", scene=scene)
+
+    timeline = ["沿革", *records[:4]]
+    assert [item["quote"] for item in await review(timeline)] == [line["quote"] for line in lines[:4]]
+    with pytest.raises(StorySelectionError):
+        await review(timeline, scene=False)
+    with pytest.raises(StorySelectionError):
+        await review(["沿革", *records])
+    with pytest.raises(StorySelectionError):
+        await review(["仅结果", *(["亲历", "成立", *record] for record in records[:4])])
+
+
 def test_story_timeline_requires_exact_bounded_records():
     from services.character_chat_selection import _selected
 
