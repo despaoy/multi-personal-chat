@@ -424,9 +424,10 @@ test('event excerpts distinguish two records without relabeling corrected or sha
 test('retry progress stays connected across the previous attempt ending before admission', async () => {
   const original = globalThis.EventSource;
   let stream, renderer;
-  globalThis.EventSource = class extends EventTarget {
-    constructor() { super(); stream = this; }
-    close() { this.closed = true; }
+  globalThis.EventSource = function EventSource() {
+    stream = new EventTarget();
+    stream.close = function close() { this.closed = true; };
+    return stream;
   };
   const { GenerationDraft } = loader({})('src/components/chat/GenerationDraft.tsx');
   const emit = (attempt, status, draft_text) => act(async () => {
@@ -761,6 +762,47 @@ test('chat polls after a transient disconnect and ignores a response after chang
     await act(async () => t.mock.timers.tick(5000));
     assert.deepEqual(requests, ['room', 'room']);
     assert.deepEqual(applied, []);
+  } finally {
+    if (renderer) await unmount(renderer);
+  }
+});
+
+test('cast knowledge follows the saved card, never a matching name or edited draft', async () => {
+  const { CreativeSettings } = loader()('src/components/chat/CreativeSettings.tsx');
+  const card = { id: 'a', kind: 'character', title: '青竹', content: '司书', enabled: true, locked: false, track_knowledge: true };
+  const saved = { mode: 'roleplay', temperature: 0.85, sources: 'off', settings: [card] };
+  const knowledge = [
+    { setting_id: 'a', turn_id: 'first', role: 'assistant', method: '目睹', quote: '她见过蓝图。' },
+    { setting_id: 'b', turn_id: 'other', role: 'user', method: '转述', quote: '只在另一张卡。' },
+  ];
+  let renderer, draft, source;
+  const view = (item = card) => React.createElement(CreativeSettings, {
+    saved, knowledge, value: { ...saved, settings: [item] }, disabled: false,
+    onSource: id => { source = id; }, onChange: config => { draft = config.settings[0]; },
+  });
+  const tracking = () => renderer.root.findAllByType('label').find(l => text(l).includes('参与人物记忆')).findByType('input');
+  try {
+    await act(async () => { renderer = create(view()); });
+    assert.match(text(renderer.root), /目睹.*她见过蓝图/);
+    assert.doesNotMatch(text(renderer.root), /只在另一张卡/);
+    await click(renderer, '查看原文');
+    assert.equal(source, 'first');
+    await act(async () => tracking().props.onChange({ target: { checked: false } }));
+    assert.ok(!('track_knowledge' in draft));
+    await act(async () => renderer.update(view(draft)));
+    assert.doesNotMatch(text(renderer.root), /她见过蓝图/);
+    await act(async () => tracking().props.onChange({ target: { checked: true } }));
+    assert.deepEqual(draft, card);
+    await act(async () => renderer.update(view(draft)));
+    await change(renderer.root.findByProps({ value: 'character' }), 'world');
+    assert.ok(!('track_knowledge' in draft));
+    for (const patch of [{ id: 'b' }, { title: '小满' }, { content: '船长' }, { enabled: false }]) {
+      await act(async () => renderer.update(view({ ...card, ...patch })));
+      assert.doesNotMatch(text(renderer.root), /查看原文|她见过蓝图|只在另一张卡/);
+    }
+    assert.equal(tracking().props.disabled, true);
+    await act(async () => renderer.update(view({ ...card, locked: true })));
+    assert.equal(tracking().props.disabled, true);
   } finally {
     if (renderer) await unmount(renderer);
   }

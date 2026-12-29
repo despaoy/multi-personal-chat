@@ -29,6 +29,8 @@ CONFIG = dict(mode="novel", sources="off", temperature=0, settings=[WORLD])
     {"settings": [{**WORLD, "title": " "}]},
     {"settings": [{**WORLD, "id": str(i)} for i in range(31)]},
     {"settings": [{**WORLD, "instruction": "未知字段"}]},
+    {"settings": [{**WORLD, "track_knowledge": True}]},
+    {"settings": [{**WORLD, "kind": "character", "track_knowledge": 1}]},
     {"temperature": 1.51},
     {"temperature": True},
 ])
@@ -116,6 +118,48 @@ def test_creative_settings_require_session_owner_and_current_revision(creative_a
     assert client.put(url, json={**update, "revision": rev + 1}).status_code == 404
     client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "1", "auth_type": "api_key"}
     assert client.put(url, json=update).status_code == 403
+
+
+def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_api):
+    from db.character_chat_history import fingerprint
+    from services.character_chat_summary import cast_knowledge, knowledge_hints
+
+    client, repo, character = creative_api
+    card = dict(id="guide", kind="character", title="引路人", content="守塔人", enabled=True,
+                locked=False, track_knowledge=True)
+    config = {**CONFIG, "settings": [card]}
+    root = "/api/character-chats"
+    body = dict(character_id=character["id"], title="灯塔", request_id="first", creative=config)
+    session = client.post(root, json=body).json()
+    sid = session["id"]
+    assert client.post(root, json=body).json()["id"] == sid
+    quote = "引路人看到红灯亮了。"
+    first = repo.commit_turn(session, "one", quote, "旅人仍在山下。", "test")
+    session = repo.get("1", sid)
+    marker = dict(cast_id=session["state"]["cast_ids"]["guide"], turn_id=first["id"],
+                  method="目睹", role="user", start=0, end=len(quote))
+    segment = dict(summary="山顶亮了灯。", evidence=[], source_session_id=sid, knowledge=[marker],
+                   sources=[dict(turn_id=first["id"], fingerprint=fingerprint(first))])
+    last = repo.commit_turn(session, "two", "山风吹过。", "嗯。", "test",
+                            state={**session["state"], "summaries": [segment]})
+    url = f"{root}/{sid}"
+    expected = [dict(setting_id="guide", turn_id=first["id"], role="user", method="目睹", quote=quote)]
+    for params in ({}, dict(include_turn_states=False, after_turn=last["id"])):
+        assert client.get(url, params=params).json()["session"]["state"]["cast_knowledge"] == expected
+    current, turns = repo.snapshot("1", sid)
+    assert "cast_knowledge" not in current["state"]
+    assert not knowledge_hints([segment], [(first, True, False, 0)], character["id"], current["character_revision"])
+    assert not cast_knowledge(current, [{**turns[0], "reply": "修正。"}])
+    assert not cast_knowledge(current, [{**turns[0], "input_kind": "author"}])
+    child = repo.create("1", character["id"], "分支", source_session_id=sid,
+                        source_revision=current["revision"], source_turn_id=last["id"])
+    assert client.get(f"{root}/{child['id']}").json()["session"]["state"]["cast_knowledge"] == expected
+    child["character_revision"] += 1
+    assert not cast_knowledge(child, [])
+    repo.update_creative("1", sid, current["revision"], {**config, "settings": [{**card, "title": "船长"}]})
+    assert client.get(url).json()["session"]["state"]["cast_knowledge"] == []
+    client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
+    assert client.get(url).status_code == 404
 
 
 def test_revise_and_restore_latest_reply_with_lost_receipt(creative_api):

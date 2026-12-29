@@ -980,6 +980,7 @@ function ChatWorkspace() {
             });
           }}>
             <CreativeSettings saved={session.state.creative} value={creativeDraft?.config ?? session.state.creative}
+              knowledge={staleSettings ? undefined : session.state.cast_knowledge} onSource={focusTurn}
               disabled={working || replyDraft !== undefined || generating}
               onChange={config => setCreativeDraft(JSON.stringify(config) === JSON.stringify(session.state.creative)
                 ? undefined : { revision: creativeDraft?.revision ?? session.revision, config })} />

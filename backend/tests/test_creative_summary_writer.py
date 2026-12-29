@@ -157,6 +157,66 @@ async def test_creative_worker_only_writes_a_current_authorized_summary(branch, 
     assert saved["memories"] == [] and saved["relationship"] == session["state"]["relationship"]
 
 
+def _cast_session(branch, mode):
+    _, session = branch
+    cards = [dict(id=f"card-{i}", kind="character", title=name, content="不应发送的人物设定",
+                  enabled=i != 1, track_knowledge=i != 2)
+             for i, name in enumerate(("白鹭", "青岚", "小雨", "小雨", "司书", "小满"))]
+    session["state"]["creative"].update(mode=mode, settings=cards)
+    session["state"]["cast_ids"] = {card["id"]: f"internal-{i}" for i, card in enumerate(cards)}
+    turn = dict(id="one", session_id=session["id"], message="继续。", reply="白鹭和司书看到小满推开北门。")
+    return session, turn, dict(turn_id="one", role="assistant", quote=turn["reply"], method="目睹")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["roleplay", "story", "novel"])
+async def test_one_summary_separates_cast_and_character_evidence(branch, mode):
+    session, turn, marker = _cast_session(branch, mode)
+    witnesses = [dict(marker, cast_index=1), dict(marker, cast_index=2, method="亲历")]
+    if mode == "roleplay":
+        witnesses.append(dict(marker, cast_index=0))
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=witnesses * 2)
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    writer.complete.assert_awaited_once()
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    assert payload["cast"] == ["白鹭", "小满"]
+    assert ("character" in payload) == (mode == "roleplay")
+    assert all(key not in str(payload) for key in ("internal-", "card-", "不应发送的人物设定"))
+    source = dict(turn_id="one", role="assistant", start=0, end=len(turn["reply"]))
+    expected = [dict(source, cast_id="internal-0", method="目睹"), dict(source, cast_id="internal-5", method="亲历")]
+    if mode == "roleplay":
+        expected.append(dict(source, character_id=session["character_id"], method="目睹"))
+    assert state["summaries"][0]["knowledge"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [{}, {"cast_index": 0}, {"cast_index": 3}, {"cast_index": True},
+                                    {"cast_index": None}, {"cast_id": "internal-0"}, {"cast_index": 1, "quote": "北门"}])
+async def test_cast_requires_an_available_actor_and_verified_source(branch, fields):
+    session, turn, marker = _cast_session(branch, "novel")
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[{**marker, **fields}])
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+
+
+@pytest.mark.asyncio
+async def test_cast_and_role_share_one_budget_and_network_policy(branch):
+    session, turn, marker = _cast_session(branch, "roleplay")
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[dict(marker, cast_index=0)] + [dict(marker, cast_index=1)] * 6)
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[marker])
+    state = await enrich_summary(session, [turn], "ambiguous", config=CONFIG, completion=writer)
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+    session["network_policy"] = "local_only"
+    state = await enrich_summary(session, [turn], "local", config=CONFIG, completion=writer)
+    assert state["summary_policy_reason"] == "local_only"
+    assert writer.complete.await_count == 2
+
+
 @pytest.mark.asyncio
 async def test_roleplay_does_not_backfill_unmarked_summaries(branch):
     _, session = branch

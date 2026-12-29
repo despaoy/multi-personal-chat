@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { CreativeConfig } from '@/lib/api-contracts';
+import type { CharacterChatSession, CreativeConfig } from '@/lib/api-contracts';
 import { createClientId } from '@/lib/client-id';
 
 type Setting = CreativeConfig['settings'][number];
@@ -11,11 +11,13 @@ const kinds: Record<Setting['kind'], string> = {
 const limit = 30;
 const selectClass = 'h-9 w-full rounded-md border bg-background px-2 disabled:opacity-50';
 
-export function CreativeSettings({ value, onChange, disabled, saved }: {
+export function CreativeSettings({ value, onChange, disabled, saved, knowledge, onSource }: {
   value: CreativeConfig;
   onChange: (value: CreativeConfig) => void;
   disabled: boolean;
   saved?: CreativeConfig;
+  knowledge?: CharacterChatSession['state']['cast_knowledge'];
+  onSource?: (turnId: string) => void;
 }) {
   const { settings } = value;
   function update(patch: Partial<CreativeConfig>) {
@@ -55,8 +57,14 @@ export function CreativeSettings({ value, onChange, disabled, saved }: {
       const original = saved?.settings.find(s => s.id === item.id);
       const unlocking = original?.locked && !item.locked;
       const readOnly = disabled || item.locked || !!unlocking;
+      const clues = item.kind === 'character' && item.enabled && item.track_knowledge
+        && original?.kind === 'character' && original.enabled && original.track_knowledge
+        && original.title === item.title && original.content === item.content
+        ? knowledge?.filter(clue => clue.setting_id === item.id) : undefined;
       function edit(patch: Partial<Setting>) {
-        update({ settings: settings.map(s => s.id === item.id ? { ...s, ...patch } : s) });
+        const next = { ...item, ...patch };
+        if (next.kind !== 'character' || !next.track_knowledge) delete next.track_knowledge;
+        update({ settings: settings.map(s => s.id === item.id ? next : s) });
       }
       function remove() {
         if (window.confirm(`删除设定「${item.title.trim() || '未命名'}」？`)) {
@@ -84,6 +92,26 @@ export function CreativeSettings({ value, onChange, disabled, saved }: {
             className="w-full rounded-md border bg-background p-2 disabled:opacity-50"
             onChange={e => edit({ content: e.target.value })} />
         </label>
+        {item.kind === 'character' && <div className="space-y-1">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" disabled={readOnly || !item.enabled} checked={!!item.track_knowledge}
+              onChange={e => edit({ track_knowledge: e.target.checked })} />
+            参与人物记忆
+          </label>
+          <p className="text-xs text-muted-foreground">用人物名作标题。开启后，后续剧情摘要会为作者标记知情线索，同名难辨时跳过。线索不会自动共享给当前角色。</p>
+          {!!clues?.length && <details className="mt-2 rounded-md bg-muted p-3">
+            <summary className="cursor-pointer">知情线索 · {clues.length} 条（仅作者可见）</summary>
+            <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto">
+              {clues.map((clue, index) => <li key={index} className="border-l-2 pl-3">
+                <span className="text-xs text-muted-foreground">{clue.method} · {clue.role === 'user' ? '剧情输入' : '剧情回复'}</span>
+                {onSource && <Button type="button" variant="link" size="sm" onClick={() => onSource(clue.turn_id)}>查看原文</Button>}
+                <blockquote className="whitespace-pre-wrap break-words">{clue.quote}</blockquote>
+              </li>)}
+            </ul>
+          </details>}
+        </div>}
+        {(original?.track_knowledge || item.track_knowledge) &&
+          <p className="text-xs text-muted-foreground">修改类型、标题或正文，停用人物卡或关闭人物记忆，保存后会重置该卡的线索。</p>}
         <div className="flex flex-wrap items-center gap-2">
           <label className="mr-auto flex items-center gap-2">
             <input type="checkbox" disabled={readOnly} checked={item.enabled} onChange={e => edit({ enabled: e.target.checked })} />

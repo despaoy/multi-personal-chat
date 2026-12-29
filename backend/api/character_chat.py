@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from api.character_library import account, call
 from app.runtime import get_runtime_container
@@ -41,7 +41,7 @@ from services.character_chat_policy import LocalOnlyPolicyError, creative_summar
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_scene import SceneRecallError
 from services.character_chat_selection import StorySelectionError
-from services.character_chat_summary import creative_summary_segment
+from services.character_chat_summary import cast_knowledge, creative_summary_segment
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
 from services.character_web_push import WebPushConfig
@@ -58,6 +58,15 @@ class CreativeSetting(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     locked: bool
     enabled: bool
+    track_knowledge: bool = False
+
+    @model_serializer(mode="wrap")
+    def as_setting(self, serialize):
+        # Preserve the stored shape of locked cards and older creation receipts.
+        data = serialize(self)
+        if not self.track_knowledge:
+            data.pop("track_knowledge", None)
+        return data
 
 
 class CreativeConfig(BaseModel):
@@ -69,6 +78,8 @@ class CreativeConfig(BaseModel):
 
     @model_validator(mode="after")
     def unique_settings(self):
+        if any(item.track_knowledge and item.kind != "character" for item in self.settings):
+            raise ValueError("只有人物卡可以参与人物记忆")
         if len({item.id for item in self.settings}) != len(self.settings):
             raise ValueError("创作设定 ID 不能重复")
         return self
@@ -348,7 +359,15 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
     if "creative" in session["state"]:
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
-        result["creative_summary"] = _summary_options(app, repo, session, None if cursor else turns)
+        local = None if cursor else turns
+        if session["state"].get("cast_ids") and any(
+            marker.get("cast_id") for segment in session["state"].get("summaries", [])
+            for marker in (segment.get("knowledge") or ()) if isinstance(marker, dict)
+        ):
+            if local is None:
+                local = repo.local_story_turns(owner, session_id)
+            session["state"]["cast_knowledge"] = cast_knowledge(session, local)
+        result["creative_summary"] = _summary_options(app, repo, session, local)
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
     if cursor and turns and turns[0]["id"] == cursor:

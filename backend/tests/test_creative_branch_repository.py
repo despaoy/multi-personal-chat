@@ -14,6 +14,7 @@ from services.character_chat import CharacterChatService, CreativeInputError
 
 WORLD = dict(id="world", kind="world", title="海岛", content="只有夜晚", locked=True, enabled=True)
 CREATIVE = dict(mode="story", sources="explicit", temperature=0.8, settings=[WORLD])
+CAST = dict(id="a", kind="character", title="小满", content="木匠", enabled=True, locked=False, track_knowledge=True)
 
 
 @pytest.fixture
@@ -146,6 +147,64 @@ def test_creative_fork_keeps_dialogue_without_replaying_private_checkpoints(chat
     assert repo.retract("owner", story["id"], scene["id"], updated["revision"])["state"] == story["state"]
     assert repo.get("owner", sid) == source
     assert fork(source, first)["state"]["memories"] == source["state"]["memories"]
+
+
+def test_cast_identity_belongs_to_one_continuously_tracked_card(chat):
+    repo, character = chat
+    other = dict(CAST, id="b")
+    config = dict(CREATIVE, settings=[WORLD, CAST, other])
+    session = repo.create("owner", character, "开场", creative=config, request_id="new")
+    ids = session["state"]["cast_ids"]
+    assert set(ids) == {"a", "b"} and ids["a"] != ids["b"]
+    assert repo.create("owner", character, "开场", creative=config, request_id="new")["state"]["cast_ids"] == ids
+
+    def save(*settings):
+        nonlocal session
+        session = repo.update_creative("owner", session["id"], session["revision"],
+                                       dict(config, settings=[WORLD, *settings]))
+        return session["state"].get("cast_ids", {})
+
+    assert save(other, dict(CAST, locked=True)) == ids
+    assert save(CAST, other) == ids
+    for changes in ({"title": "小月"}, {"content": "船长"}, {"enabled": False}, {"track_knowledge": False}):
+        updated = save(dict(CAST, **changes), other)
+        assert updated["b"] == ids["b"] and updated.get("a") != ids["a"]
+        restored = save(CAST, other)
+        assert restored["a"] not in (ids["a"], updated.get("a"))
+        ids = restored
+    assert not save() and "cast_ids" not in session["state"]
+    assert save(CAST)["a"] != ids["a"]
+
+
+def test_cast_identity_follows_the_fork_point_and_survives_reply_rewind(chat):
+    repo, character = chat
+    config = dict(CREATIVE, settings=[CAST])
+    session = repo.create("owner", character, "开场", creative=config)
+    sid = session["id"]
+    original = session["state"]["cast_ids"]
+    first = repo.commit_turn(session, "one", "开场", "好", "test")
+    second = repo.commit_turn(repo.get("owner", sid), "two", "继续", "好", "test")
+    edited = dict(config, settings=[dict(CAST, content="琴师")])
+    updated = repo.update_creative("owner", sid, repo.current_revision("owner", sid), edited)
+    current = updated["state"]["cast_ids"]
+    assert current != original
+
+    def fork(turn):
+        return repo.create("owner", character, "子分支", source_session_id=sid,
+                           source_revision=updated["revision"], source_turn_id=turn["id"])
+
+    child = fork(first)
+    assert child["state"]["cast_ids"] == original
+    assert fork(second)["state"]["cast_ids"] == current
+    assert repo.before_turn("owner", sid, second["id"])[2]["cast_ids"] == current
+    rewound = repo.retract("owner", sid, second["id"], updated["revision"])
+    assert rewound["state"]["cast_ids"] == current
+    changed = repo.update_creative("owner", child["id"], child["revision"], edited)
+    assert changed["state"]["cast_ids"] not in (original, current)
+    disabled = repo.update_creative("owner", sid, rewound["revision"], CREATIVE)
+    empty = repo.retract("owner", sid, first["id"], disabled["revision"])
+    assert "cast_ids" not in empty["state"]
+    assert "cast_ids" not in empty["baseline"]["state"]
 
 
 def test_locked_setting_requires_explicit_unlock_and_current_revision(chat):

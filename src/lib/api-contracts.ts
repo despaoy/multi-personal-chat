@@ -230,6 +230,7 @@ export interface CreativeConfig {
     content: string;
     locked: boolean;
     enabled: boolean;
+    track_knowledge?: boolean;
   }>;
 }
 
@@ -247,6 +248,13 @@ export interface CharacterChatSession extends CharacterChatSummary {
   }> };
   state: {
     creative?: CreativeConfig;
+    cast_knowledge?: Array<{
+      setting_id: string;
+      turn_id: string;
+      role: 'user' | 'assistant';
+      method: '亲历' | '目睹' | '转述';
+      quote: string;
+    }>;
     relationship: CharacterChatRelationship;
     relationship_proposal?: CharacterChatRelationship & { id: string; summary: string; evidence: CharacterChatRelationshipEvidence };
     memories: CharacterChatMemory[];

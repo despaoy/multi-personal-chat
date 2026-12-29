@@ -68,6 +68,28 @@ def initial_state():
     return {"relationship": {"stage": "stranger", "summary": ""}, "memories": []}
 
 
+def _with_creative(state, creative):
+    """Only unchanged, continuously enabled cards retain their server-issued identity."""
+    previous = {card["id"]: card for card in state.get("creative", {}).get("settings", ())}
+    old_ids = state.get("cast_ids", {})
+    cast_ids = {}
+    for card in creative["settings"]:
+        if card["kind"] != "character" or not card["enabled"] or not card.get("track_knowledge"):
+            continue
+        key = card["id"]
+        old = previous.get(key)
+        if old and key in old_ids and old == {**card, "locked": old["locked"]}:
+            cast_ids[key] = old_ids[key]
+        else:
+            cast_ids[key] = uuid.uuid4().hex
+    result = {**state, "creative": creative}
+    if cast_ids:
+        result["cast_ids"] = cast_ids
+    else:
+        result.pop("cast_ids", None)
+    return result
+
+
 def _creative_checkpoint(turn):
     """Keep the selected transcript and recall restrictions, not personal chat state."""
     previous = turn.get("state_after")
@@ -618,9 +640,7 @@ class CharacterChatRepository:
                 raise ValueError("请先继承分叉点的创作设定，再在新分支修改")
         if creative is not None or "creative" in state:
             # Neither the child's settings nor its job status belong to the parent checkpoint.
-            state = state.copy()
-            if creative is not None:
-                state["creative"] = creative
+            state = _with_creative(state, creative) if creative is not None else state.copy()
             finish_pending_processing(state, "skipped")
             baseline["state"] = state
         if hypothesis and mode != "branch":
@@ -1019,10 +1039,14 @@ class CharacterChatRepository:
         state = json.loads(previous[0]["state_after_json"]) if previous else session["baseline"]["state"]
         # Rewind derived story state, not the author's current settings and locks.
         if "creative" in session["state"]:
-            state = {**state, "creative": session["state"]["creative"]}
+            current = session["state"]
+            state = {**state, "creative": current["creative"]}
+            if "cast_ids" in current:
+                state["cast_ids"] = current["cast_ids"]
+            else:
+                state.pop("cast_ids", None)
             # A late job can summarize older prose while anchored to the discarded turn.
             # Preserve only complete segments still backed by the surviving path.
-            current = session["state"]
             if current.get("summaries") != state.get("summaries"):
                 history = self.local_story_turns(session["owner_user_id"], session_id, before=position)
                 state["summaries"] = valid_summaries(current, [*session["baseline"]["history"], *history])
@@ -1069,7 +1093,7 @@ class CharacterChatRepository:
         for item in current["settings"]:
             if item["locked"] and settings.get(item["id"]) not in (item, {**item, "locked": False}):
                 raise ValueError("请先单独解锁设定，再修改或删除")
-        state = {**session["state"], "creative": creative}
+        state = _with_creative(session["state"], creative)
         return self._save_at_latest_turn(session, latest_id, state)
 
     def update_relationship(self, owner, session_id, revision, stage, summary, dimensions=None):
