@@ -7,7 +7,7 @@ import os
 import time
 from contextlib import nullcontext
 from dataclasses import replace
-from functools import lru_cache
+from functools import lru_cache, partial
 from html import escape
 from itertools import chain
 
@@ -240,8 +240,37 @@ _SETTING_LABELS = {
 }
 
 
+def _historical_identity(session, turns, start_states, sources):
+    """Resolve namesakes only for shortlisted lines, without exposing retired card text."""
+    settings = session["character"]["settings"]
+    name = settings["name"].strip().casefold()
+    history = session["baseline"]["history"]
+    local = {}
+    origins = set()
+    for position, role, quote in sources:
+        if name not in quote.casefold():
+            continue
+        if position < len(history):
+            # Inherited snapshots have no parent baseline. Never consult a live parent.
+            if position and history[position - 1]["session_id"] == history[position]["session_id"]:
+                previous = history[position - 1]
+                if previous.get("character_revision") == session["character_revision"] and has_actor_card(
+                    previous.get("state_after", {}).get("creative", {}).get("settings", ()), name
+                ):
+                    return settings["persona"]
+        else:
+            turn = turns[position - len(history)]
+            local[turn["id"]] = turn
+            origins.add((turn["id"], role))
+    if local and start_states:
+        for key, state in start_states(session, local.values()).items():
+            if key in origins and has_actor_card(state.get("creative", {}).get("settings", ()), name):
+                return settings["persona"]
+    return None
+
+
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
-                    input_kind="story", complete_path=False, story_vectors=False):
+                    input_kind="story", complete_path=False, story_vectors=False, story_start_states=None):
     creative = session["state"].get("creative")
     inherited = session["baseline"]["history"]
     settings = session["character"]["settings"]
@@ -262,6 +291,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     opening = parent_opening = ""
     recall_start = _review_recall_start(session, turns) if review_role else 0
+    identity_for = partial(_historical_identity, session, turns, story_start_states) if review_role else None
     if review_role:
         raw = _branch_openings(session, turns, session["hypothesis"], {})
         opening, parent_opening = _review_openings(session, turns, raw, recall_start)
@@ -662,6 +692,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     hypothesis = voice + opening if opening else ""
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
+                                            identity_for=identity_for,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else ())
                 if quotes is None and recall_start and not mixed_scene:
@@ -802,6 +833,7 @@ class CharacterChatService:
             prepare_request, session, turns, message, memories, proactive_messages=outreach,
             story_vectors=read_bool(self.startup_env or {}, "CHARACTER_CHAT_VECTORS_ENABLED", False),
             branch_edits=branch_edits, input_kind=input_kind, complete_path=True,
+            story_start_states=self.repository.story_start_states,
         )
         if not creative and (self.background or self.enrich):
             request = replace(request, memory_write_enabled=memory_write_enabled(session, message))

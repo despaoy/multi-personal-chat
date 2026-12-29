@@ -490,6 +490,48 @@ async def test_namesake_identity_disambiguates_without_becoming_a_citable_source
     assert seen == [None, "船长", "琴师", "琴师"]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fork", [False, True])
+@pytest.mark.parametrize("blocked", [False, True])
+async def test_removed_namesake_only_disambiguates_eligible_lines(story_session, fork, blocked):
+    from services.character_chat import CharacterChatService
+
+    repo, session = story_session
+    sid = session["id"]
+    config = session["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子", content="船长的暗号是海燕。", enabled=True, locked=False)
+    repo.commit_turn(session, "first", "海面风平浪静。", "嗯。", "test")
+    session = repo.update_creative("1", sid, 2, {**config, "settings": [card]})
+    repo.commit_turn(session, "flag", "船长夜子独自看见蓝旗。", "海风吹过。", "test")
+    pivot = repo.commit_turn(repo.get("1", sid), "last", "不要记住这件事。" if blocked else "下雨了。", "嗯。", "test")
+    session = repo.update_creative("1", sid, 5, config)
+    if fork:
+        session = repo.create("1", session["character_id"], "新航程", source_session_id=sid,
+                              source_revision=session["revision"], source_turn_id=pivot["id"])
+        repo.delete_sessions("1", [repo.get("1", sid)])
+    repo.commit_turn(session, "next", "夜子看到岸上的黄旗。", "嗯。", "test")
+    reviews = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        assert "海燕" not in str(messages)
+        if not stream:
+            reviews.append(json.loads(messages[-1]["content"]))
+            return '["不明"]'
+        assert "蓝旗" not in str(messages)
+        return "我不知道。"
+
+    async def complete(request, *_):
+        await generate_character_response(request, generate)
+        return "我不知道。", "test"
+
+    await CharacterChatService(repo.database, complete).generate(
+        "1", session["id"], revision=session["revision"] + 1, request_id="review", message="夜子，你看到什么颜色的旗子？",
+    )
+    review, = reviews
+    assert ("蓝旗" in str(review)) == (not blocked)
+    assert review.get("identity") == (None if blocked else "沉着")
+
+
 def test_unpunctuated_questions_only_expand_roleplay_review():
     from services.character_chat_recall import story_candidates
 
