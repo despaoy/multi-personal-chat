@@ -1194,6 +1194,35 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+@pytest.mark.parametrize("position", [7, 88])
+def test_saturated_lexical_pool_still_scores_marked_paraphrases(position):
+    from services.character_chat_recall import story_candidates
+
+    lines = ["柳树开花了。"] * 90
+    lines[1] = "我收到通知，明天排练时间是上午八点。"
+    lines[position] = "导演刚刚发短信给我，明日彩排改到傍晚六时。"
+    for i in range(55):
+        lines[87 - i] = f"第{i}份排练笔记的封面是蓝色的。"
+    indexed = [(dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", lines[i]) for i in (1, position)}
+
+    def pool(markers, limit=48):
+        return story_candidates("明天排练时间是几点？", indexed, len(lines), 0, {}, limit=limit,
+                                semantic=True, perspective=True, hints=markers)
+
+    direct = pool({(1, "user", lines[1])})
+    hits = pool(hints)
+    assert len(hits) == len(direct) == 48
+    assert hits[:-1] == direct[:-1] and lines[1] in str(hits[:16])
+    assert hits[-1][0].get("semantic_only") and hits[-1][1]["quote"] == lines[position]
+    assert pool(hints, 16) == pool((), 16)
+    assert lines[position] not in str(direct)
+    turn, _, folded, pos = indexed[position]
+    indexed[position] = turn, False, folded, pos
+    assert lines[position] not in str(pool(hints))
+
+
 def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
     from services.character_chat_recall import story_candidates
 
