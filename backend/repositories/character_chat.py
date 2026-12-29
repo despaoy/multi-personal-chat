@@ -180,17 +180,35 @@ class CharacterChatRepository:
         return self._active_turns(owner, session_id)
 
     def story_start_states(self, session, segment):
-        """Settings can be edited after a turn. Read the checkpoint immediately before it."""
+        """A changed input starts with the replaced turn's settings. Reply edits keep the input's origin."""
         params = {f"t{i}": turn["id"] for i, turn in enumerate(segment)}
         if not params:
             return {}
         ids = ",".join(f":{key}" for key in params)
         rows = self.database.execute_sql(
-            "SELECT t.id,(SELECT p.state_after_json FROM character_chat_turns p "
-            "WHERE p.session_id=t.session_id AND p.active=1 AND p.position<t.position "
-            "ORDER BY p.position DESC LIMIT 1) AS prior FROM character_chat_turns t "
-            "JOIN character_chat_sessions s ON s.id=t.session_id "
-            f"WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 AND t.id IN ({ids})",
+            f"""
+            SELECT c.id, CASE WHEN c.changed THEN (
+                SELECT p.state_after_json FROM character_chat_turns p
+                WHERE p.session_id=:session AND p.position=c.pos AND p.active=0
+            ) ELSE (
+                SELECT p.state_after_json FROM character_chat_turns p
+                WHERE p.session_id=:session AND p.active=1 AND p.position<c.pos
+                ORDER BY p.position DESC LIMIT 1
+            ) END AS prior FROM (
+                WITH RECURSIVE chain(id, pos, previous, message, kind, changed) AS (
+                    SELECT t.id, t.position, t.replaces_turn_id, t.message, t.input_kind, FALSE
+                    FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id
+                    WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 AND t.id IN ({ids})
+                    UNION ALL
+                    SELECT c.id, p.position, p.replaces_turn_id, c.message, c.kind,
+                           p.message<>c.message OR p.input_kind<>c.kind
+                    FROM chain c JOIN character_chat_turns p ON p.id=c.previous
+                    WHERE c.previous IS NOT NULL AND NOT c.changed
+                      AND p.session_id=:session AND p.active=0 AND p.position<c.pos
+                )
+                SELECT id, pos, changed FROM chain WHERE changed OR previous IS NULL
+            ) c
+            """,
             {**params, "owner": session["owner_user_id"], "session": session["id"]},
         )
         return {row["id"]: json.loads(row["prior"]) if row["prior"] else session["baseline"]["state"]
