@@ -375,12 +375,16 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             if (method != "转述" or len(i) != 2
                     or any(type(n) is not int or not 1 <= n <= len(candidates) for n in i)):
                 raise ValueError("Invalid relay sources")
-            if len(excerpt) == 3:
-                expected, i = tuple(i), max(i)
-            elif (original and results_only and len(excerpt) == 1 and i[0] in _report_parts(original)
-                  and i[0] in candidates[i[1] - 1].get("同轮输入", ())):
+            notice, reaction = i
+            if (original and results_only and notice in candidates[reaction - 1].get("同轮输入", ())
+                    and notice in _report_parts(original) and len(excerpt) in (1, 3)
+                    and all(isinstance(word, str) and word in candidates[notice - 1]["quote"] for word in excerpt)):
                 # The reaction confirms receipt. Only the audible notice supplies the answer.
-                i = i[0]
+                i = notice
+                if len(excerpt) == 3:
+                    expected = (notice, notice)
+            elif len(excerpt) == 3:
+                expected, i = tuple(i), max(i)
             else:
                 raise ValueError("Invalid report reaction")
         if status not in ("成立", "否定", "不明"):
