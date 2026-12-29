@@ -1564,7 +1564,22 @@ def test_marking_both_disclosures_keeps_original_and_correction(question, first)
     assert {lines[1], lines[7]} <= {item["quote"] for _, item in hits}
 
 
-def test_marked_notice_does_not_displace_a_later_unmarked_correction():
+def test_numbered_lines_cannot_hide_a_linked_correction_from_the_reader():
+    from services.character_chat_recall import story_candidates
+
+    old = "班长在学校碰见夜子，告诉她合唱团周五集合。"
+    new = "老师叫住夜子，通知合唱团改成周六集合。"
+    lines = [old, "夜子经过合唱团大厅。", *(f"夜子，合唱团排练指南第{i}章讲的是发声。" for i in range(25)), new]
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    hits = story_candidates("夜子，合唱团哪天排练？", path, len(path), 0, {}, limit=16,
+                            semantic=True, perspective=True, hints={(0, "user", old)})
+    assert len(hits) == 16
+    assert {old, new} <= {item["quote"] for _, item in hits}
+
+
+@pytest.mark.parametrize("distractor", [False, True])
+def test_marked_notice_does_not_displace_a_later_unmarked_correction(distractor):
     from services.character_chat_recall import story_candidates
     from services.character_chat_scene import scene_hits
     from services.character_chat_selection import _shortlist
@@ -1575,6 +1590,9 @@ def test_marked_notice_does_not_displace_a_later_unmarked_correction():
     lines = [old, "夜子捧着明天开船仪式的海报。", "夜子核对了明天的轮渡仓单。", "夜子，轮渡明天不卖汽水。",
              "夜子把轮渡开船指南还给了船员。", "明天的轮渡开船时有鸣笛。", "夜子，轮渡几点到达还不清楚。",
              "夜子经过轮渡大厅。", "夜子，明天几点起床。", new]
+    if distractor:
+        lines.extend(f"夜子看见轮渡编号{i}。" for i in range(5))
+        lines.append("轮渡公司的售票员在码头碰见另一位夜子，她问了一下另一条航线的情况。")
     lines.extend(f"夜子走进{place}。" for place in ("码头", "大堂", "茶馆", "书店", "花园", "餐厅", "邮局", "画室"))
     path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
             for i, line in enumerate(lines)]

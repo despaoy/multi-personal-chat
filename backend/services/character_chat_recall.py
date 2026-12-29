@@ -512,16 +512,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     ranked.insert(direct - 1, partner)
                 break
 
-    if diversify and not mixed_scene and len(ranked) > fact_budget:
-        # Numbered repetitions can fill the entire embedding batch before a correction is scored.
+    def distinct_patterns(size):
         representatives = {}
         for i in ranked:
             location, item = rows[i][:2]
             pattern = (location["session_id"], item.get("阶段"), item["role"], re.sub(r"\d+", "#", item["quote"]))
             representatives.setdefault(pattern, i)
-            if len(representatives) == limit:
+            if len(representatives) == size:
                 break
-        ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *representatives.values(), *ranked]))
+        return list(representatives.values())
+
+    if diversify and not mixed_scene and len(ranked) > fact_budget:
+        # Numbered repetitions can fill the entire embedding batch before a correction is scored.
+        ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *distinct_patterns(limit), *ranked]))
 
     # Keep independently matching disclosures together. An early hit must not hide a later correction.
     disclosures = []
@@ -545,11 +548,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             # A marked notice can displace its unmarked correction. Keep a later
             # account linked by wording beyond the question, within the same stage.
             related = []
+            # When repeated numbers crowd out a different account, check the
+            # remaining patterns without replacing an existing in-pool match.
+            pool = ranked[:STORY_READER_LIMIT]
+            options = list(dict.fromkeys([*pool, *distinct_patterns(STORY_READER_LIMIT)]))
             for i in disclosures:
                 origin, notice = rows[i][:2]
                 wording = grams(notice["quote"])
                 alternatives = []
-                for j in ranked[prefix:STORY_READER_LIMIT]:
+                for j in options[prefix:]:
                     loc, item = rows[j][:2]
                     if loc["session_id"] != origin["session_id"] or item.get("阶段") != notice.get("阶段"):
                         continue
@@ -557,7 +564,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     topic = shared & query
                     if (topic and shared - query and item["quote"] != notice["quote"]
                             and story_position(rows[j]) > story_position(rows[i])):
-                        alternatives.append((len(topic), story_position(rows[j]), j))
+                        alternatives.append((j in pool, len(topic), story_position(rows[j]), j))
                 if alternatives:
                     related.append(max(alternatives)[-1])
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *related, *ranked]))
