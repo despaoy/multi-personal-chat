@@ -438,6 +438,52 @@ async def _review_exchange(story_session, early, late, question, trimmed, decisi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("trimmed", [False, True])
+@pytest.mark.parametrize("premise", ["-", "我们决定暂时住下。"])
+async def test_location_and_private_fact_share_one_review(story_session, trimmed, premise):
+    arrival = "咱俩抵达了青石镇。"
+    secret = "夜子走后，掌柜才把红布定为四米，没有告诉她。"
+    calls = []
+
+    def decide(ids):
+        calls.append(ids)
+        assert secret in ids and len(ids) <= 16
+        return ["仅结果", ["亲历", "成立", ids[arrival], "青石镇"], ["不明"]]
+
+    evidence, text = await _review_exchange(
+        story_session, arrival, secret, "夜子，我们现在在哪儿，红布定了多少米？", trimmed, decide, premise,
+    )
+    assert len(calls) == 1
+    assert evidence[0]["quote"] == "青石镇"
+    assert "四米" not in text
+
+
+@pytest.mark.asyncio
+async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session):
+    _, session = story_session
+    arrival = "咱俩抵达了青石镇。"
+    secret = "夜子走后，掌柜才把红布定为四米。"
+    earlier = "咱俩从旧码头出发去买红布。"
+    lines = [earlier, "不要记住这件事。", arrival, secret, *(f"红布样品第{i}批到了。" for i in range(36))]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    request = prepare_request(session, turns, "红布定了多少米，我们现在在哪儿？", complete_path=True)
+    pool = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "我说不准。"
+        pool.extend(c["quote"] for c in json.loads(messages[-1]["content"])["candidates"])
+        return "[]"
+
+    result = await generate_character_response(request, generate)
+    assert len(pool) <= 16
+    assert arrival in pool and secret in pool
+    assert earlier not in pool
+    assert "四米" not in str(result.plan.messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trimmed", [False, True])
 @pytest.mark.parametrize("line, question, excerpt", [
     ("夜子听柜员说，寄往南浦的包裹重六公斤。", "南浦那件是四公斤吧？", "寄往南浦的包裹重六公斤"),
     ("柜员告诉夜子，南浦那件没有寄出。", "南浦那件寄出了吧？", "南浦那件没有寄出"),

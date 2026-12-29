@@ -31,7 +31,7 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
+def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes=()):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -66,6 +66,12 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
         turn, item = hit
         return turn["position"], item["role"] == "assistant", turn["sequence"]
 
+    if scenes:
+        # Keep the strongest fact matches before adding recent scene evidence.
+        merged = {}
+        for hit in [*hits[:limit // 2], *scenes, *hits[limit // 2:]]:
+            merged.setdefault(chronology(hit), hit)
+        hits = list(merged.values())[:limit]
     if reviewed is not None:
         for loc, item in hits:
             reviewed.add((loc["position"], item["role"], loc["sequence"]))
@@ -73,12 +79,13 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None):
     return [item for _, item in sorted(hits, key=chronology)]
 
 
-async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None, branch_hypothesis=""):
-    if not hits:
+async def select_story(question, hits, generate, window, vectors, *, character=None, reviewed=None,
+                       branch_hypothesis="", scenes=()):
+    if not hits and not scenes:
         return None
     try:
         candidates = await asyncio.to_thread(
-            _shortlist, question, hits, vectors, roleplay=bool(character), reviewed=reviewed,
+            _shortlist, question, hits, vectors, roleplay=bool(character), reviewed=reviewed, scenes=scenes,
         )
     except Exception as exc:
         raise StorySelectionError() from exc
@@ -91,7 +98,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
     return await select_evidence(question, candidates, generate, window, character=character,
-                                 branch_hypothesis=branch_hypothesis)
+                                 branch_hypothesis=branch_hypothesis, scene=bool(scenes))
 
 
 def _relay_origin(candidates, source, span):
@@ -274,10 +281,12 @@ def _selected(items, candidates, character, question=None):
     return [candidates[i - 1] for i in sorted(items)]
 
 
-async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis=""):
+async def select_evidence(question, candidates, generate, window, *, character=None, branch_hypothesis="", scene=False):
     body = {} if character else {"question": question}
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
+        if scene:
+            instruction += "\n当前位置按双方实际抵达、离开和后续变动判断，排除计划、回忆和他人的位置。其余各问分别核对知情范围。"
         body["character"] = character
         if branch_hypothesis:
             body["branch_hypothesis"] = branch_hypothesis
