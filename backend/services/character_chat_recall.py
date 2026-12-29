@@ -592,6 +592,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 break
         ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
+    # Only direct facts can request adjacent context. Never expand a neighbor recursively.
+    anchors = hits[:MAX_RECOVERED_QUOTES]
 
     def following(pair, excluded=None):
         turn, anchor = pair
@@ -630,28 +632,30 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         end = bridge and following(bridge, prompt + " " + head[1]["quote"].casefold())
         if end and head[1].get("阶段") == bridge[1].get("阶段") == end[1].get("阶段"):
             hits = [head, bridge, end] + [pair for pair in hits[1:] if pair not in (bridge, end)]
-    if hits and (mixed_scene or (perspective and len(hits) < fact_budget)):
-        # A speaker can introduce a fact in one sentence and give its value in the next.
-        location, anchor = hits[0]
+    for rank, (location, anchor) in enumerate(anchors):
+        if not (mixed_scene and rank == 0) and (not perspective or len(hits) >= fact_budget):
+            break
+        if rank and not location["sequence"]:
+            continue
         turn = omitted[location["position"]]
         role = anchor["role"]
         text = turn["message" if role == "user" else "reply"]
-        # The opening of a correction may itself already be among the matches.
         matched = {loc["sequence"] for loc, item in hits[:fact_budget]
                    if loc["position"] == location["position"] and item["role"] == role}
-        sequence = location["sequence"] + 1
-        while sequence in matched:
-            sequence += 1
-        # A delivery sentence can precede the matching fact. Keep it tied to
-        # this occurrence even when an identical introduction appears later.
-        previous = location["sequence"] - 1
-        lines = list(islice(quote_lines(text, dialogue=True), sequence + 1))
-        for index in (sequence, previous):
-            if index == previous and (not perspective or len(hits) >= fact_budget or index in matched):
+        sequence = location["sequence"]
+        indexes = []
+        if rank == 0:
+            # Preserve the continuation of the strongest matching passage.
+            following_index = sequence + 1
+            while following_index in matched:
+                following_index += 1
+            indexes.append(following_index)
+        if perspective and sequence and sequence - 1 not in matched:
+            indexes.append(sequence - 1)
+        for index in indexes:
+            if index < sequence and len(hits) >= fact_budget:
                 continue
-            if not 0 <= index < len(lines):
-                continue
-            line = lines[index]
+            line = next(islice(quote_lines(text, dialogue=True), index, None), "")
             if 3 <= len(line) <= STORY_QUOTE_CHARS and not line.endswith(("?", "？")):
                 pair = ({**location, "sequence": index}, _quote(turn, role, line, dates))
                 hits = hits[:direct] + [pair] + [hit for hit in hits[direct:] if hit != pair]

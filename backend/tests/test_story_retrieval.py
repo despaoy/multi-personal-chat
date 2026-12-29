@@ -1467,6 +1467,29 @@ async def test_relay_keeps_the_introduction_of_the_matching_utterance(story_sess
     await generate_character_response(request, generate)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_turn", [True, False])
+async def test_compound_question_keeps_sender_for_a_lower_ranked_fact(story_session, same_turn):
+    _, session = story_session
+    intro = "阿棠当面跟夜子说。"
+    first, second = "独奏改到礼堂。", "夏枝打电话通知夜子签售推迟两天。"
+    lines = [intro + first + second] if same_turn else [intro + first, second]
+    lines.extend(f"墙上挂着第{i}张海报。" for i in range(24))
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。") for i, line in enumerate(lines)]
+    request = prepare_request(session, turns, "独奏改到礼堂、签售推迟两天，分别是谁告诉你的？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert all(name in str(messages) for name in ("阿棠", "夏枝"))
+            return "阿棠说的独奏，夏枝说的签售。"
+        pool = json.loads(messages[-1]["content"])["candidates"]
+        assert [p["quote"] for p in pool] == [intro, first, second]
+        return json.dumps(["含来源", ["转述", "成立", [2, 1], "独奏改到礼堂", "阿棠", "当面"],
+                           ["转述", "成立", [3, 3], "签售推迟两天", "夏枝", "电话"]])
+
+    await generate_character_response(request, generate)
+
+
 def test_dense_hints_share_embedding_slots_with_unmarked_history():
     from services.character_chat_recall import story_candidates
 
