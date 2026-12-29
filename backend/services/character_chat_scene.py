@@ -43,11 +43,22 @@ _CURRENT_LOCATION = re.compile(
 )
 _LANDMARK = re.compile(r"(?:[你我]身?)?(?:附近|旁边|周围)有什么(?:地标|好认的|显眼的)")
 _STILL_AT = re.compile(rf"(?:[你我]|{_GROUP})(?:是不是)?还在(.+)")
+_FIND_PERSON = re.compile(
+    r"(?:找|接|见)(?:到|着)?(?:现在的)?你(?:们|俩)?(?=$|最方便|的地点|[呢呀啊])"
+    r"|[跟和]你(?:碰|会|汇)|到你(?:跟前|手上)"
+)
+_POSITION_REQUEST = re.compile(r"(?:发|给|报)我?个?(?:你(?:现在)?的|具体)(?:位置|定位)")
+_VENUE_POINT = r"哪[间家层]|哪一层|哪个(?:出口|路口|房间|包间)"
+_DIRECTIONS = re.compile(rf"哪[儿里边]|[往去到在]哪|{_VENUE_POINT}|怎么走|地点")
+_VENUE_QUESTION = re.compile(
+    rf"你(?:{_NOW})?(?:[坐站守住停]?在|靠近)"
+    rf"(?:{_VENUE_POINT}|(?P<venue>[\u3400-\u9fff]{{1,10}}?)(?:{_VENUE_POINT}|什么地方|哪儿|哪里))"
+)
 _MIXED_SCENE = re.compile(
     rf"(?P<request>{_REQUEST})?"
     rf"(?:(?:{_GROUP}|咱)?{_NOW}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_NOW})?)"
     rf"(?:人|是|具体)?(?:(?:身处|位于|[坐站住停]?在|[走回]?到)(?:哪边|{_WHERE})"
-    rf"|{_DESTINATION}|[搬跑躲]哪儿去了|在(?:哪儿|哪里)[\u3400-\u9fff]+呢|(?P<topic>的位置))"
+    rf"|{_DESTINATION}|[搬跑躲]哪儿去了|在(?:哪儿|哪里)[\u3400-\u9fff]+[呢呀]|(?P<topic>的位置))"
     r"[了呢啊呀啦吗呗]*"
 )
 
@@ -78,6 +89,17 @@ def _checks_location(clause, question):
     return word == "家" or tag.startswith(("n", "s"))
 
 
+def _seeks_person(clause):
+    if re.search(r"昨天|明天|下周|上次|假如|如果|要是", clause):
+        return False
+    if _POSITION_REQUEST.search(clause):
+        return True
+    if _FIND_PERSON.search(clause) and _DIRECTIONS.search(clause):
+        return True
+    match = _VENUE_QUESTION.match(clause)
+    return bool(match and (not match["venue"] or _within_venue(match["venue"])))
+
+
 def asks_mixed_scene(message, character):
     """Keep the location shortcut only when no other question needs perspective review."""
     try:
@@ -85,7 +107,7 @@ def asks_mixed_scene(message, character):
     except ValueError:
         return False
     locations = re.findall(_WHERE, outside)
-    if not locations and "还在" not in outside and "位置" not in outside and not _LANDMARK.search(outside):
+    if not locations and not re.search(r"还在|位置|定位|地点|怎么走", outside) and not _LANDMARK.search(outside):
         return False
     subjects, implicit_location, other = set(), False, False
     # A particle can separate two location questions written without punctuation.
@@ -103,7 +125,7 @@ def asks_mixed_scene(message, character):
             not current["venue"] or _within_venue(current["venue"])
         ):
             subjects.add(current["person"])
-        elif _LANDMARK.match(clause) or _checks_location(clause, part.rstrip()):
+        elif _LANDMARK.match(clause) or _checks_location(clause, part.rstrip()) or _seeks_person(clause):
             implicit_location = True
         elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause)):
             other = True
