@@ -1008,19 +1008,27 @@ async def test_hidden_pivot_keeps_the_parent_opening_but_not_the_exchange(story_
 
 
 @pytest.mark.parametrize("delayed", [False, True])
-def test_delivery_order_is_independent_of_original_fact_and_question_order(delayed):
+@pytest.mark.parametrize("witnessed", [False, True])
+def test_delivery_order_is_independent_of_original_fact_and_question_order(delayed, witnessed):
+    from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected
 
     source = {"role": "user", "quote": "站长托青竹通知夜子，渡船八点开。", "阶段": "剧情阶段0"}
     direct = {"role": "user", "quote": "小满当面通知夜子渡船九点开。", "阶段": "剧情阶段1"}
+    if witnessed:
+        direct["quote"] = "夜子亲眼看见渡船九点开的告示。"
     relay = {"role": "user", "quote": "青竹终于打电话把站长托付的班次告诉夜子。", "阶段": "剧情阶段1"}
     unknown = {"role": "user", "quote": "老板私下又改成十点。", "阶段": "剧情阶段1"}
     candidates = [source, unknown, direct, relay] if delayed else [source, unknown, relay, direct]
-    decision = ["含来源", ["转述", "成立", candidates.index(direct) + 1, "九点", "小满", "当面"],
+    index = candidates.index(direct) + 1
+    evidence = ["目睹", "成立", index, "九点"] if witnessed else ["转述", "成立", index, "九点", "小满", "当面"]
+    decision = ["含来源", evidence,
                 ["不明"], ["转述", "成立", candidates.index(relay) + 1, "八点", "青竹", "电话"]]
     result = _selected(decision, candidates, "夜子")
     assert [(item["quote"], item["提问顺序"]) for item in result] == [("八点", 3), ("九点", 1)]
     assert [item["获知顺序"] for item in result] == ([2, 1] if delayed else [1, 2])
+    if witnessed:
+        assert "传话人" not in result[1] and "逐人说清各自通知" not in CreativeTask.answer_boundary(result)
     assert result[0]["未知项"] == [2] and "十点" not in str(result)
 
 

@@ -45,7 +45,7 @@ class CreativeTask:
     @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
-        delivery = ("问到谁先或最后通知时，按获知顺序从小到大比较，明确说出对应的人。晚收到的消息可能更早发出。"
+        delivery = ("问到获悉先后时，按获知顺序从小到大比较，区分亲身见闻和他人通知。晚收到的消息可能更早发出。"
                     if any("获知顺序" in item for item in evidence) else "")
         uncertain = "没把握的那一项"
         if gaps := evidence[0].get("未知项"):
@@ -62,7 +62,7 @@ class CreativeTask:
             )
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
-            reply = "\n逐人说清各自通知的内容，" if delivery else f"\n说全已知的{count}项结果，"
+            reply = "\n说清各项事实及对应来源，" if delivery else f"\n说全已知的{count}项结果，"
             reply += (
                 "按提问顺序把摘录对应到人或事物，保留原文中的具体值。"
                 "自然说出所问事实，问到来源才讲来历。只有地点就只报地点，别补动作、对象或目的。"

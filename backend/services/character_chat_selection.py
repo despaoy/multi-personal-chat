@@ -417,12 +417,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             del item["传话人"]
     # Verify even inconclusive excerpts, but never expose them as answer evidence.
     verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
-    # Only rank visible deliveries. A message composed first can arrive last.
-    if not results_only:
-        notices = [key for key in verified if key[2] == "转述"]
-        received = sorted({key[3] for key in notices})
+    # Compare delivery with firsthand observations, never with undated background.
+    if not results_only and any(key[2] == "转述" for key in verified):
+        events = [key for key in verified if key[0] > 0]
+        received = sorted({key[3] for key in events})
         if len(received) > 1:
-            for key in notices:
+            for key in events:
                 selected[key]["获知顺序"] = received.index(key[3]) + 1
     # Place the character's receipt against verified openings, not the earlier dispatch.
     anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
