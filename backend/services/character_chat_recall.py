@@ -491,16 +491,19 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 break
         ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *representatives.values(), *ranked]))
 
-    # Reserve one slot for an already matching disclosure. The reader still checks who learned what.
+    # Keep independently matching disclosures together. An early hit must not hide a later correction.
     if hints and len(ranked) > fact_budget:
         protected = direct if diversify and not mixed_scene else fact_budget
+        disclosures = {}
         for i in ranked:
             location, item = rows[i][:2]
             if (location["position"], item["role"], item["quote"]) in hints:
-                if i not in ranked[:protected]:
-                    ranked.remove(i)
-                    ranked.insert(min(direct, protected - 1), i)
-                break
+                disclosures.setdefault((location["session_id"], item["role"], item["quote"]), i)
+                if len(disclosures) == MAX_RECOVERED_QUOTES:
+                    break
+        if not set(disclosures.values()).issubset(ranked[:protected]):
+            prefix = min(direct, protected - len(disclosures))
+            ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures.values(), *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     if len(ranked) > STORY_READER_LIMIT:

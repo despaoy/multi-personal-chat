@@ -1106,6 +1106,23 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+@pytest.mark.parametrize(("question", "first"), [
+    ("夜子，红布订了多少米？", "夜子，红布订了七米。"),
+    ("夜子，红布最初和更正后分别订了多少米？", "小满告诉夜子，红布订了七米。"),
+])
+def test_marking_both_disclosures_keeps_original_and_correction(question, first):
+    from services.character_chat_recall import story_candidates
+
+    lines = [f"夜子，红布订了米色款{i}。" for i in range(60)]
+    lines[1], lines[7] = first, "青竹向夜子更正，红布订了九米。"
+    indexed = [(dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hints = {(i, "user", lines[i]) for i in (1, 7)}
+    hits = story_candidates(question, indexed, len(lines), 0, {}, limit=16, semantic=True, perspective=True, hints=hints)
+    assert len(hits) == 16
+    assert {lines[1], lines[7]} <= {item["quote"] for _, item in hits}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["夜子，红布订了多少米？", "夜子，你现在在哪儿，红布订了多少米？"])
 async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session, question):
