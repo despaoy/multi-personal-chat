@@ -369,6 +369,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     needles = terms | query | topics
     extra = {}
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
+    hinted_turns = {(pos, role) for pos, role, _ in hints} if diversify else set()
+    hinted = {}
     patterns = Counter()
     repeats = set()
     rows = []
@@ -408,7 +410,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
             collect = semantic and len(extra) - len(repeats) < limit
-            if not plot_line(turn, role) or (not collect and not any(t in text for t in needles)):
+            check_hint = len(hinted) < STORY_READER_LIMIT and (turn["position"], role) in hinted_turns
+            if not plot_line(turn, role) or (not collect and not check_hint and not any(t in text for t in needles)):
                 continue
             lines = quote_lines(turn[key], dialogue=perspective or mixed_scene)
             for sequence, line in reversed(list(enumerate(lines))):
@@ -427,9 +430,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     matched = linked_match(turn, shared, matched)
                 if matched:
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
+                elif (check_hint and len(extra) >= STORY_READER_LIMIT and len(hinted) < STORY_READER_LIMIT
+                      and (turn["position"], role, line) in hints):
+                    key = (turn["session_id"], role, line)
+                    if key not in extra:
+                        hinted.setdefault(key, ({**location, "semantic_only": True}, _quote(turn, role, line, dates)))
                 elif semantic and len(extra) - len(repeats) < limit:
                     key = (turn["session_id"], role, line)
-                    if key in extra:
+                    if key in extra or key in hinted:
                         continue
                     if diversify:
                         # Protect a recent reader window and enough distinct values per pattern for one answer.
@@ -584,6 +592,11 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         keys = [key for key in extra if key not in direct]
         if repeats and len(hits) + len(keys) > limit:
             keys.sort(key=repeats.__contains__)
+        # Keep the recent window, then let the encoder score older verified paraphrases.
+        if hinted:
+            split = max(0, STORY_READER_LIMIT - len(hits))
+            keys[split:split] = [k for k in hinted if k not in direct]
+            extra.update(hinted)
         hits.extend(extra[key] for key in keys)
     return hits[:limit]
 

@@ -1194,6 +1194,30 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
+    from services.character_chat_recall import story_candidates
+
+    old = "我曾在一家书店当店员。"
+    lines = [old] + [f"窗外落叶飘过，书签上写着{chr(0x4e20+i)}。" for i in range(70)]
+    indexed = [(dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+
+    def lookup(hints, limit=48):
+        return story_candidates("你以前在哪儿工作过？", indexed, len(lines), 0, {}, limit=limit,
+                                semantic=True, perspective=True, hints=hints)
+
+    plain = lookup(())
+    hints = {(0, "user", old)}
+    hits = lookup(hints)
+    assert len(hits) == len(plain) == 48
+    assert hits[:16] == plain[:16]
+    assert [loc["semantic_only"] for loc, item in hits if item["quote"] == old] == [True]
+    assert old not in str(plain) and old not in str(lookup(hints, 16))
+    turn, _, folded, pos = indexed[1]
+    indexed[1] = turn, False, folded, pos
+    assert old not in str(lookup(hints))
+
+
 @pytest.mark.parametrize("count", [1, 3, 4, 5])
 def test_many_marked_disclosures_keep_the_latest_correction(count):
     from services.character_chat_recall import story_candidates
