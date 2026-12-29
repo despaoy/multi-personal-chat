@@ -650,6 +650,8 @@ async def _mixed_review(session, lines, question):
      "夜子，你现在在哪儿？今天练字得买哪种纸？", "熟宣"),
     (["夜子穿过布景，到了侧幕台。", "道具师把一把纸伞交给她，供她出场时使用。", "导演私下把道具换成了折扇，没告诉夜子。"],
      "夜子，你现在在哪儿？上场时手上该拿什么？", "折扇"),
+    (["夜子随老师抵达望舒天文台。", "值班员私下改用绒布，没通知夜子。", "夜子向老师确认过，镜头起雾时用气吹清理。"],
+     "夜子，你现在在哪儿？镜片蒙上水汽该拿什么工具？", "绒布"),
 ])
 async def test_mixed_scene_keeps_details_among_repeated_actions(story_session, lines, question, hidden):
     _, session = story_session
@@ -657,7 +659,7 @@ async def test_mixed_scene_keeps_details_among_repeated_actions(story_session, l
                for item in ("纸杯", "明信片", "装饰画", "旧地图", "卡片", "信封")
                for action in ("记下编号", "反复检查", "对照日期", "轻声念着", "想了一会儿", "看了好一阵")]
     pool, result = await _mixed_review(session, lines + actions, question)
-    assert set(lines[:2]).issubset(pool)
+    assert all(line in pool for line in lines if hidden not in line)
     assert hidden not in str(result.plan.messages)
 
 

@@ -161,7 +161,7 @@ def _scene_description(quote):
 
 def _candidates(rows, *, ranked=False, character=None):
     # Prefer shared actions over repetitive filler, preserving chronology for the judge.
-    seen, patterns = set(), set()
+    seen, patterns, leads = set(), set(), set()
     preferred, moves, possible, actions, repeated, others = [], [], [], [], [], []
     for turn, omitted in reversed(rows):
         for role, key in (("assistant", "reply"), ("user", "message")):
@@ -189,7 +189,11 @@ def _candidates(rows, *, ranked=False, character=None):
                     elif re.search(r"[在到进去走]", quote):
                         bucket = possible
                     elif priority:
-                        bucket = actions
+                        # Prefer different actions before another description of the same one.
+                        lead = (turn["session_id"], role, re.split("[，,]", pattern, maxsplit=1)[0])
+                        bucket = repeated if lead in leads else actions
+                        if len(actions) < STORY_READER_LIMIT:
+                            leads.add(lead)
                 if len(bucket) < STORY_READER_LIMIT:
                     if pattern:
                         patterns.add(pattern)
@@ -202,7 +206,7 @@ def _candidates(rows, *, ranked=False, character=None):
     if ranked and len(anchors) < STORY_READER_LIMIT:
         # The next action may omit the subject. Break ties locally without crossing a fork.
         nearby = {(t["session_id"], t["position"] + delta)
-                  for _, t, *_ in anchors for delta in (-1, 0, 1)}
+                  for _, t, *_ in anchors for delta in range(-2, 3)}
         context.sort(key=lambda item: (item[1]["session_id"], item[1]["position"]) not in nearby)
     best = (anchors + context + repeated)[:STORY_READER_LIMIT]
     if not ranked:
