@@ -257,13 +257,21 @@ def test_vector_ranking_keeps_reactions_to_repeated_notices(monkeypatch):
     hits.extend((dict(session_id="story", position=i, sequence=0, semantic_only=True),
                  dict(role="user", quote=f"第{i}次排练结束。")) for i in range(8, 40))
 
+    correction = "今晚去东楼，票面已更正。"
+
     class LocalVectors:
         def embed_texts(self, texts):
-            return np.array([[1], *[[0.7 if t == notice else 0.4 if "排练" in t else 0.1] for t in texts[1:]]])
+            vectors = {notice: [0.7, 0, 0], correction: [0.6, 0, 0], "我只听清了前半句。": [0.1, 0, 0.99]}
+            return np.array([[1, 0, 0], *[vectors.get(t, [0.1, 0.99, 0]) for t in texts[1:]]])
 
     monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
     pool = _shortlist("夜子，演出改到周几，在哪个厅集合？", hits, True, roleplay=True)
     assert [item["quote"] for item in pool] == [item["quote"] for _, item in hits[:16]]
+
+    hits[16][1]["quote"] = correction
+    pool = _shortlist("夜子，演出改到周几，在哪个厅集合？", hits, True, roleplay=True)
+    assert len(pool) <= 16
+    assert {correction, "我只听清了前半句。"} <= {item["quote"] for item in pool}
 
 
 def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):

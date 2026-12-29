@@ -56,7 +56,7 @@ def _mixed_fact_order(order, scores, documents):
     return chosen + remaining
 
 
-def _paired_order(hits, indices, budget):
+def _paired_order(hits, indices, budget, scores, documents):
     """Rank repeated notices with their reactions, which rarely resemble the question."""
     reports = {}
     replies = {}
@@ -72,7 +72,23 @@ def _paired_order(hits, indices, budget):
         if len(reactions) < 2:
             continue
         pairs.update((i, replies[t]) for t, i in turns.items() if t in replies)
-    return list(dict.fromkeys(j for i in indices for j in (i, *pairs.get(i, ()))))
+    order = list(dict.fromkeys(j for i in indices for j in (i, *pairs.get(i, ()))))
+    # If repeated exchanges fill the window, keep a strong independent hit
+    # (e.g. a later correction) in place of the most redundant reaction pair.
+    if len(reports) != 1 or len(pairs) < 3 or set(order[:budget]) != set(range(budget)):
+        return order
+    leaders = [i for i in indices[:budget] if i >= budget and scores[i] >= 0.45]
+    if not leaders:
+        return order
+
+    def redundancy(i):
+        # Even one distinct sentence can change what the listener understood.
+        return min(max(documents[k] @ documents[m] for j in pairs if j != i for m in pairs[j])
+                   for k in pairs[i])
+
+    drop = max(reversed(pairs), key=redundancy)
+    remaining = (i for i in order if i != drop and i not in pairs[drop])
+    return list(dict.fromkeys([*leaders[:1 + len(pairs[drop])], *remaining]))
 
 
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
@@ -108,7 +124,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             # Otherwise the protected lexical prefix fills every slot before the scene merge.
             indices = _mixed_fact_order(indices, scores, documents)
         if roleplay and len(hits) > limit:
-            indices = _paired_order(hits, indices, min(direct, MIXED_FACT_BUDGET if scenes else limit))
+            indices = _paired_order(hits, indices, MIXED_FACT_BUDGET if scenes else limit, scores, documents)
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
