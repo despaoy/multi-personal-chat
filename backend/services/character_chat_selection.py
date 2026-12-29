@@ -33,7 +33,7 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，最多 {MAX_RECOVERED_QUOTES} 条事实。
 逐项按角色的认知回答。问记忆、收到的安排或接下来怎么做，选本人最后获悉的内容，保留通知或亲历依据。未传达的改动不改变本人认知。明确核实客观现状、最终结果时，若本人不知道真实结果就填["不明"]。不透露未获悉的变更。
-只摘证据，不作答。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。按提问顺序每个独立事实一条数组，未知填 ["不明"]。比较题只摘各项依据，不另列结论。状态按事件本身选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
+只摘证据，不作答。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。按提问顺序每个独立事实一条数组，未知填 ["不明"]，对象易混时用 ["不明",第几问,问句片段]。比较题只摘各项依据，不另列结论。状态按事件本身选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
 别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从内容句摘所问的值，从送达句摘传话人和方式。若只提话题，沿同一委托找回内容句，无法确认对应关系填不明。直接告知用同一编号两次。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
@@ -526,10 +526,24 @@ def _ordered_spans(text, spans):
     return valid.pop()
 
 
-def _timeline(records, candidates, openings, limit, references, full_reports=(), *, question=""):
+def _question_fragments(records, question):
+    """Keep labels separate from evidence. Each reader validates the numbered gaps."""
+    fragments = {}
+    for index, record in enumerate(records):
+        if not isinstance(record, list) or len(record) != 3 or record[0] != "不明":
+            continue
+        _, position, fragment = record
+        if (type(position) is not int or not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
+                or question.find(fragment) < 0 or question.find(fragment) != question.rfind(fragment)):
+            raise ValueError("Expected a unique question excerpt")
+        fragments[position] = fragment
+        records[index] = record[:2]
+    return fragments
+
+
+def _timeline(records, candidates, openings, limit, references, full_reports=()):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
-    unknowns = {}
     unnumbered = False
     by_source = {}
     backgrounds = {}
@@ -542,17 +556,11 @@ def _timeline(records, candidates, openings, limit, references, full_reports=(),
         if record in (["不知"], ["不明"]):
             unnumbered = True
             continue  # Older readers gave no question number. Record order is chronological.
-        if isinstance(record, list) and len(record) in (2, 3) and record[0] == "不明":
+        if isinstance(record, list) and len(record) == 2 and record[0] == "不明":
             position = record[1]
             if type(position) is not int or position < 1 or position in gaps:
                 raise ValueError("Invalid unknown question number")
             gaps.add(position)
-            if len(record) == 3:
-                fragment = record[2]
-                if (not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
-                        or question.find(fragment) < 0 or question.find(fragment) != question.rfind(fragment)):
-                    raise ValueError("Expected a unique question excerpt")
-                unknowns[position] = fragment
             continue
         if not isinstance(record, list) or len(record) != 2:
             raise ValueError("Invalid story record")
@@ -578,8 +586,6 @@ def _timeline(records, candidates, openings, limit, references, full_reports=(),
         _link_repeated_reports(selected, records_in_order, candidates, full_reports)
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)
-    if unknowns:
-        selected[0]["未知问句"] = unknowns
     return selected
 
 
@@ -668,10 +674,14 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
     if not items:
         return []
     if character:
-        if items[0] == "沿革":
-            selected = _timeline(items[1:], candidates, openings, timeline_limit, references, full_reports, question=question)
+        scope, *records = items
+        fragments = _question_fragments(records, question)
+        if scope == "沿革":
+            selected = _timeline(records, candidates, openings, timeline_limit, references, full_reports)
         else:
-            selected = report or _known_facts(items[0], items[1:], candidates, openings, references, original=original)
+            selected = report or _known_facts(scope, records, candidates, openings, references, original=original)
+        if fragments and selected[0].get("未知项"):
+            selected[0]["未知问句"] = fragments
         for item in selected:
             item.pop("同条上句", None)
             item.pop("同轮输入", None)
