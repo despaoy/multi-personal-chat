@@ -159,15 +159,30 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _current_opening(session, turns):
+def _review_openings(session, turns):
     """Validate the fork against the original pivot, even when it was a discussion."""
     history = session["baseline"]["history"]
     if (history and "hypothesis" not in history[-1]) or (not history and session.get("source_turn_id")):
-        return ""
+        return "", ""
     if not history and session["mode"] == "branch":
-        return session["hypothesis"]
+        return session["hypothesis"], ""
     raw = _branch_openings(session, turns, session["hypothesis"], {})
-    return raw[-1][1] if raw and raw[-1][0] == len(turns) else ""
+    if not raw or raw[-1][0] != len(turns):
+        return "", ""
+    current = raw[-1][1]
+    parent = session.get("source_session_id")
+    pivot = session.get("source_turn_id")
+    if not parent or len(raw) < 2 or not pivot or history[-1].get("id") != pivot:
+        return current, ""
+    # A fork can target an ancestor turn. Require an exact, uninterrupted parent stage.
+    start = len(history) + len(turns) - raw[-2][0]
+    if start and history[start - 1].get("session_id") == parent:
+        return current, ""
+    revision = session.get("character_revision")
+    if revision is None or any(t.get("session_id") != parent or t.get("character_revision") != revision
+                               or not t.get("state_after", {}).get("creative") for t in history[start:]):
+        return current, ""
+    return current, raw[-2][1]
 
 
 def _dialogue_dates(turns, today):
@@ -233,7 +248,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
     mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
                    and asks_mixed_scene(message, task.character))
-    opening = _current_opening(session, turns) if mixed_scene else ""
+    opening, parent_opening = _review_openings(session, turns) if mixed_scene else ("", "")
     if task:
         if prose and complete_path:
             # Only a complete active path proves adjacency across retired rows. Number it
@@ -568,12 +583,17 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
         def review_candidates(primary, folded):
             if not mixed_scene:
-                return candidates(primary, folded, perspective=bool(character)), ()
+                return candidates(primary, folded, perspective=bool(character)), (), {}
             path = allowed_scene_path(indexed[start:])
+            review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
+            parent_stage = starts.get(len(indexed) - start)
+            if (parent_opening and parent_stage and start < len(inherited) and len(path) == len(indexed) - start
+                    and len(openings) >= 2 and openings[-2][0] == len(path) and openings[-1][0] == len(turns)):
+                review["父开场"] = (parent_opening, parent_stage)
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
                                      semantic=True, perspective=True, mixed_scene=True)
-            return facts, scene_hits(path, dates, character)
+            return facts, scene_hits(path, dates, character), review
 
         def recover(primary, folded):
             if mixed_scene:
@@ -589,12 +609,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if full and not choose_story:
                 return None
             if choose_story:
-                hits, scenes = await asyncio.to_thread(review_candidates, primary, folded)
+                hits, scenes, review = await asyncio.to_thread(review_candidates, primary, folded)
                 reviewed = set()
+                hypothesis = premise if character else ""
+                if "父开场" in review:
+                    # Put source labels on the actual snapshots, never inside user-authored text.
+                    hypothesis = {"更早背景": [text for _, text in openings[:-2]],
+                                  "父开场": openings[-2][1], "开场": openings[-1][1]}
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, reviewed=None if mixed_scene else reviewed, scenes=scenes,
-                                            branch_hypothesis=premise if character else "",
-                                            opening=opening, opening_stage=starts.get(len(turns)))
+                                            branch_hypothesis=hypothesis, openings=review)
                 if mixed_scene and (indexed or opening):
                     # Even a complete answer can be contradicted by an undelivered update.
                     # An empty candidate pool must not restore history past a recall boundary.

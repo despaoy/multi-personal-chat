@@ -1199,12 +1199,13 @@ def test_opening_is_neither_dialogue_nor_a_source_for_indirect_reports():
     lines = [{"quote": "小满把消息告诉夜子了。"}]
     location = ["开场", "成立", "月桂书店"]
     opening = "两人抵达月桂书店。"
-    result = _selected(["仅结果", location, ["不明"]], lines, "夜子", opening=opening)
+    openings = {"开场": (opening, None)}
+    result = _selected(["仅结果", location, ["不明"]], lines, "夜子", openings=openings)
     assert result[0]["来源"] == "当前分支开场" and result[0]["提问顺序"] == 1
     for invalid in (["开场", "旧码头"], ["开场", "否定", "月桂书店"],
                     ["转述", "成立", 1, "月桂书店", "小满"], ["亲历", "成立", 0, "月桂书店"]):
         with pytest.raises(ValueError):
-            _selected(["含来源", invalid], lines, "夜子", opening=opening)
+            _selected(["含来源", invalid], lines, "夜子", openings=openings)
     with pytest.raises(ValueError):
         _selected(["仅结果", location], lines, "夜子")
 
@@ -1221,7 +1222,7 @@ def test_timeline_uses_the_verified_fork_even_when_one_side_is_trimmed(stages, p
     place = ["开场", "成立", "北塔"]
 
     def select(*records):
-        return _selected(["沿革", *records], lines, "夜子", opening="夜子坐在北塔。", opening_stage="当前")
+        return _selected(["沿革", *records], lines, "夜子", openings={"开场": ("夜子坐在北塔。", "当前")})
 
     original, update = [1, "原价十二元"], [2, "再加两元"]
     evidence = select(update, ["不明", 2], original, place)
@@ -1241,9 +1242,20 @@ def test_timeline_can_use_an_opening_value_without_copying_the_rest_of_the_premi
 
     records = ["沿革", ["开场", "北塔"], [1, "票价再加两元"], ["开场", "原价十二元"]]
     evidence = _selected(records, [{"quote": "票价再加两元"}], "夜子",
-                         opening="馆长告诉夜子原价十二元。夜子到了北塔。经理另有私事。")
+                         openings={"开场": ("馆长告诉夜子原价十二元。夜子到了北塔。经理另有私事。", None)})
     assert [item["quote"] for item in evidence] == ["原价十二元", "北塔", "票价再加两元"]
     assert "私事" not in str(evidence)
+
+
+def test_opening_timeline_preserves_the_fork_even_without_local_dialogue():
+    from services.character_chat_selection import _selected
+
+    openings = {"父开场": ("夜子在北塔。", "旧"), "开场": ("夜子去了南港。", "新")}
+    lines = [{"阶段": "旧", "quote": "夜子收到蓝色票根。"}]
+    records = ["沿革", ["开场", "南港"], [1, "蓝色票根"], ["父开场", "北塔"], ["不明", 3]]
+    evidence = _selected(records, lines, "夜子", openings=openings)
+    assert [item["quote"] for item in evidence] == ["北塔", "蓝色票根", "南港"]
+    assert evidence[0]["未知项"] == [3]
 
 
 def test_results_only_still_checks_messenger_and_source():

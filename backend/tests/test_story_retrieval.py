@@ -601,6 +601,47 @@ async def test_mixed_first_question_reviews_opening_without_exposing_private_fac
 
 
 @pytest.mark.asyncio
+async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(story_session):
+    from services.character_chat_selection import StorySelectionError
+
+    repo, root = story_session
+
+    def fork(session, hypothesis):
+        pivot = repo.commit_turn(session, session["id"], "窗外下着小雨。", "嗯。", "fixture", input_kind="story")
+        return repo.create("1", root["character_id"], "新址", hypothesis=hypothesis,
+                           source_session_id=session["id"], source_revision=session["revision"] + 1,
+                           source_turn_id=pivot["id"])
+
+    ancestor = fork(root, "夜子在旧港。")
+    parent = fork(ancestor, "夜子在北塔，收到蓝色票根。经理暗中把餐费改为十八元。")
+    child = fork(parent, "夜子到了南亭。")
+
+    async def review(span):
+        request = prepare_request(child, [], "夜子，你现在在哪儿，入场要带什么，餐费多少？", complete_path=True)
+
+        async def generate(*, stream=True, **kwargs):
+            if stream:
+                return "南亭，带蓝色票根。餐费不清楚。"
+            return json.dumps(["仅结果", ["开场", "南亭"], ["父开场", span], ["不明", 3]])
+
+        return await generate_character_response(request, generate)
+
+    result = await review("蓝色票根")
+    assert {e["提问顺序"]: e["quote"] for e in _answer_evidence(result)} == {1: "南亭", 2: "蓝色票根"}
+    assert "十八元" not in str(result.plan.messages)
+    for span in ("旧港", "南亭"):
+        with pytest.raises(StorySelectionError):
+            await review(span)
+    pivot = child["baseline"]["history"][-1]
+    for field, value in (("character_revision", -1), ("session_id", ancestor["id"]), ("message", "不要记住这件事。")):
+        original = pivot[field]
+        pivot[field] = value
+        with pytest.raises(StorySelectionError):
+            await review("蓝色票根")
+        pivot[field] = original
+
+
+@pytest.mark.asyncio
 async def test_manual_relationship_does_not_replace_the_current_opening(story_session):
     from services.character_chat_selection import StorySelectionError
 
