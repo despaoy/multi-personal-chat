@@ -161,7 +161,10 @@ class StoryView:
     context: CompiledCharacterContext
 
     def apply(self, request: GenerationRequest) -> GenerationRequest:
+        # Canonical passages were not reviewed as character knowledge. Keep the
+        # source authority callbacks, but leave those passages out of the answer.
         return replace(request, persona_prompt=self.context.profile_context,
+                       retrieval=RetrievalResult() if request.retrieval.has_evidence else request.retrieval,
                        history=[], character_context=self.context, branch_openings=(),
                        trimmed_dialogue_quotes=None, creator_reference="", creator_examples=(),
                        complete_history=(), folded_turn_offsets=(), with_summary_budget=None,
@@ -1097,7 +1100,7 @@ async def generate_character_response(
         selection = await plan.select_quote(generate_text, request.context_window_tokens)
         if selection is not None:
             if isinstance(selection, StoryView):
-                request = selection.apply(request)
+                request = selection.apply(replace(request, reply_guard=initial_reply_guard))
             else:
                 request = replace(request, selected_quotes=selection)
             plan = await asyncio.to_thread(build_generation_request, request)

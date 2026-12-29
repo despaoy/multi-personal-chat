@@ -830,6 +830,41 @@ async def test_root_opening_informs_perspective_before_history_is_filtered(branc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["known", "unknown", "continue"])
+async def test_always_on_original_sources_cannot_bypass_character_knowledge(branch, decision):
+    from knowledge.evidence_packets import document_evidence_packets
+
+    repo, template = branch
+    session = repo.create("1", template["character_id"], "代号", creative=dict(
+        mode="roleplay", sources="always", temperature=0.8, settings=[],
+    ))
+    turn = repo.commit_turn(session, "one", "妃读过青竹的名牌。", "嗯。", "fixture")
+    message = {"continue": "继续写下去。", "known": "妃读过谁的名牌？", "unknown": "青竹曾用名是什么？"}[decision]
+    request = prepare_request(session, [turn], message, complete_path=True)
+    packets = document_evidence_packets([SOURCE])
+    retrieval = RetrievalResult(status="ok", evidence=packets[0]["text"], evidence_packets=packets,
+                                documents=(SOURCE,), citations=({"source_id": SOURCE["id"]},))
+    checks = []
+
+    async def revalidate(current):
+        checks.append(current)
+        return current
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if not stream:
+            assert decision != "continue" and "小兰" not in str(messages)
+            return '["不明"]' if decision == "unknown" else '["仅结果",["目睹","成立",1,"青竹"]]'
+        assert ("小兰" in str(messages)) == (decision == "continue")
+        return "嗯。"
+
+    result = await generate_character_response(
+        replace(request, retrieval=retrieval, public_context_revalidator=revalidate), generate,
+    )
+    assert len(checks) >= 2 and checks[-1].retrieval == result.plan.retrieval
+    assert result.plan.retrieval.has_evidence == (decision == "continue")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("decision", ["known", "unknown", "no_candidates"])
 async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branch, decision):
     repo, template = branch
