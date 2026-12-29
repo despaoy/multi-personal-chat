@@ -159,8 +159,8 @@ def _question_hints(question, candidates, selected):
     terms = recall_terms(question, None)
     lines = [c["quote"].casefold() for c in candidates]
     unique = {t for t in terms if sum(t in line for line in lines) == 1}
-    sources = [i for i, _ in selected]
-    for (source, offset), item in selected.items():
+    sources = [key[0] for key in selected]
+    for (source, offset, _), item in selected.items():
         if source <= 0 or item["事实状态"] == "不明" or sources.count(source) != 1 or isinstance(item["提问顺序"], list):
             continue
         original = candidates[source - 1]["quote"]
@@ -188,6 +188,12 @@ def _opening_excerpt(record, openings):
     if stage:
         item["阶段"] = stage
     return item
+
+
+def _distinct_events(first, second):
+    """The same subject may take part in one event and witness the next."""
+    short, long = sorted((first, second), key=len)
+    return bool(re.match(r"[，,；;]\s*[^\W\d]", long[len(short):]))
 
 
 def _known_facts(scope, facts, candidates, question, openings=None):
@@ -218,7 +224,7 @@ def _known_facts(scope, facts, candidates, question, openings=None):
             continue
         if infer_scope and (item := _opening_excerpt(fact, openings)):
             source = 0 if fact[0] == "开场" else -1
-            key = (source, openings[fact[0]][0].index(item["quote"]))
+            key = (source, openings[fact[0]][0].index(item["quote"]), "")
             if key in selected:
                 raise ValueError("Duplicate opening excerpt")
             # Separate from dialogue IDs so an opening cannot supply an indirect relay.
@@ -254,9 +260,14 @@ def _known_facts(scope, facts, candidates, question, openings=None):
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = candidate["quote"].index(span)
-        # Two questions can share a quote but differ in whether their premise was right.
-        key = (i, offset)
         source = (delivery, method, *excerpt[1:]) if status != "不明" else None
+        key = (i, offset, method)
+        for (line, start, prior_method), previous in selected.items():
+            if (line, start) != (i, offset) or method == prior_method:
+                continue
+            if not (ordered and status == previous["事实状态"] == "成立"
+                    and {method, prior_method} == {"亲历", "目睹"} and _distinct_events(previous["quote"], span)):
+                raise ValueError("Duplicate story fact")
         if key in selected:
             if not ordered or source is None or source != excerpts[key]:
                 raise ValueError("Duplicate story fact")

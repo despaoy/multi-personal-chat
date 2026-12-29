@@ -1345,6 +1345,21 @@ def test_nested_answers_keep_only_the_longer_verified_span(reverse):
     assert evidence[0]["提问顺序"] == [1, 2]
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_subject_preserves_distinct_experiences_and_observations(reverse):
+    from services.character_chat_selection import _selected
+
+    arrival = "阿霜陪夜子登上灯塔观景台"
+    returned = arrival + "，当面把望远镜还给了林澈"
+    lines = [{"quote": returned + "，林澈暗自记下了密码。"}]
+    facts = [["亲历", "成立", 1, arrival], ["目睹", "成立", 1, returned]]
+    evidence = _selected(["含来源", *(facts[::-1] if reverse else facts)], lines, "夜子", "你在哪儿，谁还了望远镜？")
+    assert [(e["quote"], e["获知方式"]) for e in evidence] == [(arrival, "亲历"), (returned, "目睹")]
+    assert [e["提问顺序"] for e in evidence] == ([2, 1] if reverse else [1, 2])
+    with pytest.raises(ValueError, match="Duplicate story fact"):
+        _selected(["含来源", facts[0], ["目睹", "成立", 1, arrival + "，"]], lines, "夜子")
+
+
 def test_one_excerpt_can_cover_all_three_questions():
     from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected
