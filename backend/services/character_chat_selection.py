@@ -578,7 +578,8 @@ def _report_parts(candidates):
     for (_, quote), reports in groups.items():
         if len(set(map(tuple, reports.values()))) < 2:
             continue
-        halves = re.split(r"[，；;]", quote)
+        # Keep numeric separators such as 1,000 inside the same statement.
+        halves = re.split(r"[，；;]|(?<!\d),|,(?!\d)", quote)
         if len(halves) == 2 and all(part.strip() for part in halves):
             parts.update(dict.fromkeys(reports, halves))
     return dict(sorted(parts.items()))
