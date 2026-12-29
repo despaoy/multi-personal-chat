@@ -145,19 +145,31 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  openings=openings, references=(*references, *background))
 
 
+def _find_excerpt(text, span, start=0):
+    """Match verbatim without turning part of a digit sequence into a different value."""
+    while (offset := text.find(span, start)) >= 0:
+        end = offset + len(span)
+        if not (offset and span[0].isdecimal() and text[offset - 1].isdecimal()
+                or end < len(text) and span[-1].isdecimal() and text[end].isdecimal()):
+            return offset
+        start = offset + 1
+    return -1
+
+
 def _relay_sources(candidates, source, span, relay):
     """Return the fact and delivery IDs, validating each against its own sentence."""
     item = candidates[source - 1]
     if not all(isinstance(v, str) and v.strip() for v in relay.values()):
         raise ValueError("Invalid relay excerpt")
-    if not all(v in item["quote"] for v in relay.values()):
-        if (source > 1 and item.get("同条上句") == source - 1 and span in item["quote"]
-                and all(v in candidates[source - 2]["quote"] for v in relay.values())):
+    if not all(_find_excerpt(item["quote"], v) >= 0 for v in relay.values()):
+        if (source > 1 and item.get("同条上句") == source - 1 and _find_excerpt(item["quote"], span) >= 0
+                and all(_find_excerpt(candidates[source - 2]["quote"], v) >= 0 for v in relay.values())):
             return source, source - 1
         raise ValueError("Invalid relay excerpt")
+    # Never redirect a truncated value in the delivery to a different, earlier fact.
     if span in item["quote"]:
         return source, source
-    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if span in item["quote"]]
+    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if _find_excerpt(item["quote"], span) >= 0]
     if len(matches) != 1:
         raise ValueError("Expected a unique relay fact")
     return matches[0], source
@@ -179,7 +191,7 @@ def _background_excerpt(record, openings, references):
             raise ValueError("Invalid reference source")
         note = references[index - 1]
         fields = (note.get("title", ""), note["content"])
-        if not any(span in field for field in fields):
+        if not any(_find_excerpt(field, span) >= 0 for field in fields):
             raise ValueError("Invalid background excerpt")
         # Preserve order within a note only after verifying each excerpt in its own field.
         text = "\n".join(fields)
@@ -189,7 +201,7 @@ def _background_excerpt(record, openings, references):
         if not openings or name not in openings or record[1:-1] not in ([], ["成立"]) or len(record) < 2:
             raise ValueError("Invalid opening source")
         text, stage = openings[name]
-        if span not in text:
+        if _find_excerpt(text, span) < 0:
             raise ValueError("Invalid background excerpt")
         source = 0 if name == "开场" else -1
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
@@ -260,9 +272,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
             continue
         if infer_scope and (background := _background_excerpt(fact, openings, references)):
             source, text, item = background
-            key = (source, text.index(item["quote"]), "", source)
+            key = (source, _find_excerpt(text, item["quote"]), "", source)
             if key in selected:
-                if selected[key]["quote"] != item["quote"] or text.rfind(item["quote"]) != key[1]:
+                if selected[key]["quote"] != item["quote"] or _find_excerpt(text, item["quote"], key[1] + 1) >= 0:
                     raise ValueError("Ambiguous background excerpt")
                 _share_answer(selected[key], position)
                 continue
@@ -301,7 +313,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
         sources.update((i, delivery))
         candidate = candidates[i - 1]
-        offset = candidate["quote"].index(span)
+        offset = _find_excerpt(candidate["quote"], span)
+        if offset < 0:
+            raise ValueError("Invalid story excerpt")
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -398,7 +412,7 @@ def _ordered_spans(text, spans):
     def matches(order):
         start = 0
         for span in order:
-            offset = text.find(span, start)
+            offset = _find_excerpt(text, span, start)
             if offset < 0:
                 return False
             start = offset + len(span)
