@@ -526,7 +526,7 @@ def _ordered_spans(text, spans):
     return valid.pop()
 
 
-def _timeline(records, candidates, openings, limit, references):
+def _timeline(records, candidates, openings, limit, references, full_reports=()):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -566,9 +566,27 @@ def _timeline(records, candidates, openings, limit, references):
         for span in _ordered_spans(text, spans):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
+    if full_reports:
+        _link_repeated_reports(selected, records_in_order, candidates, full_reports)
     if gaps or unnumbered:
         selected[0]["未知项"] = sorted(gaps)
     return selected
+
+
+def _link_repeated_reports(selected, records, candidates, full_reports):
+    """Relate a response to an earlier excerpt without exposing the repeated text."""
+    for _, response in records:
+        inputs = response.get("同轮输入", ())
+        if len(inputs) != 1 or inputs[0] not in full_reports:
+            continue
+        current = inputs[0]
+        notice = candidates[current - 1]
+        matches = [item for source, item in records if source in full_reports and source < current
+                   and candidates[source - 1]["quote"] == notice["quote"]
+                   and item.get("阶段") == notice.get("阶段")]
+        if len(matches) == 1:
+            index = next(i for i, item in enumerate(selected, 1) if item is matches[0])
+            response["同轮通知"] = f"与第{index}条摘录所属通知全文相同"
 
 
 def _report_parts(candidates):
@@ -622,6 +640,7 @@ def _received_report(items, original, visible, parts):
 def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX_RECOVERED_QUOTES,
               references=()):
     parts = _report_parts(candidates) if character else {}
+    full_reports = set()
     report = None
     original = None
     if parts and items != ["不明"]:
@@ -629,6 +648,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
             raise ValueError("Missing report reception")
         original = candidates
         candidates = _received_candidates(original, parts, items["接收"])
+        full_reports = {i for i, received in zip(parts, items["接收"], strict=True) if received == "全"}
         items = items["依据"]
         if not items:
             raise ValueError("Missing report evidence")
@@ -639,7 +659,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         return []
     if character:
         if items[0] == "沿革":
-            selected = _timeline(items[1:], candidates, openings, timeline_limit, references)
+            selected = _timeline(items[1:], candidates, openings, timeline_limit, references, full_reports)
         else:
             selected = report or _known_facts(items[0], items[1:], candidates, openings, references, original=original)
         for item in selected:

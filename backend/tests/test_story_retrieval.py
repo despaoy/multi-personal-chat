@@ -408,6 +408,31 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
         select(["前", "无"], "沿革", [1, "三号栈桥"])
 
 
+def test_timeline_links_only_unambiguous_fully_heard_repetitions():
+    from services.character_chat_selection import _selected
+
+    notice = dict(role="user", quote="广播：每人领六袋，到东库领取。", 阶段="剧情阶段1")
+    pool = [notice, {"role": "assistant", "quote": "记下了。", "同轮输入": [1]},
+            {"role": "user", "quote": "每人改领四袋。"}, notice,
+            {"role": "assistant", "quote": "屏幕写着昨日录音重播。", "同轮输入": [4]}]
+
+    def review(first="全", last="全"):
+        decision = {"接收": [first, last], "依据": [
+            "沿革", [1, "每人领六袋"], [3, "改领四袋"], [5, "昨日录音重播"],
+        ]}
+        return _selected(decision, pool, "夜子")
+
+    result = review()
+    assert "第1条" in result[-1]["同轮通知"] and "东库" not in str(result)
+    for choices in [("前", "全"), ("全", "前"), ("全", "无")]:
+        assert "同轮通知" not in review(*choices)[-1]
+    pool[3] = {**notice, "quote": notice["quote"].replace("，", ",")}
+    assert "同轮通知" not in review()[-1]
+    pool[3] = notice
+    pool[4]["同轮输入"] = [3, 4]
+    assert "同轮通知" not in review()[-1]
+
+
 def test_masking_a_delivery_cannot_turn_a_private_correction_into_a_relay():
     from services.character_chat_selection import _selected
 
