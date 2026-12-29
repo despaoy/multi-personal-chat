@@ -263,6 +263,18 @@ def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     assert any(item["quote"] == fact for _, item in hits)
 
 
+@pytest.mark.parametrize("arrival", ["她随后到了西廊。", "她随后走进西廊。"])
+def test_scene_keeps_arrival_before_a_series_of_receipts(arrival):
+    from services.character_chat_scene import scene_hits
+
+    lines = [arrival, *(f"夜子收到了{item}。" for item in "纸笔书画信花茶糖伞扇衣帽鞋袜琴棋牌灯")]
+    path = [
+        (dict(session_id="s", position=i, input_kind="story", message=line, reply="嗯。"), True, False, i)
+        for i, line in enumerate(lines)
+    ]
+    assert any(q["quote"] == arrival for _, q in scene_hits(path, {}, "夜子"))
+
+
 def test_identical_location_reports_keep_their_speaker_and_branch():
     from services.character_chat_scene import scene_hits
     from services.character_chat_selection import _shortlist
