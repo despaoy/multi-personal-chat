@@ -34,12 +34,13 @@ _SCENE_SUFFIX = _WHERE + _SCENE_END
 _CURRENT_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|走到|到|在)" + _SCENE_SUFFIX)
 # A repeated verb can introduce a destination (躲雨躲到哪儿去了).
 _DESTINATION = rf"(?P<verb>[\u3400-\u9fff])[\u3400-\u9fff]{{1,2}}(?P=verb)到{_WHERE}去了"
-_REQUEST = r"(?:还有|你知道|想问下|(?:跟我|给我)?说(?:说|下)|(?:能|请)?告诉我)?"
+_REQUEST = r"(?:(?:先|再|能|请|方便)?(?:(?:跟我|给我)?说(?:说|下)|告诉我)|还有|你知道|想问下)"
+_OTHER_QUESTION = re.compile(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]|在哪.*[啊呢呀]$")
 _MIXED_SCENE = re.compile(
-    _REQUEST
-    + rf"(?:(?:{_GROUP}|咱)?{_NOW}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_NOW})?)"
-    + rf"(?:人|是)?(?:(?:身处|位于|[坐站住停]?在|[走回]?到){_WHERE}|{_DESTINATION})"
-    + r"[了呢啊呀啦吗呗]*"
+    rf"(?P<request>{_REQUEST})?"
+    rf"(?:(?:{_GROUP}|咱)?{_NOW}(?:各|分别)?|(?P<person>[你我])(?:这边|那边|人)?(?:{_NOW})?)"
+    rf"(?:人|是)?(?:(?:身处|位于|[坐站住停]?在|[走回]?到)(?:哪边|{_WHERE})|{_DESTINATION}|(?P<topic>的位置))"
+    r"[了呢啊呀啦吗呗]*"
 )
 
 
@@ -57,17 +58,22 @@ def asks_mixed_scene(message, character):
         outside, _ = masked_quotes(message)
     except ValueError:
         return False
-    if not re.search(_WHERE, outside):
+    locations = re.findall(_WHERE, outside)
+    if "位置" not in outside and not locations:
         return False
     subjects, other = set(), False
+    # A particle can separate two location questions written without punctuation.
+    if len(locations) > 1:
+        outside = re.sub(r"(?<=[呢啊呀啦呗])(?=\w)", "，", outside)
     for part in re.findall(r"[^，,。！!；;、\s？?]+\s*[？?]*", outside):
         clause = part.rstrip("？?").strip()
         clause = clause.removeprefix(character).removesuffix(character).strip()
         if not clause:
             continue
-        if match := _MIXED_SCENE.fullmatch(clause):
+        match = _MIXED_SCENE.fullmatch(clause)
+        if match and (not match["topic"] or match["request"]):
             subjects.add(match["person"])
-        elif not other and (re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", part) or _spoken_question(clause)):
+        elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause)):
             other = True
     return len(subjects) > 1 or (bool(subjects) and other)
 

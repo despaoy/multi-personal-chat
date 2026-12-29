@@ -55,6 +55,26 @@ def test_only_another_question_triggers_review_for_conversational_locations(loca
     assert not asks_mixed_scene(f"她问“{location}”电影几点开始？", "夜子")
 
 
+@pytest.mark.parametrize("message", [
+    "先说说开场时间，再说说你现在在哪儿，小满在哪儿等我？",
+    "你这会儿人在哪 小满又在哪等我啊",
+    "你现在在哪儿啊我怎么找不着你小满又在哪儿等我呢",
+    "能跟我说下你现在的位置，还有小满在哪等我吗？",
+])
+def test_combined_location_requests(message):
+    assert asks_mixed_scene(message, "夜子")
+
+
+@pytest.mark.parametrize("message", [
+    "你现在在哪儿呀快告诉我？",
+    "夜子你现在在哪，我不知道你在哪",
+    "你现在的位置，天气怎么样？",
+    "小满问我你现在在哪儿，我说我也不知道。",
+])
+def test_location_mentions_do_not_create_a_second_request(message):
+    assert not asks_mixed_scene(message, "夜子")
+
+
 def test_only_distinct_people_make_two_location_questions_compound():
     assert asks_mixed_scene("你现在在哪儿？我现在在哪儿？", "夜子")
     assert asks_mixed_scene("咱俩现在各在哪儿，你能说得准吗？", "夜子")
