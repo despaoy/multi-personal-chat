@@ -495,9 +495,9 @@ async def test_sparse_replay_keeps_first_receipt_and_intervening_correction(stor
 
     request = prepare_request(session, turns, "夜子，今天领几袋种子，去哪个库房？刚才广播又改了吗？", complete_path=True)
     await generate_character_response(request, generate)
-    first, replay = review["核对接收"]
+    (first, heard), (replay, recognized) = review["核对接收"]
     candidates = review["candidates"]
-    assert [item["quote"] for item in candidates if item.get("同轮输入") in (first, replay)] == [
+    assert [candidates[i - 1]["quote"] for i in (heard, recognized)] == [
         events[2][1], events[42][1],
     ]
     assert any(first < item["id"] < replay and item["quote"] == correction for item in candidates)
@@ -520,7 +520,7 @@ async def test_reception_preserves_early_delivery_in_a_full_reader_window(story_
             return "周五，地点不清楚。"
         body = json.loads(messages[-1]["content"])
         assert len(body["candidates"]) == 16
-        assert body["核对接收"] == list(range(1, 16, 2))
+        assert body["核对接收"] == [[i, i + 1] for i in range(1, 16, 2)]
         assert "只听到前半句" in body["candidates"][1]["quote"]
         assert f"第{count - 1}遍没听见" in body["candidates"][-1]["quote"]
         return json.dumps({"接收": ["前"] + ["无"] * 7, "依据": ["仅结果", ["转述", "成立", 1, "周五"], ["不明"]]})
@@ -543,9 +543,8 @@ async def test_reception_tracks_notices_before_the_last_input_sentence(story_ses
             assert "周五" in str(messages) and "西厅" not in str(messages) and "免费" not in str(messages)
             return "只听说改到周五。"
         body = json.loads(messages[-1]["content"])
-        assert body["核对接收"] == ids
-        reactions = [item["同轮输入"] for item in body["candidates"] if item["role"] == "assistant"]
-        assert reactions == ([1, 4] if len(ids) == 2 else [[1, 2], [4, 5]])
+        assert body["核对接收"] == [[i, 3 if i < 3 else 6] for i in ids]
+        assert all("同轮输入" not in item for item in body["candidates"])
         return json.dumps({"接收": ["前"] + ["无"] * (len(ids) - 1), "依据": ["仅结果", ["转述", "成立", 1, "周五"]]})
 
     request = prepare_request(session, turns, "夜子，演出改到周几，在哪个厅集合？", complete_path=True)

@@ -740,23 +740,22 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             instruction += f"仅沿革可为地点多留一段，合计最多{timeline_limit}段，按需摘取。"
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
     if character:
-        if parts := _report_parts(candidates):
-            body["核对接收"] = list(parts)
-            for item in body["candidates"]:
-                reports = [i for i in item.pop("同轮输入", ()) if i in parts]
-                if reports:
-                    item["同轮输入"] = reports[0] if len(reports) == 1 else reports
+        receipts = {i: [i] for i in _report_parts(candidates)}
+        for item in body["candidates"]:
+            for source in item.pop("同轮输入", ()):
+                if source in receipts:
+                    receipts[source].append(item["id"])
+        if receipts:
+            body["核对接收"] = list(receipts.values())
             instruction = (
-                '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收按编号列出每次通知，同轮输入标出同轮通知编号，逐条判断。'
-                '角色直接回应中 assistant 的“我”指 character，引语、旁白或另有说话人时按原文区分。'
-                '接收数组按核对接收顺序逐次填“前”“后”“全”或“无”，以逗号或分号分前后。'
-                '把各次实际收到的部分合起来逐问找答案，某次没听见不影响其他次。只听到半句也要用该句编号摘出其中已知的值，剩余问题才填不明。\n以下规则仅用于“依据”数组：\n'
+                '只输出 JSON 对象，先填“接收”，再填“依据”。核对接收每行是[通知编号,同轮回应编号…]。'
+                '按行逐次判断当时听到多少，填“全”(两部分)、“无”、“前”(仅逗号或分号前)或“后”(仅其后)。'
+                '接收与消息现在是否有效分开判断。角色直接回应中 assistant 的“我”指 character，引语、旁白或另有说话人时按原文区分。\n'
+                '以下规则仅用于“依据”数组：\n'
                 + instruction
-                + '\n最终格式示例：{"接收":["无","后"],"依据":["仅结果",["不明"],["转述","成立",3,"南楼"]]}'
+                + '\n直接收到的通知在“仅结果”中用单个通知编号，回应中的见闻用该回应的编号。只摘实际收到的内容。'
+                '格式示例：{"接收":["全","无"],"依据":["仅结果",["转述","成立",1,"南楼"],["不明"]]}'
             )
-        else:
-            for item in body["candidates"]:
-                item.pop("同轮输入", None)
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},
