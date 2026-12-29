@@ -391,6 +391,44 @@ def report_key(quote):
     return quote
 
 
+def grams(text):
+    return set(re.findall(r"(?=(\w\w))", text.casefold()))
+
+
+def _between_matches(hits, omitted, dates, query):
+    """Find a unique intervening line linked to each endpoint by a different cue."""
+    (start, left), (end, right) = sorted(hits, key=story_position)
+    session = start["session_id"]
+    stage = left.get("阶段")
+    if end["session_id"] != session or right.get("阶段") != stage:
+        return None
+    a, b = grams(left["quote"]), grams(right["quote"])
+    a, b = a - b - query, b - a - query
+    if not a or not b:
+        return None
+    match = None
+    for position in range(start["position"] + 1, end["position"]):
+        turn = omitted.get(position)
+        if not turn or turn["session_id"] != session or turn.get("plot_stage") != stage:
+            return None
+        for role, field in (("user", "message"), ("assistant", "reply")):
+            if not plot_line(turn, role):
+                continue
+            text = turn[field].casefold()
+            if not any(word in text for word in a) or not any(word in text for word in b):
+                continue
+            for sequence, line in enumerate(quote_lines(turn[field], dialogue=True)):
+                if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
+                    continue
+                words = grams(line)
+                if not a.isdisjoint(words) and not b.isdisjoint(words):
+                    if match:
+                        return None
+                    location = dict(session_id=session, position=position, sequence=sequence)
+                    match = (location, _quote(turn, role, line, dates))
+    return match
+
+
 def _repeated_exchanges(rows, ranked, omitted, dates):
     """Keep contrasting reactions to the same report attached to their own turn."""
     groups = {}
@@ -456,9 +494,6 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     topics = _single_topics(outside, r"什么|哪(?!里|儿)[\u4e00-\u9fff]") if mixed_scene else set()
     if not terms and not semantic:
         return []
-
-    def grams(text):
-        return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
     query = grams(question)
     event = _story_event_filter(question, terms)
@@ -830,6 +865,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             paired.add(exchange_key(rows[i][0]))
     # Keep repetitions that fit after pairing each distinct notice with its introduction.
     hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
+    if perspective and semantic and len(hits) == 2 and (middle := _between_matches(hits, omitted, dates, query)):
+        hits.append(middle)
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}

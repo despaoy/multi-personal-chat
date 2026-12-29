@@ -428,6 +428,31 @@ def test_unknown_question_can_only_quote_the_question(scope):
             review(invalid)
 
 
+@pytest.mark.parametrize("barrier", [None, "uncertain", "stage", "session", "gap", "discussion"])
+def test_sparse_relay_recovers_only_a_unique_correction_on_one_path(barrier):
+    from services.character_chat_recall import story_candidates
+
+    correction = "阿岚出门前收到馆长的更正短信，改到九点。"
+    turns = [dict(id=str(i), position=i, session_id="story", message=f"第{i}夜，满天星光。", reply="嗯。")
+             for i in range(54)]
+    turns[0]["message"] = "馆长托阿岚通知夜子，明早八点清点藏书。"
+    turns[9]["message"] = correction
+    turns[21]["message"] = "她当面把更正后的时间告诉了夜子。"
+    if barrier == "uncertain":
+        turns[10]["message"] = "馆长再发更正短信，改到十一时。"
+    elif barrier == "stage":
+        turns[0]["plot_stage"] = "剧情阶段0"
+    elif barrier == "session":
+        turns[0]["session_id"] = "parent"
+    elif barrier == "discussion":
+        turns[9]["input_kind"] = "discussion"
+    path = [(turn, True, False, i) for i, turn in enumerate(turns) if not (barrier == "gap" and i == 6)]
+    hits = story_candidates("夜子，谁当面通知你几点清点藏书？", path, 54, 54, {},
+                            limit=16, semantic=True, perspective=True, actor="夜子")
+    direct = [item["quote"] for loc, item in hits if not loc.get("semantic_only")]
+    assert (correction in direct) == (barrier is None)
+
+
 def test_timeline_links_only_unambiguous_fully_heard_repetitions():
     from services.character_chat_selection import _selected
 
