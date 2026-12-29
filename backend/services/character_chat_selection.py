@@ -300,6 +300,32 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
+def _receipt_order(events, selected, candidates):
+    """Split a shared delivery only when both messengers anchor an explicit sequence."""
+    order = {key: (key[3], 0) for key in events}
+    for delivery in {key[3] for key in events}:
+        group = [key for key in events if key[3] == delivery]
+        if len(group) != 2:
+            continue
+        clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", candidates[delivery - 1]["quote"])
+        if len(clauses) != 2:
+            continue
+        positions = {}
+        for key in group:
+            sender = selected[key].get("传话人")
+            channel = selected[key].get("传递方式")
+            if sender and channel:
+                for i, clause in enumerate(clauses):
+                    if sender in clause and channel in clause and sender not in clauses[1 - i]:
+                        positions[i] = key
+        if len(positions) == 2:
+            order[positions[1]] = (delivery, 1)
+    received = sorted(set(order.values()))
+    if len(received) > 1:
+        for key, event in order.items():
+            selected[key]["获知顺序"] = received.index(event) + 1
+
+
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
@@ -443,10 +469,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     # Compare delivery with firsthand observations, never with undated background.
     if not results_only and any(key[2] == "转述" for key in verified):
         events = [key for key in verified if key[0] > 0]
-        received = sorted({key[3] for key in events})
-        if len(received) > 1:
-            for key in events:
-                selected[key]["获知顺序"] = received.index(key[3]) + 1
+        _receipt_order(events, selected, candidates)
     # Place the character's receipt against verified openings, not the earlier dispatch.
     anchors = {selected[key].get("阶段"): selected[key]["来源"] for key in verified if key[0] in (-1, 0)}
     # Without visible attribution, order is the only remaining cue to when a fact was learned.
