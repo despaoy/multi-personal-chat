@@ -266,12 +266,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     prose = task is not None and input_kind != "source"
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
-    mixed_scene = (complete_path and prose and input_kind == "story" and task.mode == "roleplay"
-                   and asks_mixed_scene(message, task.character))
+    scene_question = input_kind == "story" and asks_current_scene(message)
+    roleplay = complete_path and prose and input_kind == "story" and task.mode == "roleplay"
+    mixed_scene = roleplay and asks_mixed_scene(message, task.character)
+    review_role = roleplay and (not scene_question or mixed_scene)
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     opening = parent_opening = ""
-    if mixed_scene:
+    if review_role:
         raw = _branch_openings(session, turns, session["hypothesis"], {})
         opening, parent_opening = _review_openings(session, turns, raw)
         if parent_opening:
@@ -510,15 +512,17 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         openings = tuple((back, voice + text) for back, text in openings)
         premise = "\n后续调整：".join(text for _, text in openings) if openings else voice + premise
     review_notes = ()
-    if mixed_scene:
+    reviewed_reference = {}
+    if review_role:
         review_notes = _roleplay_references(creative["settings"], confirmed_memories, relationship_summary)
         # Keep style preferences, never free-text relationship evidence or manual edits.
-        relationship = {k: relationship[k] for k in ("stage", "origin", "dimensions", "当前相处方式")
-                        if k in relationship}
+        style = {k: relationship[k] for k in ("stage", "origin", "dimensions", "当前相处方式")
+                 if k in relationship}
+        reviewed_reference = {"relationship": _prompt_record(style), "memories": [], "branch_hypothesis": ""}
     reference = {
         "relationship": _prompt_record(relationship),
-        "memories": [] if mixed_scene else confirmed_memories,
-        "branch_hypothesis": "" if mixed_scene else premise,
+        "memories": confirmed_memories,
+        "branch_hypothesis": premise,
         **({"previous_assistant_outreach": proactive_messages} if proactive_messages else {}),
     }
     if prose and not mixed_scene:
@@ -528,8 +532,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         ]
     required = {i for i, segment in enumerate(summaries)
                 if any(source["turn_id"] in non_restorable for source in segment["sources"])}
-
-    scene_question = input_kind == "story" and asks_current_scene(message)
 
     def with_summary_budget(request, budget=None):
         selected = prompt_summaries
@@ -574,14 +576,15 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             section = prompt_summaries[i]
             available[end] = [section["summary"], *(item["quote"] for item in section["evidence"])]
 
-        def reference_context(sections):
-            data = {**reference, "conversation_summaries": sections}
+        def reference_context(sections, *, reviewed=False):
+            base = reviewed_reference if reviewed or mixed_scene else reference
+            data = {**base, "conversation_summaries": sections}
             if dates:
                 data["本轮提问日期（今天）"] = today
             return replace(request.character_context, conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
         choose_story = complete_path and prose and input_kind == "story" and (not scene_question or mixed_scene)
-        if scene_question or mixed_scene:
+        if scene_question or review_role:
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
             # Only the contiguous direct parent can establish the location before this fork.
@@ -615,13 +618,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     or any(term in hit[1]["quote"].casefold() for term in terms)]
 
         def review_candidates(primary, folded):
-            if not mixed_scene:
-                return candidates(primary, folded, perspective=bool(character)), (), {}
-            path = allowed_scene_path(indexed[start:])
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
+            path = allowed_scene_path(indexed[start:]) if mixed_scene or review_parts else ()
             if review_parts and len(path) == len(indexed) - start:
                 parent_stage = starts.get(len(path)) if start < len(inherited) else None
                 review["父开场"] = (parent_opening, parent_stage)
+            if not mixed_scene:
+                return candidates(primary, folded, perspective=bool(character)), (), review
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
                                      semantic=True, perspective=True, mixed_scene=True,
@@ -665,7 +668,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
                 if CreativeTask.single_report(quotes):
-                    return StoryView(quotes, [], reference_context([]))
+                    return StoryView(quotes, [], reference_context([], reviewed=True))
                 # Rebudget only the previously visible history. A shorter excerpt must
                 # never make the omitted source turn or its summary fit again.
                 positions = {pos for pos, _, _ in reviewed}
@@ -683,7 +686,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                         visible.extend(history[offset:offset + 2])
                     offset += 2
                 visible = _visible_story_history(visible, originals, reviewed)
-                return StoryView(quotes, visible, reference_context(sections))
+                return StoryView(quotes, visible, reference_context(sections, reviewed=True))
             scene = await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
                                        parent_id=parent)
             return [scene] if scene else None

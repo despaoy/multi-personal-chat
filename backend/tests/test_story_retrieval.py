@@ -398,7 +398,8 @@ async def test_roleplay_answer_context(tmp_path, line, premise, question, scope,
                 return "嗯。"
             data = json.loads(messages[-1]["content"])
             if premise:
-                assert premise in data["branch_hypothesis"]
+                assert premise in data["branch_hypothesis"]["开场"]
+                assert "故事开始。" in data["branch_hypothesis"]["父开场"]
             candidate = next(item for item in data["candidates"] if item["quote"] == line)
             return json.dumps([scope] if fact == "-" else [scope, [method, status, candidate["id"], fact]])
 

@@ -802,6 +802,45 @@ async def test_root_opening_informs_perspective_before_history_is_filtered(branc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("decision", ["known", "unknown", "no_candidates"])
+async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branch, decision):
+    repo, template = branch
+    setting = dict(id="cards", kind="outline", title="车站", enabled=True, locked=True,
+                   content="站长私下藏起紫卡。")
+    session = repo.create("1", template["character_id"], "通行", hypothesis="馆长暗中拿走银卡。",
+                          creative=dict(mode="roleplay", sources="explicit", temperature=0.8, settings=[setting]))
+    session = repo.manage_memory("1", session["id"], session["revision"], content="妃拿到了蓝卡。有人藏着黑卡。")
+    session = repo.update_relationship("1", session["id"], session["revision"], "familiar", "我和店长私下约好用橙卡。")
+    if decision != "no_candidates":
+        repo.commit_turn(session, "first", "妃在车站拿到通行卡。", "嗯。", "fixture", input_kind="story")
+    session, turns = repo.snapshot("1", session["id"])
+    request = prepare_request(session, turns, "妃，你拿到的通行卡是什么颜色？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if stream:
+            return "好的。"
+        body = json.loads(messages[-1]["content"])
+        assert "银卡" in body["branch_hypothesis"]
+        refs = body["references"]
+        assert all(word in str(refs) for word in ("紫卡", "黑卡", "橙卡"))
+        if decision == "unknown":
+            return '["不明"]'
+        index = next(i for i, text in enumerate(refs, 1) if "蓝卡" in text)
+        return json.dumps(["仅结果", ["资料", index, "蓝卡"]])
+
+    result = await generate_character_response(request, generate)
+    if decision == "no_candidates":
+        assert calls == [True]
+    else:
+        assert calls == [False, True]
+        answer = str(result.plan.messages)
+        assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡"))
+        assert ("蓝卡" in answer) == (decision == "known")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("padding", [0, 8])
 async def test_sibling_branches_review_their_own_disclosure(branch, padding):
     repo, template = branch
@@ -825,7 +864,8 @@ async def test_sibling_branches_review_their_own_disclosure(branch, padding):
             assert premises[1 - informed] not in str(messages)
             if not stream:
                 data = json.loads(messages[-1]["content"])
-                assert "【剧情阶段2】" + premise in data["branch_hypothesis"]
+                assert "【剧情阶段2】" + premise in data["branch_hypothesis"]["开场"]
+                assert "【剧情阶段1】商行今天搬家。" in data["branch_hypothesis"]["父开场"]
                 assert data["candidates"][0]["阶段"] == "剧情阶段1"
                 assert data["candidates"][0]["quote"] == handoff
                 return '["全部",["转述","成立",1]]' if informed else '["不知"]'

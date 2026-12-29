@@ -124,7 +124,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         except Exception as exc:
             raise StorySelectionError() from exc
     # Even a single matching line may contain information the character never learned.
-    if not candidates and not (character and (openings or references)):
+    if not candidates and not (character and mixed_scene and (openings or references)):
         return None
     if not character:
         if len(candidates) <= MAX_RECOVERED_QUOTES:
@@ -449,8 +449,9 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             )
             if openings:
                 latest = "开场" if "开场" in openings else "父开场"
+                if scene:
+                    instruction += '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
                 instruction += (
-                    '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
                     f'仅当现址或本人明确获悉的事实来自最后一次开场且之后未变，用 ["{latest}","成立",已知原文]，不带编号。'
                     "逐项只摘能回答的最短连续原文，不含私事、计划或他人位置。沿革也可按此格式引用开场原值和地点。"
                     "没有对话候选时仍核对开场，不把旁白当作告知。"
