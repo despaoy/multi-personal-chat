@@ -50,10 +50,16 @@ class CreativeTask:
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         uncertain = "没把握的那一项，用自己的口吻说“我不清楚”。别推断事情有没有结果，也不用解释原因。"
+        if gaps := evidence[0].get("未知项"):
+            positions = "、".join(map(str, gaps))
+            uncertain = f"还要回应未知的第{positions}项。按人和事分别说清楚，谁的什么情况我不知道，不要报序号。"
         if scope == "沿革":
+            current = "问到现状时，按最后一次有效变更给出具体值。若通知和现状一致，直接说明。"
+            if "未知项" in evidence[0]:
+                current = "不拿旧值代答现状，不解释为何不知情。" + uncertain
             return (
-                "\n按原文先后分别核对每个对象，只改动明确更新的项。问当前结果就说出具体值，"
-                "没变的沿用原值。用自己的口吻回答，不复述核对过程。" + uncertain
+                "\n按原文先后核对已知项，结合原值和变更算出结果，明确照旧的沿用原值。"
+                "用自己的口吻只说结果，算出的数值别说成原文写的。" + current
             )
         if "提问顺序" in evidence[0]:
             count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
@@ -64,11 +70,7 @@ class CreativeTask:
             )
             if scope == "部分":
                 reply += "对方猜我在做什么时，直接说摘录里的实际动作。"
-                if gaps := evidence[0].get("未知项"):
-                    positions = "、".join(map(str, gaps))
-                    reply += f"还要回应未知的第{positions}项。按人和事分别说清楚，谁的什么情况我不知道，不要报序号。"
-                else:
-                    reply += uncertain
+                reply += uncertain
             return reply
         if scope == "部分":
             return "\n已知答案仅限摘录。" + uncertain

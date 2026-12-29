@@ -24,13 +24,15 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，最多 {MAX_RECOVERED_QUOTES} 条事实。
 逐项判断所问时点。旧消息能回答当时听到了什么。若所问事实后来已变而本人未获悉，现状或最终结果填["不明"]，不透露变更，也不用旧值代答。未变的其他事实照常保留。
-仅当必须合看前后记录才能得出结果时（如“照旧”或只说增减量），用 ["沿革",[编号,已知原文],...]，按时间保留必要的原值和更新。逐字摘取本人已知的连续片段，同句多摘保留先后标记，不重叠。未知项跳过，不凭“照旧”补出未知原值。新值已明确就按下方格式直接选取，不附被替代的旧值。
-例：1「小安查到初赛周一，决赛周四」2「老师通知小安决赛改到周五，初赛照旧」。问初赛、复赛、决赛各哪天，返回 ["沿革",[1,"初赛周一，决赛周四"],[2,"决赛改到周五，初赛照旧"]]。
-其他情况按提问顺序找答案。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。每问一项 [方式,状态,编号,答案原文]，未知填 ["不明"]。方式选“亲历”“目睹”“转述”。按事件本身选“成立”或“否定”。需要比较时摘出已知条件，状态标记条件本身，留给角色判断结论。保留对象、条件和否定，必须逐字摘自该编号 quote。
+能直接摘出结果时按提问顺序找答案。首项写“仅结果”，若问施事、传话人、途径或需要多次转述则用“含来源”。每问一项 [方式,状态,编号,答案原文]，未知填 ["不明"]。方式选“亲历”“目睹”“转述”。按事件本身选“成立”或“否定”。需要比较时摘出已知条件，状态标记条件本身，留给角色判断结论。保留对象、条件和否定，必须逐字摘自该编号 quote。
 转述用本人收到消息的编号，另附送达句中的传话人和传递方式原词。如「她说周五出发」摘“她”“说”，保留代词，不补姓名或推测渠道。送达句未复述内容时，只把答案从更早的唯一原文摘出。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
 例：1「老师托班长传话说集合在北门」2「班长用电话把地点告诉小安」。问地点和谁通知的，输出 ["含来源",["转述","成立",2,"北门","班长","电话"]]。
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
+
+_TIMELINE = """
+若任一答案需要计算增减或追溯“照旧”，整轮改用 ["沿革",[编号,已知原文],...]，包括地点等其他已知项。按时间逐字摘取原值、变更和其他答案，同句多摘不重叠。只有增减量算不出结果。未知项另列 ["不明",第几问]，从1开始计，不摘原文，不凭“照旧”补出未知原值。
+例：1「小安读到限额八人」2「小安收到通知，限额减少两人」3「小安走进展厅」4「主办方私下改为五人」。问按通知限额多少、实际多少、人在哪，返回 ["沿革",[1,"限额八人"],[2,"限额减少两人"],[3,"小安走进展厅"],["不明",2]]。"""
 
 
 def _mixed_fact_order(order, scores, documents):
@@ -172,7 +174,10 @@ def _question_hints(question, candidates, selected):
 
 def _known_facts(scope, facts, candidates, question, opening=""):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
-    gaps = {i for i, fact in enumerate(facts, 1) if fact in (["不知"], ["不明"])}
+    gaps = {i for i, fact in enumerate(facts, 1)
+            if fact in (["不知"], ["不明"]) or (
+                fact == ["不明", i] and type(fact[1]) is int
+            )}
     infer_scope = scope in ("仅结果", "含来源")
     ordered = bool(gaps) or (infer_scope and len(facts) > 1)
     allow_full_line = scope == "全部"  # Legacy reader format.
@@ -311,24 +316,35 @@ def _ordered_spans(text, spans):
 
 def _timeline(records, candidates):
     """Keep successive, explicitly selected statements in their original order."""
-    records = [r for r in records if r not in (["不知"], ["不明"])]
-    if not 1 <= len(records) <= MAX_RECOVERED_QUOTES:
-        raise ValueError("Invalid story timeline")
+    gaps = set()
+    unnumbered = False
     by_source = {}
     for record in records:
+        if record in (["不知"], ["不明"]):
+            unnumbered = True
+            continue  # Older readers gave no question number. Record order is chronological.
         if not isinstance(record, list) or len(record) != 2:
             raise ValueError("Invalid story record")
         source, span = record
+        if source == "不明":
+            if type(span) is not int or span < 1 or span in gaps:
+                raise ValueError("Invalid unknown question number")
+            gaps.add(span)
+            continue
         if type(source) is not int or not 1 <= source <= len(candidates):
             raise ValueError("Invalid story source")
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
         by_source.setdefault(source, []).append(span)
+    if not 1 <= sum(map(len, by_source.values())) <= MAX_RECOVERED_QUOTES:
+        raise ValueError("Invalid story timeline")
     selected = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
         for span in _ordered_spans(candidate["quote"], by_source[source]):
             selected.append({**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"})
+    if gaps or unnumbered:
+        selected[0]["未知项"] = sorted(gaps)
     return selected
 
 
@@ -379,12 +395,13 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             )
             if opening:
                 instruction += (
-                    '角色现址取自 candidates 时用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
+                    '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
                     '仅当现址取自 branch_hypothesis 最后一次开场且之后未移动，用 ["开场","成立",地点原文]，不带编号。'
                     "不用改写前的旧地点。计划、他人位置和其他事实不能引用开场。"
                 )
             else:
                 instruction += "开场只帮助判断，不可摘录。"
+        instruction += _TIMELINE
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
     if character:
         body["question"] = question

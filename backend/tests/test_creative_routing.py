@@ -923,6 +923,19 @@ def test_relay_distinguishes_original_event_and_receipt(late, expected):
     assert {k: v for k, v in fact.items() if k.endswith("阶段")} == expected
 
 
+def test_numbered_unknown_in_ordered_answers_must_match_its_position():
+    from services.character_chat_selection import _selected
+
+    candidates = [{"quote": "我在北塔。"}]
+    def select(gap):
+        return _selected(["仅结果", gap, ["亲历", "成立", 1, "我在北塔"]], candidates, "夜子")
+
+    assert select(["不明", 1]) == select(["不明"])
+    for index in (True, 2, "1"):
+        with pytest.raises(ValueError):
+            select(["不明", index])
+
+
 def test_story_timeline_requires_exact_bounded_records():
     from services.character_chat_selection import _selected
 
@@ -930,6 +943,12 @@ def test_story_timeline_requires_exact_bounded_records():
     earlier, later = [1, "原来八点"], [1, "后来改到七点"]
     selected = _selected(["沿革", later, earlier], lines, "夜子")
     assert [item["quote"] for item in selected] == [earlier[1], later[1]]
+    legacy = _selected(["沿革", later, ["不明"], earlier], lines, "夜子")
+    assert legacy[0]["未知项"] == []
+    assert "未知项" not in selected[0]
+    for gap in (0, True, "2", -1):
+        with pytest.raises(ValueError):
+            _selected(["沿革", earlier, ["不明", gap]], lines, "夜子")
     for invalid in ([], [["不明"]], [[True, "八点"]], [[0, "照旧"]], [[2, "八点"]], [[1, ""]],
                     [[1, "原来七点"]], [earlier, earlier], [earlier, later, [2, "另一场"], [2, "照旧"]]):
         with pytest.raises(ValueError):

@@ -770,12 +770,14 @@ async def test_roleplay_timeline_keeps_original_value_and_change(story_session, 
     update = "木偶剧推迟到晚上七点半，皮影戏照旧"
 
     def decision(ids):
-        return ["沿革", [ids[late], update], ["不明"], [ids[early], original]]
+        return ["沿革", [ids[late], update], ["不明", 3], [ids[early], original]]
 
     evidence, text = await _review_exchange(
         story_session, early, late, "夜子，皮影戏和木偶剧分别几点开场？相声呢？", trimmed, decision, premise,
     )
     assert [e["quote"] for e in evidence] == [original, update]
+    assert evidence[0]["未知项"] == [3]
+    assert "未知的第3项" in text
     assert "九点" not in text
     if premise != "-":
         assert [e["阶段"] for e in evidence] == ["剧情阶段0", "剧情阶段1"]
