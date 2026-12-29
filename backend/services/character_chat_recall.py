@@ -603,6 +603,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     if len(ranked) > STORY_READER_LIMIT or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
+        earliest = {}
         # A repeated sentence can introduce a different message or follow a different sender.
         if perspective:
             adjacent = {story_position(row) for row in rows}
@@ -610,16 +611,35 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
             context = neighbors.get(story_position(rows[i]))
-            contexts = seen.setdefault(key, set())
+            contexts = seen.setdefault(key, {})
             # A correction can restore the exact original wording at a later turn.
             if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
+                if perspective and context in contexts:
+                    latest = contexts[context]
+                    if story_position(rows[i]) < story_position(rows[earliest.get(latest, latest)]):
+                        earliest[latest] = i
                 if len(ranked) <= STORY_READER_LIMIT:
                     deferred.append(rows[i][:2])
                 continue
-            contexts.add(context)
+            contexts.setdefault(context, i)
             distinct.append(i)
             if len(distinct) == limit:
                 break
+        # A repeated statement can bracket a change. Use spare slots only, after distinct evidence.
+        for latest in distinct[:MAX_RECOVERED_QUOTES]:
+            if len(distinct) >= fact_budget or latest not in earliest:
+                continue
+            first = earliest[latest]
+            loc, item = rows[latest][:2]
+            topic = grams(item["quote"]) & query
+            if topic and any(
+                story_position(rows[first]) < story_position(rows[j]) < story_position(rows[latest])
+                and rows[j][0]["session_id"] == loc["session_id"]
+                and rows[j][1].get("阶段") == item.get("阶段")
+                and rows[j][1]["quote"] != item["quote"] and topic <= grams(rows[j][1]["quote"])
+                for j in distinct
+            ):
+                distinct.append(first)
         ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
     hits = [rows[i][:2] for i in ranked[:limit]]
     # Only direct facts can request adjacent context. Never expand a neighbor recursively.

@@ -1650,6 +1650,20 @@ def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
 
 
 @pytest.mark.parametrize("limit", [16, 48])
+@pytest.mark.parametrize("gates", ["北南北", "北北南北", "北南北北", "北北北北"])
+def test_unmarked_reinstatement_survives_deduplication_in_spare_slots(limit, gates):
+    from services.character_chat_recall import story_candidates, story_position
+
+    lines = [f"集合地点是{gate}门。" for gate in gates] + ["集合地点登记表放在桌上。"] * 24
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates("集合地点最初、后来和最后分别在哪？", indexed, len(lines), 0, {},
+                            limit=limit, semantic=True, perspective=True)
+    reports = [loc["position"] for loc, _ in sorted(hits[:16], key=story_position) if loc["position"] < len(gates)]
+    assert reports == ([0, gates.index("南"), len(gates) - 1] if "南" in gates else [len(gates) - 1])
+
+
+@pytest.mark.parametrize("limit", [16, 48])
 @pytest.mark.parametrize("gates", ["北南北南北", "北南北北北", "北北北南北"])
 def test_return_to_original_value_keeps_both_verified_occurrences(limit, gates):
     from services.character_chat_recall import story_candidates, story_position
