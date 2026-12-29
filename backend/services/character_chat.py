@@ -678,7 +678,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             # Scene continuity stops at sensitive turns. Ordinary facts skip only those turns.
             hint_path = path if mixed_scene else (row for row in scoped if row[0]["id"] not in sensitive)
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
-                                     dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
+                                     dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene, actor=character,
+                                     identity_for=identity_for,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
             if not mixed_scene:
                 return facts if story_vectors else matched_exchange(facts), (), review

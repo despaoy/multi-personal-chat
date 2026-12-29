@@ -567,6 +567,50 @@ async def test_removed_namesake_only_disambiguates_eligible_lines(story_session,
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fork", [False, True])
+@pytest.mark.parametrize("enabled_at", [0, -1, 8], ids=["first", "last", "middle"])
+@pytest.mark.parametrize("count,question", [
+    (17, "夜子，你看到什么颜色的旗子？"), (16, "夜子，我们现在在哪里，你看到什么颜色的旗子？"),
+])
+async def test_repeated_report_preserves_distinct_namesake_contexts(story_session, fork, enabled_at, count, question):
+    repo, session = story_session
+    sid = session["id"]
+    config = session["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子", content="船长", enabled=True, locked=False)
+    report = "夜子看见蓝旗。"
+    enabled_at %= count
+    for i in range(count):
+        if i in (enabled_at, enabled_at + 1):
+            repo.update_creative("1", sid, repo.current_revision("1", sid),
+                                 {**config, "settings": [card] if i == enabled_at else []})
+        line = report if i in (0, count - 1) or enabled_at == 8 else "旗子挂在风中。"
+        pivot = repo.commit_turn(repo.get("1", sid), str(i), line, "应声。", "test")
+    session = repo.update_creative("1", sid, repo.current_revision("1", sid), config)
+    if fork:
+        session = repo.create("1", session["character_id"], "航行", source_session_id=sid,
+                              source_revision=session["revision"], source_turn_id=pivot["id"])
+    session, turns = repo.snapshot("1", session["id"], include_active_states=False)
+    reviews = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "蓝旗" not in str(messages)
+            return "不清楚。"
+        reviews.append(json.loads(messages[-1]["content"]))
+        return '["不明"]'
+
+    request = prepare_request(session, turns, question, complete_path=True,
+                              story_start_states=repo.story_start_states)
+    await generate_character_response(request, generate)
+    review, = reviews
+    marked = [item["id"] in review.get("同名卡", []) for item in review["candidates"] if item["quote"] == report]
+    if enabled_at == 8:
+        assert set(marked) == {True, False}
+    else:
+        assert marked == [enabled_at == 0, enabled_at == count - 1]
+
+
 @pytest.mark.parametrize("at_input,at_reply", [(True, True), (False, True), (True, False)])
 def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_input, at_reply):
     from services.character_chat import _historical_identity

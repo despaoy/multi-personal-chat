@@ -383,8 +383,24 @@ def story_question_text(question, *, perspective, mixed_scene=False):
     return outside
 
 
+def _identity_variants(rows, groups, earliest, identity_for):
+    """Resolve repeated reports in one bounded batch, including the earliest occurrence."""
+    for latest, group in groups.items():
+        if latest in earliest and earliest[latest] not in group:
+            group.append(earliest[latest])
+    indices = [i for group in groups.values() for i in group]
+    sources = [(rows[i][0]["position"], rows[i][1]["role"], rows[i][1]["quote"]) for i in indices]
+    _, marked = identity_for(sources)
+    ambiguous = {indices[index - 1] for index in marked}
+    for latest, group in groups.items():
+        for i in group:
+            if (latest in ambiguous) != (i in ambiguous):
+                yield i
+                break
+
+
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
-                     perspective=False, mixed_scene=False, hints=()):
+                     perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -601,22 +617,31 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     adjacent = set()
     deferred = []
     restored = []
-    if len(ranked) > STORY_READER_LIMIT or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
+    if len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
         earliest = {}
         # A repeated sentence can introduce a different message or follow a different sender.
         if perspective:
             adjacent = {story_position(row) for row in rows}
+        name = actor.strip().casefold() if actor else None
+        repeats_by_actor = {}
         for i in ranked:
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item.get("dialogue_date"), item["role"], item["quote"])
+            if name and name in item["quote"].casefold():
+                source = omitted[location["position"]]
+                key += (item["role"] in source.get("namesake_roles", ()),)
             context = neighbors.get(story_position(rows[i]))
             contexts = seen.setdefault(key, {})
             # A correction can restore the exact original wording at a later turn.
             if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
                 if perspective and context in contexts:
                     latest = contexts[context]
+                    if name and latest in distinct[:MAX_RECOVERED_QUOTES] and name in item["quote"].casefold():
+                        group = repeats_by_actor.setdefault(latest, [latest])
+                        if len(group) < STORY_READER_LIMIT - 1:
+                            group.append(i)
                     if story_position(rows[i]) < story_position(rows[earliest.get(latest, latest)]):
                         earliest[latest] = i
                 if len(ranked) <= STORY_READER_LIMIT:
@@ -626,6 +651,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             distinct.append(i)
             if len(distinct) == limit:
                 break
+        # Local reports lack the per-speaker identity markers of fork snapshots.
+        if repeats_by_actor and identity_for and len(distinct) < fact_budget < len(ranked):
+            variants = _identity_variants(rows, repeats_by_actor, earliest, identity_for)
+            distinct.extend(islice(variants, fact_budget - len(distinct)))
         # A repeated statement can bracket a change. Use spare slots only, after distinct evidence.
         for latest in distinct[:MAX_RECOVERED_QUOTES]:
             if len(distinct) >= fact_budget or latest not in earliest:
@@ -633,7 +662,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             first = earliest[latest]
             loc, item = rows[latest][:2]
             topic = grams(item["quote"]) & query
-            if topic and any(
+            if first not in distinct and topic and any(
                 story_position(rows[first]) < story_position(rows[j]) < story_position(rows[latest])
                 and rows[j][0]["session_id"] == loc["session_id"]
                 and rows[j][1].get("阶段") == item.get("阶段")
