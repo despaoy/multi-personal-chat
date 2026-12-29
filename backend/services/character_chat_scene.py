@@ -50,6 +50,12 @@ _FIND_PERSON = re.compile(
 _POSITION_REQUEST = re.compile(r"(?:发|给|报)我?个?(?:你(?:现在)?的|具体)(?:位置|定位)")
 _VENUE_POINT = r"哪[间家层]|哪一层|哪个(?:出口|路口|房间|包间)"
 _DIRECTIONS = re.compile(rf"哪[儿里边]|[往去到在]哪|{_VENUE_POINT}|怎么走|地点")
+_NONCURRENT = re.compile(r"昨天|明天|明早|下周|上次|假如|如果|要是")
+_VISIT_ROUTE = re.compile(
+    rf"我(?:{_NOW}|这就)?(?:带\w{{1,12}}|过|出)?[来去]找你(?P<tail>\w{{0,8}})[，,]\s*"
+    r"(?:(?:从\w+)?怎么(?:走|过去)|往哪\w*走|导航该?[搜填输]\w{0,12}哪[\w、]*"
+    r"|定位\w{0,6}发我\w*|在哪(?:个门|儿|里|边)等你)[啊呀呢]*[？?]?"
+)
 _VENUE_QUESTION = re.compile(
     rf"你(?:{_NOW})?(?:[坐站守住停]?在|靠近)"
     rf"(?:{_VENUE_POINT}|(?P<venue>[\u3400-\u9fff]{{1,10}}?)(?:{_VENUE_POINT}|什么地方|哪儿|哪里))"
@@ -90,7 +96,7 @@ def _checks_location(clause, question):
 
 
 def _seeks_person(clause):
-    if re.search(r"昨天|明天|下周|上次|假如|如果|要是", clause):
+    if _NONCURRENT.search(clause):
         return False
     if _POSITION_REQUEST.search(clause):
         return True
@@ -100,12 +106,30 @@ def _seeks_person(clause):
     return bool(match and (not match["venue"] or _within_venue(match["venue"])))
 
 
+def _visit_route(sentence, character):
+    # “我去找你，怎么走？” is one request. Do not borrow intent across sentences.
+    match = _VISIT_ROUTE.fullmatch(sentence.strip().removeprefix(character).lstrip("，, "))
+    if not match or _NONCURRENT.search(sentence):
+        return False
+    tail = match["tail"].strip("了啦呀啊")
+    if not tail:
+        return True
+    from jieba.posseg import cut
+
+    # Distinguish an action after 找你 from a different destination (找你同学).
+    return next(cut(tail, HMM=False)).flag.startswith("v")
+
+
 def asks_mixed_scene(message, character):
     """Keep the location shortcut only when no other question needs perspective review."""
     try:
         outside, _ = masked_quotes(message)
     except ValueError:
         return False
+    if "找你" in outside:
+        # Normalize only the intent probe. Retrieval and generation use the original question.
+        outside = re.sub(r"[^。！？!?；;\n]+[？?]?",
+                         lambda m: "你在哪儿？" if _visit_route(m[0], character) else m[0], outside)
     locations = re.findall(_WHERE, outside)
     if not locations and not re.search(r"还在|位置|定位|地点|怎么走", outside) and not _LANDMARK.search(outside):
         return False
