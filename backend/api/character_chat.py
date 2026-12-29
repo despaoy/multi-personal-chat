@@ -41,7 +41,7 @@ from services.character_chat_policy import LocalOnlyPolicyError, creative_summar
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_scene import SceneRecallError
 from services.character_chat_selection import StorySelectionError
-from services.character_chat_summary import cast_knowledge, creative_summary_segment
+from services.character_chat_summary import author_story_state, creative_summary_segment
 from services.character_chat_vectors import select_memories
 from services.character_source_retrieval import retrieve_configured_sources
 from services.character_web_push import WebPushConfig
@@ -360,13 +360,10 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
         local = None if cursor else turns
-        if session["state"].get("cast_ids") and any(
-            marker.get("cast_id") for segment in session["state"].get("summaries", [])
-            for marker in (segment.get("knowledge") or ()) if isinstance(marker, dict)
-        ):
+        if any(segment.get("knowledge") for segment in session["state"].get("summaries", [])):
             if local is None:
                 local = repo.local_story_turns(owner, session_id)
-            session["state"]["cast_knowledge"] = cast_knowledge(session, local)
+            session["state"] = author_story_state(session, local)
         result["creative_summary"] = _summary_options(app, repo, session, local)
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")

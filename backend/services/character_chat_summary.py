@@ -176,7 +176,7 @@ def _verified_knowledge(summaries, turns, revision):
                 quote = text[start:end]
                 if (len(quote) <= STORY_QUOTE_CHARS and text.find(quote) == text.rfind(quote)
                         and memory_evidence_allowed(quote) and quote in quote_lines(text, dialogue=True)):
-                    yield marker, turn, quote
+                    yield marker, turn, quote, segment
 
 
 def knowledge_hints(summaries, path, character_id, revision):
@@ -184,17 +184,18 @@ def knowledge_hints(summaries, path, character_id, revision):
         return set()
     turns = {turn["id"]: turn for turn, *_ in path}
     return {(turn["position"], marker["role"], quote)
-            for marker, turn, quote in _verified_knowledge(summaries, turns, revision)
+            for marker, turn, quote, _ in _verified_knowledge(summaries, turns, revision)
             if marker.get("character_id") == character_id}
 
 
-def cast_knowledge(session, local):
-    """Author-only view. Never put a supporting character's evidence in the actor's hints."""
-    state = session["state"]
+def author_story_state(session, local):
+    """Project verified clues onto a read-only copy, never onto generation or rewind state."""
+    state = session["state"].copy()
+    state["summaries"] = [segment.copy() for segment in state.get("summaries", [])]
+    for segment in state["summaries"]:
+        segment.pop("knowledge_clues", None)
     cast = knowledge_cast(state, session["character"]["settings"]["name"])
-    if not cast:
-        return []
-    cards = {actor: card for card, actor in state["cast_ids"].items() if actor in cast.values()}
+    cards = {actor: card for card, actor in state.get("cast_ids", {}).items() if actor in cast.values()}
     revision = session["character_revision"]
     history = [turn for turn in session["baseline"]["history"] if turn.get("character_revision") == revision]
     history.extend(turn for turn in local if turn["session_id"] == session["id"])
@@ -207,16 +208,22 @@ def cast_knowledge(session, local):
     order = {turn_id: i for i, turn_id in enumerate(turns)}
 
     def chronology(item):
-        marker, turn, _ = item
+        marker, turn, *_ = item
         return order[turn["id"]], marker["role"] == "assistant", marker["start"]
 
-    result = []
-    for marker, turn, quote in sorted(_verified_knowledge(summaries, turns, revision), key=chronology):
+    cast_clues = []
+    for marker, turn, quote, segment in sorted(_verified_knowledge(summaries, turns, revision), key=chronology):
+        clue = dict(turn_id=turn["id"], role=marker["role"], method=marker["method"], quote=quote)
         actor = marker.get("cast_id")
         if isinstance(actor, str) and actor in cards:
-            result.append(dict(setting_id=cards[actor], turn_id=turn["id"], role=marker["role"],
-                               method=marker["method"], quote=quote))
-    return result
+            clue["setting_id"] = cards[actor]
+            cast_clues.append(clue)
+        elif marker.get("character_id") != session["character_id"]:
+            continue
+        segment.setdefault("knowledge_clues", []).append(clue)
+    if state.get("cast_ids"):
+        state["cast_knowledge"] = cast_clues
+    return state
 
 
 def _scene_span(scene: SummaryEvidence, originals: dict) -> dict | None:

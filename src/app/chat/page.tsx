@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { api, ApiRequestError } from '@/lib/api';
 import { ChatTranscript, creativeInputLabels } from '@/components/chat/ChatTranscript';
 import { CreativeSettings } from '@/components/chat/CreativeSettings';
-import { CreativeSummary } from '@/components/chat/CreativeSummary';
+import { CreativeSummary, CreativeSummaryReview } from '@/components/chat/CreativeSummary';
 import { CreativeBranchTree } from '@/components/chat/CreativeBranchTree';
 import { CreativeExport } from '@/components/chat/CreativeExport';
 import { CharacterSourceRetry } from '@/components/chat/CharacterSourceRetry';
@@ -998,7 +998,8 @@ function ChatWorkspace() {
           {session.state.creative && snapshot?.creative_summary &&
             <CreativeSummary key={`${session.id}:${session.revision}`} snapshot={snapshot}
               disabled={busy || generating} onUpdate={applySnapshot} />}
-          {!!session.state.summaries?.length && <details className="rounded-lg border p-4">
+          {session.state.creative ? <CreativeSummaryReview session={session} turns={turns} onSource={focusTurn} />
+            : !!session.state.summaries?.length && <details className="rounded-lg border p-4">
             <summary className="cursor-pointer">对话摘要 · {session.state.summaries.length} 段</summary>
             <p className="my-2 text-xs text-muted-foreground">摘要用于衔接较早对话，是模型概括，可展开原话核对。</p>
             {session.state.summaries.map((segment, index) => <details key={`${segment.source_request_id}-${index}`} className="my-2 rounded border p-3">

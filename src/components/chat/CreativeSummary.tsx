@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
 import { api, ApiRequestError } from '@/lib/api';
+import type { CharacterChatSession, CharacterChatTurn } from '@/lib/api-contracts';
 
 const availability = {
   disabled: '后台整理或摘要功能未开启。',
@@ -9,6 +10,60 @@ const availability = {
   unavailable: '摘要服务暂不可用。',
   ready: '每积累 6 轮未整理的剧情会自动整理一次，也可提前手动整理。',
 };
+
+export const CreativeSummaryReview = memo(function CreativeSummaryReview({ session, turns, onSource }: {
+  session: CharacterChatSession;
+  turns: CharacterChatTurn[];
+  onSource: (turnId: string) => void;
+}) {
+  const { creative, summaries } = session.state;
+  if (!creative || !summaries?.length) return null;
+  const cards = new Map(creative.settings.filter(card => card.kind === 'character' && card.enabled && card.track_knowledge)
+    .map(card => [card.id, card.title]));
+  const inherited = session.baseline.history;
+  const sources = new Map([...inherited, ...turns].map((turn, index) => [turn.id, { turn, index }]));
+
+  return <details className="rounded-lg border p-4">
+    <summary className="cursor-pointer">剧情核对 · {summaries.length} 段</summary>
+    <p className="my-2 text-xs text-muted-foreground">摘要是模型对剧情的概括。知情线索只记录已标注的原话，未标记不代表人物不知情。</p>
+    {summaries.map((segment, index) => {
+      const quotes = new Map<string, {
+        turnId: string; index: number; input: boolean; offset: number; quote: string; labels: Set<string>;
+      }>();
+      function add(item: typeof segment.evidence[number], label?: string) {
+        const source = sources.get(item.turn_id);
+        if (!source) return;
+        const { turn } = source;
+        const input = item.role === 'user';
+        const kind = turn.input_kind ?? 'story';
+        if (kind !== 'story' && (input || kind !== 'author')) return;
+        const offset = (input ? turn.message : turn.reply).indexOf(item.quote);
+        if (offset < 0) return;
+        const key = `${turn.id}-${item.role}-${item.quote}`;
+        const labels = quotes.get(key)?.labels ?? new Set<string>();
+        if (label) labels.add(label);
+        quotes.set(key, { turnId: turn.id, index: source.index, input, offset, quote: item.quote, labels });
+      }
+      for (const item of segment.evidence) add(item);
+      for (const clue of segment.knowledge_clues ?? []) {
+        const name = clue.setting_id === undefined ? session.character.settings.name : cards.get(clue.setting_id);
+        if (name) add(clue, `${name} · ${clue.method}`);
+      }
+      const rows = [...quotes.values()].sort((a, b) => a.index - b.index || Number(b.input) - Number(a.input) || a.offset - b.offset);
+      return <details key={`${segment.source_request_id}-${index}`} className="my-2 rounded border p-3 text-sm">
+        <summary className="cursor-pointer whitespace-pre-wrap break-words">{segment.summary}</summary>
+        {rows.map((row, i) => <blockquote key={i} className="mt-3 space-y-1 border-l-2 pl-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {row.index < inherited.length ? '分叉前' : '本分支'} · {row.input ? '剧情输入' : '剧情回复'}
+            <Button type="button" variant="link" size="sm" onClick={() => onSource(row.turnId)}>查看原文</Button>
+          </div>
+          <p className="whitespace-pre-wrap break-words">{row.quote}</p>
+          {!!row.labels.size && <p className="text-xs text-muted-foreground">{[...row.labels].join('、')}</p>}
+        </blockquote>)}
+      </details>;
+    })}
+  </details>;
+});
 
 export function CreativeSummary({ snapshot, disabled, onUpdate }: {
   snapshot: CharacterChatSnapshot;
@@ -27,7 +82,8 @@ export function CreativeSummary({ snapshot, disabled, onUpdate }: {
       const saved = await api.summarizeCreativeChat(session.id, session.revision);
       if (saved.id === session.id && saved.state.summary_processing === 'pending' && saved.revision === session.revision + 1) {
         // Enqueue only changes task status. Verified clues are derived on snapshot reads.
-        const state = { ...saved.state, cast_knowledge: session.state.cast_knowledge };
+        const { summaries, cast_knowledge } = session.state;
+        const state = { ...saved.state, summaries, cast_knowledge };
         return { ...snapshot, session: { ...saved, state }, generation: null, enrichment_pending: true, enrichment_retryable: false };
       }
     } catch (cause) {

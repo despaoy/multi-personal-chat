@@ -120,9 +120,39 @@ def test_creative_settings_require_session_owner_and_current_revision(creative_a
     assert client.put(url, json=update).status_code == 403
 
 
+def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creative_api):
+    from db.character_chat_history import fingerprint
+    from services.character_chat_summary import author_story_state
+
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "车站", creative={**CONFIG, "mode": "roleplay"})
+    sid = session["id"]
+    quote = "站长告诉旅人改到北门。"
+    first = repo.commit_turn(session, "one", "让站长送信。", quote, "test", input_kind="author")
+    marker = dict(character_id=character["id"], turn_id=first["id"], role="assistant",
+                  method="转述", start=0, end=len(quote))
+    segment = dict(summary="集合地点有变。", evidence=[], source_session_id=sid, source_request_id="one",
+                   knowledge=[marker, dict(marker, character_id="other"), dict(marker, end=2),
+                              dict(marker, role="user", end=len(first["message"]))],
+                   sources=[dict(turn_id=first["id"], fingerprint=fingerprint(first))])
+    session = repo.get("1", sid)
+    last = repo.commit_turn(session, "two", "车来了。", "嗯。", "test",
+                            state={**session["state"], "summaries": [segment]})
+    expected = [dict(turn_id=first["id"], role="assistant", method="转述", quote=quote)]
+    for params in ({}, dict(include_turn_states=False, after_turn=last["id"])):
+        view = client.get(f"/api/character-chats/{sid}", params=params).json()["session"]["state"]
+        assert view["summaries"][0]["knowledge_clues"] == expected
+        assert "cast_knowledge" not in view
+    current, turns = repo.snapshot("1", sid)
+    assert "knowledge_clues" not in current["state"]["summaries"][0]
+    current["state"] = author_story_state(current, turns)
+    current["state"]["summary_excluded_turn_ids"] = [first["id"]]
+    assert "knowledge_clues" not in author_story_state(current, turns)["summaries"][0]
+
+
 def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_api):
     from db.character_chat_history import fingerprint
-    from services.character_chat_summary import cast_knowledge, knowledge_hints
+    from services.character_chat_summary import author_story_state, knowledge_hints
 
     client, repo, character = creative_api
     card = dict(id="guide", kind="character", title="引路人", content="守塔人", enabled=True,
@@ -145,17 +175,18 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     url = f"{root}/{sid}"
     expected = [dict(setting_id="guide", turn_id=first["id"], role="user", method="目睹", quote=quote)]
     for params in ({}, dict(include_turn_states=False, after_turn=last["id"])):
-        assert client.get(url, params=params).json()["session"]["state"]["cast_knowledge"] == expected
+        view = client.get(url, params=params).json()["session"]["state"]
+        assert view["cast_knowledge"] == view["summaries"][0]["knowledge_clues"] == expected
     current, turns = repo.snapshot("1", sid)
     assert "cast_knowledge" not in current["state"]
     assert not knowledge_hints([segment], [(first, True, False, 0)], character["id"], current["character_revision"])
-    assert not cast_knowledge(current, [{**turns[0], "reply": "修正。"}])
-    assert not cast_knowledge(current, [{**turns[0], "input_kind": "author"}])
+    assert not author_story_state(current, [{**turns[0], "reply": "修正。"}])["cast_knowledge"]
+    assert not author_story_state(current, [{**turns[0], "input_kind": "author"}])["cast_knowledge"]
     child = repo.create("1", character["id"], "分支", source_session_id=sid,
                         source_revision=current["revision"], source_turn_id=last["id"])
     assert client.get(f"{root}/{child['id']}").json()["session"]["state"]["cast_knowledge"] == expected
     child["character_revision"] += 1
-    assert not cast_knowledge(child, [])
+    assert not author_story_state(child, [])["cast_knowledge"]
     repo.update_creative("1", sid, current["revision"], {**config, "settings": [{**card, "title": "船长"}]})
     assert client.get(url).json()["session"]["state"]["cast_knowledge"] == []
     client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
@@ -164,7 +195,7 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
 
 def test_cast_corrections_follow_the_story_even_when_the_writer_lists_newest_first(creative_api):
     from db.character_chat_history import fingerprint
-    from services.character_chat_summary import cast_knowledge
+    from services.character_chat_summary import author_story_state
 
     _, repo, character = creative_api
     card = dict(id="guide", kind="character", title="引路人", content="守塔人", enabled=True,
@@ -184,7 +215,8 @@ def test_cast_corrections_follow_the_story_even_when_the_writer_lists_newest_fir
                                sources=[dict(turn_id=t["id"], fingerprint=fingerprint(t)) for t in (before, after)],
                                knowledge=[marker(after, last), marker(before, third, "assistant"),
                                           marker(before, second, start=len(first)), marker(before, first)])]
-    assert [item["quote"] for item in cast_knowledge(session, [before, after])] == [first, second, third, last]
+    view = author_story_state(session, [before, after])
+    assert [item["quote"] for item in view["cast_knowledge"]] == [first, second, third, last]
 
 
 def test_revise_and_restore_latest_reply_with_lost_receipt(creative_api):

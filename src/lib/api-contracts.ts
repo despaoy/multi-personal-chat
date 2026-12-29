@@ -234,6 +234,17 @@ export interface CreativeConfig {
   }>;
 }
 
+interface StoryQuote {
+  turn_id: string;
+  role: 'user' | 'assistant';
+  quote: string;
+}
+
+interface KnowledgeClue extends StoryQuote {
+  method: '亲历' | '目睹' | '转述';
+  setting_id?: string;
+}
+
 export interface CharacterChatSession extends CharacterChatSummary {
   source_turn_id: string | null;
   source_corpus_id: string | null;
@@ -248,13 +259,7 @@ export interface CharacterChatSession extends CharacterChatSummary {
   }> };
   state: {
     creative?: CreativeConfig;
-    cast_knowledge?: Array<{
-      setting_id: string;
-      turn_id: string;
-      role: 'user' | 'assistant';
-      method: '亲历' | '目睹' | '转述';
-      quote: string;
-    }>;
+    cast_knowledge?: Array<KnowledgeClue & { setting_id: string }>;
     relationship: CharacterChatRelationship;
     relationship_proposal?: CharacterChatRelationship & { id: string; summary: string; evidence: CharacterChatRelationshipEvidence };
     memories: CharacterChatMemory[];
@@ -262,7 +267,12 @@ export interface CharacterChatSession extends CharacterChatSummary {
     relationship_processing?: 'pending' | 'disabled' | 'skipped' | 'completed' | 'failed';
     summary_processing?: 'pending' | 'disabled' | 'skipped' | 'completed' | 'failed';
     enrichment_failed_stage?: 'memory' | 'relationship' | 'summary' | 'embeddings' | 'commit';
-    summaries?: Array<{ summary: string; source_request_id: string; evidence: Array<{ turn_id: string; role: 'user' | 'assistant'; quote: string }> }>;
+    summaries?: Array<{
+      summary: string;
+      source_request_id: string;
+      evidence: StoryQuote[];
+      knowledge_clues?: KnowledgeClue[];
+    }>;
   };
 }
 
