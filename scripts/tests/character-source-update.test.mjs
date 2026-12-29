@@ -1244,7 +1244,9 @@ test('chat navigation confirms only the drafts it would discard, once per action
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'),
     history: { replaceState() {} }, confirm: message => { prompts.push(message); return false; } };
   const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 1,
-    mode: 'branch', source_session_id: 'parent', baseline: { history: [] },
+    mode: 'branch', source_session_id: 'parent', baseline: { history: [
+      { id: 'inherited', character_revision: 1, message: '要下雨吗？', reply: '说不准。' },
+    ] },
     state: { relationship: { stage: 'stranger' }, memories: [],
       creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
   const parent = { ...session, id: 'parent', title: '渡口', source_session_id: undefined };
@@ -1265,7 +1267,10 @@ test('chat navigation confirms only the drafts it would discard, once per action
     const fork = index => act(async () => buttons(renderer).filter(b => text(b).includes('创建分支'))[index].props.onClick());
     await change(field('creative-input-kind'), 'author');
     await change(field('chat-message'), '换个视角');
+    await fork(1);
+    assert.doesNotMatch(text(renderer.root), /普通假想分支/);
     await fork(0);
+    assert.match(text(renderer.root), /普通假想分支.*人物卡和知情线索/);
     await change(field('branch-title'), '雨夜');
     await fork(0);
     await click(renderer, '刷新会话');

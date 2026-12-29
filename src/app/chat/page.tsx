@@ -1140,6 +1140,8 @@ function ChatWorkspace() {
               source_session_id: session.id, source_revision: session.revision, source_turn_id: branch.turnId, hypothesis: branch.hypothesis }));
           }}>
             {staleBranch && <p role="alert">分支起点已撤回或被替换，无法保存。请先复制草稿，再选择新的起点。</p>}
+            {!staleBranch && session.state.creative && session.baseline.history.some(turn => turn.id === branch.turnId) &&
+              <p className="text-sm text-muted-foreground">新分支沿用这条消息当时的设定。若当时还没开始创作，将创建普通假想分支，不带入后来的人物卡和知情线索。</p>}
             <Label htmlFor="branch-title">分支名称（可选）</Label>
             <Input id="branch-title" name="branchTitle" maxLength={100} disabled={busy} placeholder={defaultBranchTitle}
               readOnly={staleBranch} value={branch.title} onChange={event => setBranch({ ...branch, title: event.target.value })} />
