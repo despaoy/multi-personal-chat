@@ -205,6 +205,20 @@ def test_common_name_does_not_hide_short_subjects_in_a_price_change():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
+    from services.character_chat_recall import story_candidates
+
+    lines = [f"夜子，红布订了米色款{i}。" for i in range(70)]
+    lines[7] = "在最后那天收工时小满告诉夜子，红布订了七米。"
+    lines.append("夜子后来收到通知，红布订了九米。")
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates("夜子，红布订了多少米？", indexed, len(lines), 0, {},
+                            limit=48, semantic=True, perspective=True)
+    assert len(hits) == 48
+    assert {lines[7], lines[-1]} <= {item["quote"] for _, item in hits[:8]}
+
+
 def test_shortlist_preserves_vector_only_slots_and_favors_joint_matches(monkeypatch):
     import numpy as np
 
@@ -1034,7 +1048,8 @@ def test_repeated_topics_leave_room_for_other_parts_of_the_question():
 
 
 @pytest.mark.asyncio
-async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session):
+@pytest.mark.parametrize("question", ["夜子，红布订了多少米？", "夜子，你现在在哪儿，红布订了多少米？"])
+async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session, question):
     _, session = story_session
     original = "在最后那天收工时小满告诉夜子，红布订了七米。"
     lines = [f"夜子，红布订了米色款{i}。" for i in range(45)]
@@ -1061,8 +1076,7 @@ async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session)
 
     async def review(**changes):
         session["state"]["summaries"] = [{**segment, **changes}]
-        req = prepare_request(session, turns, "夜子，你现在在哪儿，红布订了多少米？",
-                              complete_path=True, story_vectors=False)
+        req = prepare_request(session, turns, question, complete_path=True, story_vectors=False)
         await generate_character_response(replace(req, context_window_tokens=8192, max_tokens=300), generate)
 
     await review()

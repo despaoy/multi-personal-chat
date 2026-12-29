@@ -459,14 +459,26 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     ranked.insert(direct - 1, partner)
                 break
 
+    if diversify and not mixed_scene and len(ranked) > fact_budget:
+        # Numbered repetitions can fill the entire embedding batch before a correction is scored.
+        representatives = {}
+        for i in ranked:
+            location, item = rows[i][:2]
+            pattern = (location["session_id"], item.get("阶段"), item["role"], re.sub(r"\d+", "#", item["quote"]))
+            representatives.setdefault(pattern, i)
+            if len(representatives) == limit:
+                break
+        ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *representatives.values(), *ranked]))
+
     # Reserve one slot for an already matching disclosure. The reader still checks who learned what.
     if hints and len(ranked) > fact_budget:
+        protected = direct if diversify and not mixed_scene else fact_budget
         for i in ranked:
             location, item = rows[i][:2]
             if (location["position"], item["role"], item["quote"]) in hints:
-                if i not in ranked[:fact_budget]:
+                if i not in ranked[:protected]:
                     ranked.remove(i)
-                    ranked.insert(direct, i)
+                    ranked.insert(min(direct, protected - 1), i)
                 break
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.

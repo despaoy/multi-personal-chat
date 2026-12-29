@@ -574,17 +574,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     break
                 start -= 1
         character = task.character if choose_story and task.mode == "roleplay" else None
+        limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
 
         @lru_cache(maxsize=2)
-        def candidates(primary, folded, *, perspective=False):
-            # The reader needs later disclosures as well as the earlier, trimmed event.
-            if perspective:
-                primary = folded = len(indexed)
-            limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
-            hits = story_candidates(message, indexed, primary, folded, dates, limit=limit,
-                                    semantic=story_vectors or perspective, perspective=perspective)
-            if not perspective or story_vectors:
-                return hits
+        def candidates(primary, folded):
+            return story_candidates(message, indexed, primary, folded, dates, limit=limit, semantic=story_vectors)
+
+        def matched_exchange(hits):
             # Supply both sides of a matched exchange, even without an encoder.
             direct = [hit for hit in hits if not hit[0].get("semantic_only")]
             if not direct:
@@ -598,17 +594,20 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     or any(term in hit[1]["quote"].casefold() for term in terms)]
 
         def review_candidates(primary, folded):
+            if not character:
+                return candidates(primary, folded), (), {}
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
-            path = allowed_scene_path(indexed[start:]) if mixed_scene or review_parts else ()
+            needs_path = mixed_scene or review_parts or any(s.get("knowledge") for s in summaries)
+            path = allowed_scene_path(indexed[start:]) if needs_path else ()
             if review_parts and len(path) == len(indexed) - start:
                 parent_stage = starts.get(len(path)) if start < len(inherited) else None
                 review["父开场"] = (parent_opening, parent_stage)
-            if not mixed_scene:
-                return candidates(primary, folded, perspective=bool(character)), (), review
-            limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
-            facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
-                                     semantic=True, perspective=True, mixed_scene=True,
+            # Check later disclosures as well as earlier events, even when the transcript fits.
+            facts = story_candidates(message, path if mixed_scene else indexed, len(indexed), len(indexed),
+                                     dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
                                      hints=knowledge_hints(summaries, path, session.get("character_id"), revision))
+            if not mixed_scene:
+                return facts if story_vectors else matched_exchange(facts), (), review
             return facts, scene_hits(path, dates, character), review
 
         def recover(primary, folded):
