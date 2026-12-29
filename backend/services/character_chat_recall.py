@@ -314,7 +314,7 @@ def _track_story_copies(hits, turns, dates):
     """Deduplication saves reader space, but every copy still needs its own history mask."""
     @lru_cache(maxsize=64)
     def sentences(text):
-        return tuple(quote_lines(text))
+        return tuple(quote_lines(text, dialogue=True))
 
     groups = {}
     for location, item in hits:
@@ -411,7 +411,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             collect = semantic and len(extra) - len(repeats) < limit
             if not plot_line(turn, role) or (not collect and not any(t in text for t in needles)):
                 continue
-            for sequence, line in reversed(list(enumerate(quote_lines(turn[key], dialogue=mixed_scene)))):
+            lines = quote_lines(turn[key], dialogue=perspective or mixed_scene)
+            for sequence, line in reversed(list(enumerate(lines))):
                 if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
                     continue
                 text = line.casefold()
@@ -512,7 +513,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for role, key in (("user", "message"), ("assistant", "reply")):
             if not plot_line(other, role):
                 continue
-            line = next(quote_lines(other[key], dialogue=mixed_scene), "")
+            line = next(quote_lines(other[key], dialogue=perspective or mixed_scene), "")
             if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")) or not grams(line) & grams(previous):
                 continue
             if excluded is not None and not any(

@@ -250,7 +250,7 @@ def _visible_story_history(history, turns, reviewed):
             if not content.endswith(original):
                 raise StorySelectionError()
             prefix = len(content) - len(original)
-            for seq, (start, end) in reversed(list(enumerate(quote_spans(original)))):
+            for seq, (start, end) in reversed(list(enumerate(quote_spans(original, dialogue=True)))):
                 if seq in skip:
                     content = content[:prefix + start] + "…" + content[prefix + end:]
             visible[i] = {**item, "content": content}

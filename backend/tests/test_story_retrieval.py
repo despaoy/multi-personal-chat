@@ -783,6 +783,30 @@ async def test_mixed_question_cannot_restore_history_across_a_recall_boundary(st
     assert calls == [True]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("informed", [True, False])
+async def test_roleplay_reviews_and_masks_the_whole_measurement(story_session, informed):
+    _, session = story_session
+    fact = "夜子看到红布订单上写着3.75米。" if informed else "夜子离开后，我把红布长度改为3.75米。"
+    lines = [fact + "她提着蓝伞。", *(f"橱窗摆着第{i}号木偶。" for i in range(22))]
+    turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        items = json.loads(messages[-1]["content"])["candidates"]
+        assert [item["quote"] for item in items] == [fact]
+        return '["仅结果",["目睹","成立",1,"3.75米"]]' if informed else '["不明"]'
+
+    request = prepare_request(session, turns, "夜子，红布多长？", complete_path=True, story_vectors=False)
+    result = await generate_character_response(request, generate)
+    answer = str(result.plan.messages)
+    assert ("3.75米" in answer) == informed
+    assert "75米" not in answer.replace("3.75米", "")
+    assert fact not in answer
+
+
 def test_mixed_review_keeps_decimal_values_and_sentence_boundaries():
     from services.character_chat_recall import quote_lines
 
