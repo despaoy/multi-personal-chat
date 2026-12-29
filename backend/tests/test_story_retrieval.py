@@ -360,6 +360,27 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
         select(["前", "无"], "沿革", [1, "三号栈桥"])
 
 
+def test_masking_a_delivery_cannot_turn_a_private_correction_into_a_relay():
+    from services.character_chat_selection import _selected
+
+    notice = {"role": "user", "quote": "广播通知：演出改为周五，在西厅集合。"}
+    pool = [{"role": "user", "quote": "主办方私下把集合地点改到西厅。"},
+            notice, {"role": "assistant", "quote": "只听到前半句。", "同轮输入": 2},
+            notice, {"role": "assistant", "quote": "什么也没听到。", "同轮输入": 4}]
+
+    def review(received, source, fact):
+        decision = ["含来源", ["转述", "成立", source, fact, "广播", "广播"]]
+        return _selected({"接收": [received, "无"], "依据": decision}, pool, "夜子")
+
+    for source in (2, [1, 2], [2, 2]):
+        with pytest.raises(ValueError):
+            review("前", source, "西厅")
+    with pytest.raises(ValueError):
+        review("后", [2, 2], "西厅")  # The speaker is outside the received text.
+    assert review("前", [2, 2], "周五")[0]["quote"] == "周五"
+    assert review("全", [2, 2], "西厅")[0]["quote"] == "西厅"
+
+
 @pytest.mark.parametrize("count", [4, 12, 24])
 @pytest.mark.parametrize("limit", [16, 48])
 def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):

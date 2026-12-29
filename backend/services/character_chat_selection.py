@@ -263,7 +263,7 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
-def _known_facts(scope, facts, candidates, openings=None, references=()):
+def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
             if fact in (["不知"], ["不明"]) or (
@@ -317,8 +317,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
             raise ValueError("Invalid fact source")
         if not excerpt and (not allow_full_line or method == "目睹"):
             raise ValueError("Explicit story excerpt required")
-        original = candidates[i - 1]["quote"]
-        span = excerpt[0] if excerpt else original
+        span = excerpt[0] if excerpt else candidates[i - 1]["quote"]
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
         relay = {}
@@ -327,7 +326,11 @@ def _known_facts(scope, facts, candidates, openings=None, references=()):
             if method != "转述" or status == "不明":
                 raise ValueError("Invalid story relay")
             relay = dict(zip(("传话人", "传递方式"), excerpt[1:], strict=False))
-            i, delivery = _relay_sources(candidates, i, span, relay)
+            # Resolve attribution before masking. Removing part of a delivery must
+            # never reassign its words to an earlier, private account.
+            i, delivery = _relay_sources(original or candidates, i, span, relay)
+            if original and any(_find_excerpt(candidates[delivery - 1]["quote"], word) < 0 for word in relay.values()):
+                raise ValueError("Relay outside received text")
             if expected and expected != (i, delivery):
                 raise ValueError("Relay references do not match the verified sources")
             # A quotation with its own introduction may address a different listener.
@@ -551,6 +554,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
               references=()):
     parts = _report_parts(candidates) if character else {}
     report = None
+    original = None
     if parts and items != ["不明"]:
         if not isinstance(items, dict) or set(items) != {"接收", "依据"}:
             raise ValueError("Missing report reception")
@@ -568,7 +572,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         if items[0] == "沿革":
             selected = _timeline(items[1:], candidates, openings, timeline_limit, references)
         else:
-            selected = report or _known_facts(items[0], items[1:], candidates, openings, references)
+            selected = report or _known_facts(items[0], items[1:], candidates, openings, references, original=original)
         for item in selected:
             item.pop("同条上句", None)
             item.pop("同轮输入", None)
