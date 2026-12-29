@@ -147,12 +147,21 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  openings=openings, references=(*references, *background))
 
 
+def _cuts_number(text, offset):
+    if not 0 < offset < len(text):
+        return False
+    left, right = text[offset - 1], text[offset]
+    if left in ".．" and offset >= 2:
+        left = text[offset - 2]
+    elif right in ".．" and offset + 1 < len(text):
+        right = text[offset + 1]
+    return left.isdecimal() and right.isdecimal()
+
+
 def _find_excerpt(text, span, start=0):
-    """Match verbatim without turning part of a digit sequence into a different value."""
+    """Match verbatim without turning part of a number into a different value."""
     while (offset := text.find(span, start)) >= 0:
-        end = offset + len(span)
-        if not (offset and span[0].isdecimal() and text[offset - 1].isdecimal()
-                or end < len(text) and span[-1].isdecimal() and text[end].isdecimal()):
+        if not _cuts_number(text, offset) and not _cuts_number(text, offset + len(span)):
             return offset
         start = offset + 1
     return -1
