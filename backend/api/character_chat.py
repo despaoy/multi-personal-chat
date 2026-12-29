@@ -339,6 +339,15 @@ def _summary_options(app, repo, session, turns=None):
     return {"status": status, "pending_turns": count}
 
 
+def _attach_author_clues(repo, session, local=None):
+    state = session["state"]
+    if "creative" in state and any(segment.get("knowledge") for segment in state.get("summaries", [])):
+        if local is None:
+            local = repo.local_story_turns(session["owner_user_id"], session["id"])
+        session["state"] = author_story_state(session, local)
+    return local
+
+
 def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, app):
     # Rewind states are mutable, so only the compact web reader may reuse a prefix.
     cursor = None if include_turn_states else after_turn
@@ -359,11 +368,7 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
     if "creative" in session["state"]:
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
-        local = None if cursor else turns
-        if any(segment.get("knowledge") for segment in session["state"].get("summaries", [])):
-            if local is None:
-                local = repo.local_story_turns(owner, session_id)
-            session["state"] = author_story_state(session, local)
+        local = _attach_author_clues(repo, session, None if cursor else turns)
         result["creative_summary"] = _summary_options(app, repo, session, local)
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
@@ -582,7 +587,9 @@ async def generation_event_stream(session_id: str, request_id: str, owner=Depend
 
 @router.post("/{session_id}/messages/{turn_id}/retract")
 def retract_message(session_id: str, turn_id: str, body: Revision, owner=Depends(account), repo=Depends(repository)):
-    return call(repo.retract, owner, session_id, turn_id, body.revision)
+    session = call(repo.retract, owner, session_id, turn_id, body.revision)
+    _attach_author_clues(repo, session)
+    return session
 
 
 @router.post("/{session_id}/turns/{turn_id}/revision")

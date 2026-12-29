@@ -187,6 +187,12 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     assert client.get(f"{root}/{child['id']}").json()["session"]["state"]["cast_knowledge"] == expected
     child["character_revision"] += 1
     assert not author_story_state(child, [])["cast_knowledge"]
+    receipt = client.post(f"{url}/messages/{last['id']}/retract", json={"revision": current["revision"]}).json()
+    retained = receipt["state"]
+    assert retained["cast_knowledge"] == retained["summaries"][0]["knowledge_clues"] == expected
+    assert retained == client.get(url).json()["session"]["state"]
+    current = repo.get("1", sid)
+    assert "cast_knowledge" not in current["state"]
     repo.update_creative("1", sid, current["revision"], {**config, "settings": [{**card, "title": "船长"}]})
     assert client.get(url).json()["session"]["state"]["cast_knowledge"] == []
     client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
