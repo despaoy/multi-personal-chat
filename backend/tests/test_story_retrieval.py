@@ -1816,17 +1816,19 @@ async def test_compound_question_keeps_sender_for_a_lower_ranked_fact(story_sess
     await generate_character_response(request, generate)
 
 
-def test_dense_hints_share_embedding_slots_with_unmarked_history():
+@pytest.mark.parametrize("count, position", [(25, 0), (80, 6)])
+def test_dense_hints_share_embedding_slots_with_unmarked_history(count, position):
     from services.character_chat_recall import story_candidates
 
     old = "我在南岸书店当过店员。"
     update = "后来搬去海边开渔具铺了。"
-    lines = [old] + [f"我读到第{i}页的公告。" for i in range(25)]
+    lines = [f"我读到第{i}页的公告。" for i in range(count)]
+    lines.insert(position, old)
     lines += [f"墙上挂着写有{chr(0x4e00 + i)}字的纸条。" for i in range(70)]
     lines[-24] = update
     indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
                for i, line in enumerate(lines)]
-    hints = {(i, "user", lines[i]) for i in range(26)}
+    hints = {(i, "user", lines[i]) for i in range(count + 1)}
 
     def pool():
         hits = story_candidates("你以前在哪儿工作过？", indexed, len(lines), 0, {}, limit=48,
@@ -1836,8 +1838,8 @@ def test_dense_hints_share_embedding_slots_with_unmarked_history():
     quotes = pool()
     assert len(quotes) == 48 and quotes[:16] == list(reversed(lines[-16:]))
     assert old in quotes and update in quotes
-    turn, _, folded, pos = indexed[1]
-    indexed[1] = turn, False, folded, pos
+    turn, _, folded, pos = indexed[position + 1]
+    indexed[position + 1] = turn, False, folded, pos
     assert old not in pool()
 
 

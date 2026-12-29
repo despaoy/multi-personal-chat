@@ -458,6 +458,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
     hinted_turns = {(pos, role) for pos, role, _ in hints} if diversify else set()
     hinted = []
+    hint_patterns = Counter()
+    redundant_hints = []
     patterns = Counter()
     repeats = set()
     rows = []
@@ -498,7 +500,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
             collect = semantic and len(extra) - len(repeats) < limit
-            check_hint = len(hinted) < limit and (turn["position"], role) in hinted_turns
+            check_hint = (turn["position"], role) in hinted_turns and (len(hinted) < limit or bool(redundant_hints))
             if not plot_line(turn, role) or (not collect and not check_hint and not any(t in text for t in needles)):
                 continue
             lines = list(quote_lines(turn[key], dialogue=perspective or mixed_scene))
@@ -530,9 +532,23 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     # from unmarked repetitions, without letting boilerplate fill the batch.
                     identity = (turn["session_id"], role, line)
                     key = (*identity, None)
-                    if check_hint and len(hinted) < limit and (turn["position"], role, line) in hints:
+                    if check_hint and (turn["position"], role, line) in hints:
                         key = (*identity, "earliest" if (*identity, "latest") in extra else "latest")
                         if key not in extra:
+                            # Keep recent receipts intact. Older distinct clues may replace
+                            # surplus numbered copies before the embedding batch is sealed.
+                            pattern = (turn["session_id"], role, re.sub(r"\d+", "#", line))
+                            surplus = hint_patterns[pattern] >= MAX_RECOVERED_QUOTES
+                            if len(hinted) >= limit:
+                                if not redundant_hints or surplus:
+                                    continue
+                                discard = redundant_hints.pop()
+                                hinted.remove(discard)
+                                del extra[discard]
+                            if len(hinted) >= STORY_READER_LIMIT and surplus:
+                                redundant_hints.append(key)
+                            else:
+                                hint_patterns[pattern] += 1
                             hinted.append(key)
                     elif key in extra or len(extra) - len(repeats) >= limit:
                         continue
