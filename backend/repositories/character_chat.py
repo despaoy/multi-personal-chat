@@ -179,6 +179,23 @@ class CharacterChatRepository:
         self.get(owner, session_id)
         return self._active_turns(owner, session_id)
 
+    def story_start_states(self, session, segment):
+        """Settings can be edited after a turn. Read the checkpoint immediately before it."""
+        params = {f"t{i}": turn["id"] for i, turn in enumerate(segment)}
+        if not params:
+            return {}
+        ids = ",".join(f":{key}" for key in params)
+        rows = self.database.execute_sql(
+            "SELECT t.id,(SELECT p.state_after_json FROM character_chat_turns p "
+            "WHERE p.session_id=t.session_id AND p.active=1 AND p.position<t.position "
+            "ORDER BY p.position DESC LIMIT 1) AS prior FROM character_chat_turns t "
+            "JOIN character_chat_sessions s ON s.id=t.session_id "
+            f"WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 AND t.id IN ({ids})",
+            {**params, "owner": session["owner_user_id"], "session": session["id"]},
+        )
+        return {row["id"]: json.loads(row["prior"]) if row["prior"] else session["baseline"]["state"]
+                for row in rows}
+
     def local_story_turns(self, owner, session_id, *, before=None):
         """Only the active plot written here, without source snapshots or inherited turns."""
         rows = self.database.execute_sql(

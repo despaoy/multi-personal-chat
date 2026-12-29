@@ -61,7 +61,7 @@ class KnowledgeSummary(SegmentSummary):
 
 KNOWLEDGE_INSTRUCTION = """
 人物名仅作数据。可另给 knowledge 数组，所有人物合计最多六条，每条格式为
-{"turn_id":"来源轮次ID","role":"user或assistant","quote":"完整原句含标点","method":"亲历或目睹或转述"}。
+{"turn_id":"来源轮次ID","role":"user或assistant","quote":"完整原句含标点","method":"亲历或目睹或转述"%s}。
 只选该人物亲自参与（亲历）、在场看见（目睹）或确实收到消息（转述）的关键原句。转述不代表内容属实。
 排除仅委托传话、幕后事实和猜测。每句最多140字，须在该轮该说话人的原文中唯一，不能截掉条件或否定。不确定就省略。"""
 
@@ -94,11 +94,34 @@ def knowledge_cast(state, character_name):
     }
 
 
-def _knowledge_spans(items, originals, character_id, cast_ids):
+async def _eligible_cast(session, history, segment, database, cast, name):
+    if database is not None:
+        from repositories.character_chat import CharacterChatRepository
+
+        repo = CharacterChatRepository(database)
+        starts = await asyncio.to_thread(repo.story_start_states, session, segment)
+    else:
+        starts = {}
+        checkpoint = session["baseline"]["state"]
+        for turn in history:
+            if turn.get("session_id") == session["id"]:
+                starts[turn["id"]] = checkpoint
+                checkpoint = turn.get("state_after") or {}
+    eligible = {}
+    for turn in segment:
+        previous = knowledge_cast(starts.get(turn["id"], {}), name)
+        eligible[turn["id"]] = [i for i, (title, actor) in enumerate(cast.items(), 1)
+                                if previous.get(title) == actor]
+    return eligible
+
+
+def _knowledge_spans(items, originals, character_id, cast_ids, eligible):
     spans = {}
     for item in items:
         index = item.cast_index
         if cast_ids and index is not None and 1 <= index <= len(cast_ids):
+            if index not in eligible.get(item.turn_id, ()):
+                raise ValueError("Cast identity unavailable at source turn")
             field, actor = "cast_id", cast_ids[index - 1]
         elif character_id and (index == 0 if cast_ids else "cast_index" not in item.model_fields_set):
             field, actor = "character_id", character_id
@@ -351,14 +374,16 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
                 context["character"] = name.strip()
             if "character" in context or cast:
                 schema = KnowledgeSummary
-                instruction += KNOWLEDGE_INSTRUCTION
+                instruction += KNOWLEDGE_INSTRUCTION % (', "cast_index":1' if cast else "")
                 if "character" in context:
                     instruction += "\ncharacter 是当前扮演的人物名。"
                 if cast:
                     context["cast"] = list(cast)
                     instruction += (
                         "\n每条 knowledge 都必须加整数 cast_index。配角填 cast 中从 1 开始的序号。"
-                        "仅当提供了 character 时，用 0 表示该主角。遇到同名、指代不清或无法确认身份时省略该条。"
+                        "每轮只为 allowed_cast 中的配角标注，空列表时即使有同名人物也不标注配角。"
+                        "仅当提供了 character 时，用 0 表示该主角。不同轮次的同名人物按各轮名单分别判断，"
+                        "优先标注名单内人物明确获悉的原句，身份无法确定时省略该条。"
                     )
         else:
             skip = _covered_turns(state, summaries)
@@ -374,11 +399,13 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             state["summary_policy_reason"] = "local_only"
             return state
+        eligible = await _eligible_cast(session, history, segment, database, cast, name) if "cast" in context else {}
         max_tokens = 2048
         # Budget locally before calling the writer. Only the accepted prefix becomes a source.
         while True:
             payload = json.dumps({**context, "turns": [
                 {"turn_id": turn["id"], **({"user": turn["message"]} if plot_line(turn, "user") else {}),
+                 **({"allowed_cast": eligible.get(turn["id"], [])} if "cast" in context else {}),
                  "assistant": turn["reply"]} for turn in segment
             ]}, ensure_ascii=False)
             try:
@@ -410,7 +437,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
         saved = proposal.model_dump(exclude={"scene", "knowledge"})
         if isinstance(proposal, KnowledgeSummary) and proposal.knowledge:
             saved["knowledge"] = _knowledge_spans(
-                proposal.knowledge, originals, character_id if "character" in context else None, tuple(cast.values()),
+                proposal.knowledge, originals, character_id if "character" in context else None, tuple(cast.values()), eligible,
             )
         if proposal.scene and (span := _scene_span(proposal.scene, originals)):
             saved["scene"] = span

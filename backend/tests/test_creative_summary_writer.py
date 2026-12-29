@@ -164,6 +164,7 @@ def _cast_session(branch, mode):
              for i, name in enumerate(("白鹭", "青岚", "小雨", "小雨", "司书", "小满"))]
     session["state"]["creative"].update(mode=mode, settings=cards)
     session["state"]["cast_ids"] = {card["id"]: f"internal-{i}" for i, card in enumerate(cards)}
+    session["baseline"]["state"] = session["state"]
     turn = dict(id="one", session_id=session["id"], message="继续。", reply="白鹭和司书看到小满推开北门。")
     return session, turn, dict(turn_id="one", role="assistant", quote=turn["reply"], method="目睹")
 
@@ -199,6 +200,34 @@ async def test_cast_requires_an_available_actor_and_verified_source(branch, fiel
     writer.complete.return_value = _proposal(turn, scene=None, knowledge=[{**marker, **fields}])
     state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
     assert state["summary_processing"] == "failed" and not state.get("summaries")
+
+
+@pytest.mark.asyncio
+async def test_delayed_summary_does_not_assign_old_turns_to_a_recreated_namesake(branch):
+    repo, session = branch
+    card = dict(id="a", kind="character", title="小满", content="船长", enabled=True, locked=False, track_knowledge=True)
+
+    def save(current, setting):
+        return repo.update_creative("1", current["id"], current["revision"],
+                                    {**current["state"]["creative"], "settings": [setting]})
+
+    session = save(session, card)
+    old = repo.commit_turn(session, "old", "海风吹过。", "船长小满目睹蓝旗升起。", "test")
+    session = save(repo.get("1", session["id"]), {**card, "id": "b", "content": "琴师"})
+    new = repo.commit_turn(session, "new", "月色正好。", "琴师小满看见了琵琶。", "test")
+    session, history = repo.snapshot("1", session["id"], include_active_states=False)
+    writer = AsyncMock()
+    summarize = partial(enrich_summary, session, history, "job", database=repo.database, config=CONFIG, completion=writer)
+    for target in (old, new):
+        marker = dict(turn_id=target["id"], role="assistant", quote=target["reply"], method="目睹", cast_index=1)
+        writer.complete.return_value = _proposal(new, scene=None, knowledge=[marker])
+        state = await summarize()
+        turns = json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]
+        assert [t["allowed_cast"] for t in turns] == [[], [1]]
+        if target is old:
+            assert state["summary_processing"] == "failed" and not state.get("summaries")
+        else:
+            assert state["summaries"][0]["knowledge"][0]["cast_id"] == session["state"]["cast_ids"]["b"]
 
 
 @pytest.mark.asyncio
