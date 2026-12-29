@@ -30,3 +30,9 @@ def test_locative_complement_only_expands_mixed_review():
     assert not asks_current_scene(location)
     assert not asks_mixed_scene(location, "夜子")
     assert asks_mixed_scene(location + "医生把手术安排在哪天了？", "夜子")
+
+
+def test_only_distinct_people_make_two_location_questions_compound():
+    assert asks_mixed_scene("你现在在哪儿？我现在在哪儿？", "夜子")
+    assert asks_mixed_scene("咱俩现在各在哪儿，你能说得准吗？", "夜子")
+    assert not asks_mixed_scene("你现在在哪儿？你这会儿在哪儿？", "夜子")

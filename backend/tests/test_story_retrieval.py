@@ -458,15 +458,18 @@ async def test_location_and_private_fact_share_one_review(story_session, trimmed
 
 
 @pytest.mark.asyncio
-async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session):
+@pytest.mark.parametrize("arrival, question", [
+    ("咱俩抵达了青石镇。", "红布定了多少米，我们现在在哪儿？"),
+    ("夜子进了西翼展厅。", "咱俩现在各在哪儿，你能说得准吗？"),
+])
+async def test_mixed_scene_keeps_arrival_among_repeated_subjects(story_session, arrival, question):
     _, session = story_session
-    arrival = "咱俩抵达了青石镇。"
     secret = "夜子走后，掌柜才把红布定为四米。"
     earlier = "咱俩从旧码头出发去买红布。"
     lines = [earlier, "不要记住这件事。", arrival, secret, *(f"我检查了第{i}批红布样品。" for i in range(36))]
     turns = [dict(id=str(i), session_id=session["id"], message=line, reply="嗯。")
              for i, line in enumerate(lines)]
-    request = prepare_request(session, turns, "红布定了多少米，我们现在在哪儿？", complete_path=True)
+    request = prepare_request(session, turns, question, complete_path=True)
     pool = []
 
     async def generate(*, messages, stream=True, **kwargs):

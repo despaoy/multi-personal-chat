@@ -23,10 +23,9 @@ class SceneRecallError(RuntimeError):
     code = "scene_recall_failed"
 
 
-_SCENE_PREFIX = (
-    r"(?<![^，,。！？!?、\s])(?:我们俩?|咱们|咱俩|我俩|我和你|你和我)?"
-    r"(?:现在|此刻|目前|这会儿|眼下|如今)(?:到底|究竟|已经|又|正)?"
-)
+_BOUNDARY = r"(?<![^，,。！？!?、\s])"
+_NOW = r"(?:现在|此刻|目前|这会儿|眼下|如今)(?:到底|究竟|已经|又|正)?"
+_SCENE_PREFIX = _BOUNDARY + r"(?:我们俩?|咱们|咱俩|我俩|我和你|你和我)?" + _NOW
 _SCENE_SUFFIX = (
     r"(?:哪里|哪儿|哪一站|何处|什么地方|哪)"
     r"(?:了|呢|啊|呀|啦)*[？?。！!，,\s]*(?:$|[？?，,])"
@@ -34,7 +33,10 @@ _SCENE_SUFFIX = (
 
 _CURRENT_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|走到|到|在)" + _SCENE_SUFFIX)
 # Compound questions can express location with a locative complement (坐在、回到).
-_MIXED_SCENE = re.compile(_SCENE_PREFIX + r"(?:身处|位于|[坐站住停]?在|[走回]?到)" + _SCENE_SUFFIX)
+_MIXED_SCENE = re.compile(
+    rf"(?:{_SCENE_PREFIX}(?:各|分别)?|{_BOUNDARY}(?P<person>[你我])(?:这边|那边)?(?:{_NOW})?人?)"
+    + r"(?:身处|位于|[坐站住停]?在|[走回]?到)" + _SCENE_SUFFIX
+)
 
 
 def asks_current_scene(message):
@@ -51,9 +53,17 @@ def asks_mixed_scene(message, character):
         outside, _ = masked_quotes(message)
     except ValueError:
         return False
-    rest, count = _MIXED_SCENE.subn("，", outside.strip())
-    if not count:
+    subjects = set()
+
+    def remove_location(match):
+        subjects.add(match["person"])
+        return "，"
+
+    rest = _MIXED_SCENE.sub(remove_location, outside.strip())
+    if not subjects:
         return False
+    if len(subjects) > 1:
+        return True
     for part in re.split(r"[，,。！!；;\n]", rest):
         clause = part.strip()
         if clause.rstrip("？?").strip() in ("", character):
@@ -71,7 +81,7 @@ _INSTRUCTION = """从虚构对话中找出说话人和听者此刻共同所在�
 例：1我们在车站。2你走了，我留下。选0。"""
 
 
-def _candidates(rows, *, ranked=False):
+def _candidates(rows, *, ranked=False, character=None):
     # Prefer shared actions over repetitive filler, preserving chronology for the judge.
     seen, patterns = set(), set()
     preferred, repeated, others = [], [], []
@@ -82,7 +92,7 @@ def _candidates(rows, *, ranked=False):
             for seq, quote in reversed(list(enumerate(quote_lines(turn[key])))):
                 if not 3 <= len(quote) <= 140 or quote in seen:
                     continue
-                priority = re.search(r"我|你|咱|俩|共同|一起|抵达|离开|更正|说错", quote)
+                priority = (character and character in quote) or re.search(r"我|你|咱|俩|共同|一起|抵达|离开|更正|说错", quote)
                 bucket = preferred if priority else others
                 if ranked and priority:
                     # Repeated actions differing only by a number should not crowd out a move.
@@ -109,12 +119,12 @@ def allowed_scene_path(indexed):
     return indexed
 
 
-def scene_hits(path, dates):
+def scene_hits(path, dates, character):
     rows = [(t, False) for t, *_ in path]
     hits = [
         (dict(session_id=t["session_id"], position=t["position"], sequence=seq),
          _quote(t, item["role"], item["quote"], dates))
-        for t, seq, _, item in _candidates(rows, ranked=True)
+        for t, seq, _, item in _candidates(rows, ranked=True, character=character)
     ]
     _track_story_copies(hits, (t for t, *_ in path), dates)
     return hits

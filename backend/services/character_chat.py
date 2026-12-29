@@ -560,7 +560,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
             facts = story_candidates(message, path, len(indexed), len(indexed), dates, limit=limit,
                                      semantic=True, perspective=True)
-            return facts, scene_hits(path, dates)
+            return facts, scene_hits(path, dates, character)
 
         def recover(primary, folded):
             if mixed_scene:

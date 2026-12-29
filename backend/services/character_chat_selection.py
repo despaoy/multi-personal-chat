@@ -287,7 +287,9 @@ async def select_evidence(question, candidates, generate, window, *, character=N
     if character:
         if scene:
             instruction += (
-                "\n当前位置按双方实际抵达、离开和后续变动判断，排除计划、回忆和他人的位置。"
+                "\n提问的‘你’指角色，但原话可能用第二人称写玩家，如‘你和角色’里的‘你’是玩家。"
+                "先分清每个人，再按实际移动核对当前位置，排除计划和回忆。"
+                "问各自位置时按人作答，不把两人的移动串成沿革。分开后只知道先前约定、没获悉对方现址的，该项填[\"不明\"]。"
                 "摘录要能辨认所在场所，同句中已知的具体落脚点也一并保留。其余各问分别核对知情范围。"
             )
         body["character"] = character
