@@ -208,6 +208,26 @@ def test_shortlist_preserves_vector_only_slots_and_favors_joint_matches(monkeypa
     assert {*range(9), 18, 19} <= {int(item["quote"]) for item in selected}
 
 
+def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    def hit(i):
+        return dict(session_id="s", position=i, sequence=0), dict(role="user", quote=str(i))
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            # Repeated actions score higher individually than either distinct detail.
+            return np.array([[1, 0, 0], *([[0.8, 0.6, 0]] * 16), [0.6, -0.8, 0], [0.6, 0, 0.8]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    selected = _shortlist("地点和两件事", [hit(i) for i in range(18)], True, roleplay=True,
+                          scenes=[hit(i) for i in range(18, 26)])
+    assert [int(item["quote"]) for item in selected] == [*range(6), *range(16, 26)]
+
+
 def test_common_name_does_not_crowd_paraphrases_out_of_embedding_pool():
     from services.character_chat_recall import story_candidates
 

@@ -32,6 +32,18 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
 
 
+def _mixed_fact_order(order, scores, documents):
+    """Keep lexical leaders, then spend two fact slots on relevant, distinct passages."""
+    split = MIXED_FACT_BUDGET - 2
+    chosen, remaining = order[:split], order[split:]
+    while len(chosen) < MIXED_FACT_BUDGET and remaining:
+        # Maximal marginal relevance: subtract similarity to the closest selected passage.
+        best = max(remaining, key=lambda i: scores[i] - 0.5 * max(documents[i] @ documents[j] for j in chosen))
+        chosen.append(best)
+        remaining.remove(best)
+    return chosen + remaining
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes=()):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -55,13 +67,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, reviewed=None, scenes
                        if rank > protected and protected <= i < direct}
             lexical = iter(sorted(product, key=product.get))
             order = [next(lexical) if i in product else i for i in order]
-        indices = dict.fromkeys([*range(min(direct, protected)), *order])
+        indices = list(dict.fromkeys([*range(min(direct, protected)), *order]))
+        if scenes and len(hits) > limit and direct >= MIXED_FACT_BUDGET:
+            # Otherwise the protected lexical prefix fills every slot before the scene merge.
+            indices = _mixed_fact_order(indices, scores, documents)
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
             hits = [hit for hit in hits if hit[0]["position"] in positions]
         else:
-            hits = [hits[i] for i in list(indices)[:limit]]
+            hits = [hits[i] for i in indices[:limit]]
 
     def chronology(hit):
         turn, item = hit
