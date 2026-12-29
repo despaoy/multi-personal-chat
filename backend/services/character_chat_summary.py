@@ -105,18 +105,24 @@ async def _turn_identities(session, history, segment, database, cast, name):
         checkpoint = session["baseline"]["state"]
         for turn in history:
             if turn.get("session_id") == session["id"]:
-                starts[turn["id"]] = checkpoint
+                for role in ("user", "assistant"):
+                    starts[turn["id"], role] = checkpoint
                 checkpoint = turn.get("state_after") or {}
     eligible = {}
     ambiguous = set()
-    for turn in segment:
-        start = starts.get(turn["id"], {})
+    for (turn_id, role), start in starts.items():
         if has_actor_card(start.get("creative", {}).get("settings", ()), name):
-            ambiguous.add(turn["id"])
+            ambiguous.add(turn_id)
         previous = knowledge_cast(start, name)
-        eligible[turn["id"]] = [i for i, (title, actor) in enumerate(cast.items(), 1)
-                                if previous.get(title) == actor]
+        eligible[turn_id, role] = [i for i, (title, actor) in enumerate(cast.items(), 1)
+                                   if previous.get(title) == actor]
     return eligible, ambiguous
+
+
+def _cast_scope(eligible, turn_id):
+    user = eligible.get((turn_id, "user"), [])
+    reply = eligible.get((turn_id, "assistant"), [])
+    return {"allowed_cast": user, **({"reply_allowed_cast": reply} if reply != user else {})}
 
 
 def _knowledge_spans(items, originals, character_id, cast_ids, eligible):
@@ -124,7 +130,7 @@ def _knowledge_spans(items, originals, character_id, cast_ids, eligible):
     for item in items:
         index = item.cast_index
         if cast_ids and index is not None and 1 <= index <= len(cast_ids):
-            if index not in eligible.get(item.turn_id, ()):
+            if index not in eligible.get((item.turn_id, item.role), ()):
                 raise ValueError("Cast identity unavailable at source turn")
             field, actor = "cast_id", cast_ids[index - 1]
         elif character_id and (index == 0 if cast_ids else "cast_index" not in item.model_fields_set):
@@ -398,6 +404,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
                     instruction += (
                         "\n每条 knowledge 都必须加整数 cast_index。配角填 cast 中从 1 开始的序号。"
                         "每轮只为 allowed_cast 中的配角标注，空列表时即使有同名人物也不标注配角。"
+                        "若有 reply_allowed_cast，assistant 原句只按这份名单判断，user 仍按 allowed_cast。"
                         "仅当提供了 character 时，用 0 表示该主角。不同轮次的同名人物按各轮名单分别判断，"
                         "优先标注名单内人物明确获悉的原句，身份无法确定时省略该条。"
                     )
@@ -427,7 +434,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             sources = {f"T{i}" if creative else turn["id"]: turn for i, turn in enumerate(segment, 1)}
             payload = json.dumps({**context, "turns": [
                 {"turn_id": ref, **({"user": turn["message"]} if plot_line(turn, "user") else {}),
-                 **({"allowed_cast": eligible.get(turn["id"], [])} if "cast" in context else {}),
+                 **(_cast_scope(eligible, turn["id"]) if "cast" in context else {}),
                  **({"同名卡": True} if "character" in context and turn["id"] in ambiguous else {}),
                  "assistant": turn["reply"]} for ref, turn in sources.items()
             ]}, ensure_ascii=False)

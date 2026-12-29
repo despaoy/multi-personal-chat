@@ -255,8 +255,8 @@ async def test_delayed_summary_does_not_assign_old_turns_to_a_recreated_namesake
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("new_input", [False, True])
-async def test_cast_identity_follows_input_across_revisions_and_restore(branch, new_input):
+@pytest.mark.parametrize("action", ["edit", "new_input", "reroll", "restore_reroll"])
+async def test_cast_identity_follows_each_speaker_across_revisions_and_restore(branch, action):
     from services.character_chat import CharacterChatService
     from services.creative_revision import revise_reply
 
@@ -265,28 +265,38 @@ async def test_cast_identity_follows_input_across_revisions_and_restore(branch, 
     card = dict(id="a", kind="character", title="小满", content="船长", enabled=True, locked=False, track_knowledge=True)
     config = {**session["state"]["creative"], "settings": [card]}
     session = repo.update_creative("1", sid, session["revision"], config)
-    old = repo.commit_turn(session, "old", "海风吹过。", "船长小满看见了蓝旗。", "test")
+    old = repo.commit_turn(session, "old", "船长小满看见了灯塔。", "船长小满看见了蓝旗。", "test")
     piano = {**config, "settings": [{**card, "content": "琴师"}]}
     session = repo.update_creative("1", sid, session["revision"] + 1, piano)
-    if new_input:
+    if action != "edit":
         service = CharacterChatService(repo.database, AsyncMock(return_value=("琴师小满看见了琵琶。", "test")))
+        message = "琴房门开了。" if action == "new_input" else old["message"]
         old = await service.generate("1", sid, revision=session["revision"], request_id="new",
-                                     message="琴房门开了。", replace_turn_id=old["id"])
-    edited = revise_reply(repo, "1", sid, old["id"], revision=repo.current_revision("1", sid),
-                          request_id="edit", reply=old["reply"] + "天色已晚。")
-    restored = revise_reply(repo, "1", sid, edited["id"], revision=repo.current_revision("1", sid),
-                            request_id="restore", restore_turn_id=old["id"])
+                                     message=message, replace_turn_id=old["id"])
+    current = old
+    if action != "reroll":
+        edited = revise_reply(repo, "1", sid, old["id"], revision=repo.current_revision("1", sid),
+                              request_id="edit", reply=old["reply"] + "天色已晚。")
+        current = revise_reply(repo, "1", sid, edited["id"], revision=repo.current_revision("1", sid),
+                               request_id="restore", restore_turn_id=old["id"])
     session, history = repo.snapshot("1", sid, include_active_states=False)
     writer = AsyncMock()
-    marker = dict(turn_id="T1", role="assistant", quote=restored["reply"], method="目睹", cast_index=1)
-    writer.complete.return_value = _proposal(restored, scene=None, knowledge=[marker])
-    state = await enrich_summary(session, history, "job", database=repo.database, config=CONFIG, completion=writer)
+    summarize = partial(enrich_summary, session, history, "job", database=repo.database, config=CONFIG, completion=writer)
+    marker = dict(turn_id="T1", role="assistant", quote=current["reply"], method="目睹", cast_index=1)
+    writer.complete.return_value = _proposal(current, scene=None, knowledge=[marker])
+    state = await summarize()
     turn, = json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]
-    assert turn["allowed_cast"] == ([1] if new_input else [])
-    if new_input:
-        assert state["summaries"][0]["knowledge"][0]["cast_id"] == session["state"]["cast_ids"]["a"]
-    else:
+    assert turn["allowed_cast"] == ([1] if action == "new_input" else [])
+    if action == "edit":
         assert state["summary_processing"] == "failed" and not state.get("summaries")
+        return
+    if action in ("reroll", "restore_reroll"):
+        assert turn["reply_allowed_cast"] == [1]
+        invalid = dict(marker, role="user", quote=current["message"])
+        writer.complete.return_value = _proposal(current, scene=None, knowledge=[invalid])
+        rejected = await summarize()
+        assert rejected["summary_processing"] == "failed" and not rejected.get("summaries")
+    assert state["summaries"][0]["knowledge"][0]["cast_id"] == session["state"]["cast_ids"]["a"]
 
 
 @pytest.mark.asyncio

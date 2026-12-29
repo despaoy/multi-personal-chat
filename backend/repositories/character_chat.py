@@ -180,14 +180,18 @@ class CharacterChatRepository:
         return self._active_turns(owner, session_id)
 
     def story_start_states(self, session, segment):
-        """A changed input starts with the replaced turn's settings. Reply edits keep the input's origin."""
+        """Trace inputs to their first use and replies to their actual generation.
+
+        An edit retains the edited reply's origin. A restore skips the version
+        it undoes. Only private edit/restore receipts exceed 128 characters.
+        """
         params = {f"t{i}": turn["id"] for i, turn in enumerate(segment)}
         if not params:
             return {}
         ids = ",".join(f":{key}" for key in params)
         rows = self.database.execute_sql(
             f"""
-            SELECT c.id, CASE WHEN c.changed THEN (
+            SELECT c.id, c.role, CASE WHEN c.changed THEN (
                 SELECT p.state_after_json FROM character_chat_turns p
                 WHERE p.session_id=:session AND p.position=c.pos AND p.active=0
             ) ELSE (
@@ -195,23 +199,27 @@ class CharacterChatRepository:
                 WHERE p.session_id=:session AND p.active=1 AND p.position<c.pos
                 ORDER BY p.position DESC LIMIT 1
             ) END AS prior FROM (
-                WITH RECURSIVE chain(id, pos, previous, message, kind, changed) AS (
-                    SELECT t.id, t.position, t.replaces_turn_id, t.message, t.input_kind, FALSE
+                WITH RECURSIVE chain(id, role, pos, previous, message, kind, receipt, skip_reply, changed) AS (
+                    SELECT t.id, r.role, t.position, t.replaces_turn_id, t.message, t.input_kind,
+                           t.request_id, FALSE, FALSE
                     FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id
+                    CROSS JOIN (SELECT 'user' AS role UNION ALL SELECT 'assistant') r
                     WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 AND t.id IN ({ids})
                     UNION ALL
-                    SELECT c.id, p.position, p.replaces_turn_id, c.message, c.kind,
-                           p.message<>c.message OR p.input_kind<>c.kind
+                    SELECT c.id, c.role, p.position, p.replaces_turn_id, c.message, c.kind, p.request_id,
+                           NOT c.skip_reply AND length(c.receipt)>128 AND substr(c.receipt,1,8)='restore:',
+                           CASE WHEN c.role='user' THEN p.message<>c.message OR p.input_kind<>c.kind
+                                ELSE NOT c.skip_reply AND length(c.receipt)<=128 END
                     FROM chain c JOIN character_chat_turns p ON p.id=c.previous
                     WHERE c.previous IS NOT NULL AND NOT c.changed
                       AND p.session_id=:session AND p.active=0 AND p.position<c.pos
                 )
-                SELECT id, pos, changed FROM chain WHERE changed OR previous IS NULL
+                SELECT id, role, pos, changed FROM chain WHERE changed OR previous IS NULL
             ) c
             """,
             {**params, "owner": session["owner_user_id"], "session": session["id"]},
         )
-        return {row["id"]: json.loads(row["prior"]) if row["prior"] else session["baseline"]["state"]
+        return {(row["id"], row["role"]): json.loads(row["prior"]) if row["prior"] else session["baseline"]["state"]
                 for row in rows}
 
     def local_story_turns(self, owner, session_id, *, before=None):
