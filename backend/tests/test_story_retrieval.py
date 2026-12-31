@@ -1301,6 +1301,42 @@ async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, res
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["before", "discussion", "ambiguous", "excluded", "legacy"])
+async def test_blank_parent_setting_follows_earlier_dialogue_only_with_proof(story_session, case):
+    repo, root = story_session
+    cid = root["character_id"]
+    start = repo.create("1", cid, "起点", hypothesis="夜子叫玩家青竹。", creative=root["state"]["creative"])
+    pivot = repo.commit_turn(start, "one", "夜子叫玩家红豆。", "嗯。", "test")
+    parent = repo.create("1", cid, "中途", source_session_id=start["id"], source_turn_id=pivot["id"],
+                         source_revision=start["revision"] + 1)
+    parent = repo.update_relationship("1", parent["id"], parent["revision"], "familiar", "夜子叫玩家小鹿。")
+    kind = "discussion" if case == "discussion" else "story"
+    turn = repo.commit_turn(parent, "two", "风停了。", "嗯。", "test", input_kind=kind)
+    revision = parent["revision"] + 1
+    if case in ("discussion", "ambiguous"):
+        revision = repo.update_relationship("1", parent["id"], revision, "close", "夜子叫玩家小鹿。")["revision"]
+    child = repo.create("1", cid, "新开场", hypothesis="夜子叫玩家白荷。", source_session_id=parent["id"],
+                        source_turn_id=turn["id"], source_revision=revision)
+    if case == "excluded":
+        child["state"]["summary_excluded_turn_ids"] = [pivot["id"]]
+    if case == "legacy":
+        child["baseline"]["history"][-1].pop("relationship_edits")
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "好。"
+        if case not in ("before", "discussion"):
+            assert "设置调整前的候选条数" not in str(messages[-1])
+            return '["不明"]'
+        return '["沿革",["资料",1,"小鹿"],[1,"红豆"],["开场","白荷"]]'
+
+    request = prepare_request(child, [], "夜子，我先后叫什么名字？", complete_path=True)
+    evidence = _answer_evidence(await generate_character_response(request, generate))
+    if case in ("before", "discussion"):
+        assert [item["quote"] for item in evidence] == ["红豆", "小鹿", "白荷"]
+
+
+@pytest.mark.asyncio
 async def test_namesake_identity_disambiguates_without_becoming_a_citable_source(story_session):
     from services.character_chat_selection import StorySelectionError
 

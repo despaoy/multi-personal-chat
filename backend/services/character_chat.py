@@ -202,7 +202,7 @@ def _inherited_summary_boundary(session, history, relationship, *, direct_only):
     """Follow an unchanged setting back to adjacent checkpoints on its original branch."""
     parent = session.get("source_session_id")
     anchor = relationship.get("source_turn_id")
-    if (not parent or not anchor or not history or history[-1].get("session_id") != parent
+    if (not parent or "source_turn_id" not in relationship or not history or history[-1].get("session_id") != parent
             or history[-1]["id"] != session.get("source_turn_id")):
         return None
     boundary = None
@@ -219,6 +219,17 @@ def _inherited_summary_boundary(session, history, relationship, *, direct_only):
             return boundary if "summary" in prior and prior["summary"] != relationship.get("summary") else None
         if prior != relationship:
             return None
+        if index and not direct_only and branch == parent and history[index - 1].get("session_id") != parent:
+            # A blank fork shares its predecessor's stage. Only date the change
+            # across that join if both possible edit times give the same story order.
+            previous = history[index - 1]
+            checkpoint = previous.get("state_after") or {}
+            blank = "hypothesis" in turn and turn["hypothesis"] == previous.get("hypothesis")
+            known = anchor is None or (anchor == turn["id"] and not plot_line(turn, "assistant"))
+            old = checkpoint.get("relationship", {}).get("summary")
+            if (blank and known and previous.get("session_id") and checkpoint.get("creative")
+                    and "summary" in turn.get("relationship_edits", ()) and old not in (None, relationship.get("summary"))):
+                return index
         if turn["id"] == anchor:
             boundary = index + 1
     return None
