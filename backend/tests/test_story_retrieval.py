@@ -2949,6 +2949,37 @@ def test_denial_boundary_preserves_later_evidence_offsets(separator, blocked):
     check_disclosure(text, "绿旗", "夜子", text.index("绿旗"))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["user", "assistant"])
+@pytest.mark.parametrize("failed", [0, 1])
+async def test_identical_notices_bind_only_their_own_receipt(role, failed):
+    from services.character_chat_selection import StorySelectionError, select_story
+
+    notice = "青竹打电话通知夜子八点开船。"
+    denial = "夜子没接到电话。"
+    receipts = ["夜子听清了。"] * 2
+    receipts[failed] = denial
+    loc = dict(session_id="s", position=2)
+    field = "message" if role == "user" else "reply"
+    turn = dict(loc, message=notice, reply=notice)
+    turn[field] = "".join(notice + receipt for receipt in receipts)
+    hits = [(dict(loc, sequence=i), dict(role=role, quote=notice)) for i in (2, 0)]
+
+    async def select(index):
+        async def review(*, messages, **kwargs):
+            assert denial not in str(messages) and "_receipt_context" not in str(messages)
+            return json.dumps(["仅结果", ["转述", "成立", index, "八点"]])
+
+        return await select_story("几点开船？", hits, review, 8192, False,
+                                  character="夜子", history=[(turn, True, False, 0)])
+
+    with pytest.raises(StorySelectionError) as exc:
+        await select(failed + 1)
+    assert "withheld" in str(exc.value.__cause__)
+    result = await select(2 - failed)
+    assert result[0]["quote"] == "八点" and "_receipt_context" not in str(result)
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 
