@@ -2324,6 +2324,21 @@ def test_reference_title_cannot_bypass_withheld_body(scope):
     assert select("夜子")[0]["quote"] == "银狐"
 
 
+@pytest.mark.parametrize("text", ["夜子不知道母亲是银狐。", "母亲是银狐，夜子并不知情。"])
+def test_explicit_ignorance_is_scoped_to_the_character_and_statement(text):
+    from services.character_chat_selection import _selected
+
+    def select(line, span="银狐"):
+        return _selected(["仅结果", ["资料", 1, span]], [], "夜子", references=[dict(content=line)])
+
+    with pytest.raises(ValueError, match="withheld"):
+        select(text)
+    assert select(text.replace("夜子", "小夜子"))
+    assert select(text.replace("夜子", "夜子晴"))
+    assert select(text.replace("。", "？"))
+    assert select(text + "青竹后来告诉夜子母亲叫银狐。", "母亲叫银狐")
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 

@@ -383,6 +383,22 @@ def _disclosure_context(candidates, original, source, character, *spans):
     return visible
 
 
+def _explicitly_unknown(text, actor, start, end):
+    """Check only assertions overlapping the excerpt, not later disclosures or questions."""
+    if "不知" not in text:
+        return False
+    subject = rf"{actor}(?:并|还|仍)?不知"
+    for sentence in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;\n]?", text):
+        if sentence.end() <= start or sentence.start() >= end:
+            continue
+        statement = name_key(sentence[0].rstrip("。！!；;\n"))
+        if statement.endswith(("？", "?", "吗")):
+            continue
+        if re.fullmatch(rf"(?:{subject}道[^，,]+|[^，,]+[，,]\s*{subject}情)", statement):
+            return True
+    return False
+
+
 def _check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character or name_key(character) not in name_key(text):
@@ -394,6 +410,8 @@ def _check_disclosure(text, span, character, offset=None, *, longer=()):
         if offset < 0:
             raise ValueError("Invalid relay excerpt")
     actor = re.escape(name_key(character))
+    if _explicitly_unknown(text, actor, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
     withheld = rf"(?:没(?:有)?人?|未){_ADDRESS}"
     for denial in re.finditer(withheld, text):
         if not _addresses_actor(denial, character, longer):
