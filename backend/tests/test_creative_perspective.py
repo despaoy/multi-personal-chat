@@ -64,6 +64,10 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
     ("青竹打电话通知白鹭和夜子七点开船。", True),
     ("青竹打电话通知白鹭三队七点开船。", True),
     ("夜子亲眼看到青竹打电话通知白鹭七点开船。", True),
+    ("青竹打电话通知白鹭，七点开船，夜子亲眼看到登船口是北门。", False),
+    ("青竹打电话通知白鹭七点开船，夜子也在旁听见了。", True),
+    ("青竹打电话通知白鹭七点开船，夜子亲耳听到了这通电话。", True),
+    ("青竹打电话通知白鹭七点开船，夜子听到了汽笛声。", False),
 ])
 async def test_first_question_checks_the_recipient_in_a_character_card(tmp_path, line, known, scope):
     db = SQLiteDB(tmp_path / "card.db")
@@ -104,8 +108,12 @@ async def test_first_question_checks_the_recipient_in_a_character_card(tmp_path,
 
 
 @pytest.mark.parametrize("source", ["card", "history"])
-def test_separate_notices_in_one_sentence_only_disclose_the_actors_message(source):
-    line = "青竹打电话通知白鹭带木桌，随后青竹发短信告诉夜子带蓝伞。"
+@pytest.mark.parametrize("line", [
+    "青竹打电话通知白鹭带木桌，随后青竹发短信告诉夜子带蓝伞。",
+    "青竹打电话通知白鹭带木桌，夜子亲眼看到门口有蓝伞。",
+    "青竹打电话通知白鹭，带木桌，夜子亲眼看到门口有蓝伞。",
+])
+def test_separate_notices_in_one_sentence_only_disclose_the_actors_message(source, line):
     if source == "history":
         session = dict(character=dict(settings=dict(name="夜子")), baseline=dict(history=[]))
         card = dict(kind="character", title="白鹭", enabled=True)

@@ -282,17 +282,25 @@ def other_recipient(text, actor, names, start=None, end=None):
 def _private_notice(outside, left, stop, match, actor, names, start, end):
     if not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
-    # The actor may have witnessed the dispatch or received a separate report.
-    # An explicit departure sets the time of the dispatch, not a witness.
-    context = re.sub(rf"^{re.escape(actor)}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside[left:stop]))
-    if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
-        return False
     right = match.end()
     if name_key(match[1]) == recipient:
         # “通知白鹭，道具换成木桌。” includes the message in the following clause.
         body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:stop])
         if body:
             right += body.end()
+    # Scope witnesses to this dispatch. An actor named in a subsequent
+    # observation does not retroactively become a recipient.
+    subject = re.escape(actor)
+    context = re.sub(rf"^{subject}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside[left:right]))
+    if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
+        return False
+    # A trailing acknowledgement can describe hearing the dispatch itself.
+    tail = name_key(receipt_clause(outside[right + 1:stop]))
+    heard = rf"(?:{subject}|我|你)(?:也|在旁|后来|亲耳)*(?:听见|听到|收到|读到)了?"
+    if outside.startswith(("，", ","), right) and re.fullmatch(
+        heard + r"(?:(?:这通|这条|同一|那通|那条)?(?:电话|通知|消息|短信))?", tail
+    ):
+        return False
     if start is None:
         # A summary clue covers a whole sentence. Keep mixed statements.
         return not (re.search(r"[，,；;。！？!?\n]", outside[:match.start()]) or outside[right:].strip("。！!. "))
