@@ -277,6 +277,7 @@ function ChatWorkspace() {
     expectedCharacter?: string; signal?: AbortSignal;
     previous?: CharacterChatSnapshot['turns'];
   } = {}) => {
+    const refreshing = activeChat.current?.sessionId === id;
     const response = await api.getCharacterChat(id, signal, undefined, previous).catch(error => {
       if (!signal?.aborted && error instanceof ApiRequestError && error.status === 404 && dismissMissing(id)) {
         throw new Error('会话已删除或不可访问。');
@@ -284,6 +285,8 @@ function ChatWorkspace() {
       throw error;
     });
     signal?.throwIfAborted();
+    // Independent polling can report deletion while this refresh is in flight.
+    if (refreshing && activeChat.current?.sessionId !== id) throw new Error('会话已删除或不可访问。');
     if (expectedCharacter && response.session.character_id !== expectedCharacter) throw new Error('会话不属于所选角色');
     rememberChatLocation(response.session.character_id, response.session.id);
     reconcileDraft(response);
@@ -512,6 +515,7 @@ function ChatWorkspace() {
     if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。' + warning)) return;
     void run(async () => {
       const saved = await api.retractCharacterChat(session.id, turnId, session.revision);
+      if (activeChat.current?.sessionId !== session.id) return;
       if (start >= 0 && editing && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
       // Only a single revision advance guarantees the retained prefix still matches the receipt.
       const applied = start >= 0 && saved.id === session.id && saved.revision === session.revision + 1;
@@ -610,7 +614,7 @@ function ChatWorkspace() {
   }
 
   async function refreshSettings(saved: CharacterChatSession, label = '关系') {
-    if (!snapshot) return;
+    if (!snapshot || activeChat.current?.sessionId !== snapshot.session.id) return;
     const { session } = snapshot;
     // A later revision can include another tab's edits to turns or shared memories.
     if (saved.id !== session.id || saved.revision !== session.revision + 1) {

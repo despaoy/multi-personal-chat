@@ -716,6 +716,47 @@ test('reloading a queued retry hides stale failure and polls through admission w
   }
 });
 
+test('a delayed refresh cannot reopen a chat removed by proactive polling', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} } };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  const snapshot = { session, turns: [{ id: 'turn', message: '原消息', reply: '原回复' }] };
+  let reads = 0;
+  let release;
+  let removed = false;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: removed ? [] : [session] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterProactive: async () => {
+      // A second immediate 404 on remount would hide the stale snapshot again.
+      if (removed) throw new Error('连接中断');
+      if (release) {
+        removed = true;
+        throw new ErrorClass(404);
+      }
+      return { policy: { enabled: false, revision: 0 }, jobs: [] };
+    },
+    getCharacterChat: async () => ++reads === 1 ? snapshot : new Promise(resolve => { release = () => resolve(snapshot); }),
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    assert.match(text(renderer.root), /原回复/);
+    await click(renderer, '刷新会话');
+    await act(async () => t.mock.timers.tick(30000));
+    assert.match(text(renderer.root), /会话已删除或不可访问/);
+    assert.doesNotMatch(text(renderer.root), /原消息|原回复/);
+    await act(async () => release());
+    assert.doesNotMatch(text(renderer.root), /原消息|原回复/);
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 for (const mode of ['poll', 'refresh', 'restored', 'edit']) test(`missing chat detaches local drafts only: ${mode}`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const previous = globalThis.window;
