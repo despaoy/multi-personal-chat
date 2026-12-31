@@ -2679,6 +2679,26 @@ async def test_first_fact_question_requires_a_citable_source(story_session, prof
 
 
 @pytest.mark.asyncio
+async def test_profile_only_review_uses_reference_ids_for_later_disclosure(story_session):
+    _, session = story_session
+    session["character"]["settings"]["persona"] = (
+        "夜子不知道母亲是银狐。夜子不知道父亲是赤狐。后来青竹当面告诉夜子母亲是银狐。"
+    )
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert "银狐" in str(messages) and "赤狐" not in str(messages)
+            return "母亲是银狐。父亲我就不清楚了。"
+        assert not json.loads(messages[-1]["content"])["candidates"]
+        assert "送达编号" not in messages[0]["content"]
+        return '["仅结果",["资料",1,"青竹当面告诉夜子母亲是银狐"],["不明"]]'
+
+    request = prepare_request(session, [], "夜子，你知道母亲和父亲分别是谁吗？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert _answer_evidence(result)[0]["未知项"] == [2]
+
+
+@pytest.mark.asyncio
 async def test_mixed_first_question_reviews_only_enabled_references_before_answering(story_session):
     from character.chat_relationship import RelationshipDimensions
 
