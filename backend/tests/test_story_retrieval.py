@@ -4199,6 +4199,29 @@ def test_marked_paraphrases_keep_returns_without_filling_the_embedding_batch(rep
     assert sorted(loc["position"] for loc, _ in hits) == [0, 1, len(lines) - 1]
 
 
+@pytest.mark.parametrize("question,original,update,stage,include", [
+    ("周二放飞行吗？", "放飞", "放飞", 1, True),
+    ("周二放飞行吗？", "放飞", "放飞", 0, False),
+    ("周二演出行吗？", "演出行程", "出行", 1, False),
+    ("周二发货车够吗？", "发货", "开发货架的期限", 1, False),
+])
+def test_split_query_relay_requires_a_shared_word_in_the_same_stage(question, original, update, stage, include):
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    first = f"剧院海报注明周二{original}。"
+    change = f"队长托小齐转告林雨，{update}延至周五。"
+    notice = "小齐打电话告诉了林雨。"
+    lines = [first, *(f"第{k}号窗台落了灰。" for k in range(18)), change + notice]
+    lines.extend(f"第{k}号木板落了灰。" for k in range(20))
+    indexed = [(dict(session_id="s", position=i, plot_stage=1 if i else stage, message=line,
+                     reply="屋外的雨已经停了。" if line == change + notice else "嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    hits = story_candidates(question, indexed, len(lines), 0, {}, limit=16,
+                            semantic=True, perspective=True, actor="林雨")
+    selected = matched_exchange(question, hits, "林雨")
+    assert [item["quote"] for _, item in selected] == ([first, change, notice] if include else [first])
+
+
 @pytest.mark.parametrize("senders,gates", [(("西站", "东站"), ("北", "北")), (("", ""), ("北", "南"))])
 def test_crowded_relays_keep_matched_neighbors_from_the_same_speaker(senders, gates):
     from services.character_chat_recall import story_candidates

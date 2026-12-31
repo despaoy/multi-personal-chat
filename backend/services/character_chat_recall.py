@@ -701,6 +701,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     repeats = set()
     rows = []
     neighbors = {}
+    relays = {}
+    lexical = perspective and semantic and not mixed_scene and limit == STORY_READER_LIMIT
     omitted = {}
     # A topic can be split differently in a question and a relay. Trace a short
     # chain of consecutive mentions back from a stronger match.
@@ -770,6 +772,17 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                             lines[sequence + 1] if sequence + 1 < len(lines) else None,
                         )
                 elif semantic:
+                    # A word split across query tokens may be the only overlap with a
+                    # correction. Require a separate direct hit to confirm the word.
+                    if (lexical and shared and sequence + 1 < len(lines)
+                            and 3 <= len(notice := lines[sequence + 1]) <= STORY_QUOTE_CHARS
+                            and not notice.endswith(("?", "？")) and linked_notice(text, notice, actor)
+                            and (topic := shared & recall_terms(text, None))):
+                        item = _quote(turn, role, line, dates)
+                        scope = location["session_id"], item.get("阶段"), topic.pop()
+                        delivery = dict(location, sequence=sequence + 1, continuation=True, linked_notice=True)
+                        relays.setdefault(scope, ((dict(location, continuation=True), item),
+                                                  (delivery, _quote(turn, role, notice, dates))))
                     # Scan newest first. Keep the latest and earliest marked receipts separately
                     # from unmarked repetitions, without letting boilerplate fill the batch.
                     identity = (turn["session_id"], role, line)
@@ -942,7 +955,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates, requested), fact_budget // 2))
     # Without embeddings there is no later ranking pass. Keep the same local
     # pool until we have selected complementary evidence, before truncating.
-    lexical_review = perspective and semantic and not mixed_scene and not exchanges and limit == STORY_READER_LIMIT
+    lexical_review = lexical and not exchanges
     pool_limit = STORY_CANDIDATE_LIMIT if lexical_review else limit
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
@@ -1148,6 +1161,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     if (lexical_review or diversify) and not mixed_scene and not exchanges and actor and len(hits) < STORY_READER_LIMIT:
         topic = set("".join(terms)) - set(actor.casefold()) if lexical_review else set()
         _add_review_neighbors(hits, neighbors, omitted, dates, topic, actor)
+        if relays and len(hits) <= limit - 2:
+            confirmed = {(loc["session_id"], item.get("阶段"), word)
+                         for loc, item in hits[:MAX_RECOVERED_QUOTES] if not loc.get("continuation")
+                         for word in recall_terms(item["quote"], None)}
+            present = {story_position(hit) for hit in hits}
+            for scope, pair in relays.items():
+                if scope in confirmed and present.isdisjoint(map(story_position, pair)):
+                    hits.extend(pair)
+                    break
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
