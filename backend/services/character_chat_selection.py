@@ -661,16 +661,23 @@ def _question_fragments(records, question, scope):
         if (type(position) is not int or not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
                 or question.find(fragment) < 0 or question.find(fragment) != question.rfind(fragment)):
             raise ValueError("Expected a unique question excerpt")
+        outside, _ = masked_quotes(question)
+        parts = [part.strip() for part in re.split(r"[？?]+", outside)]
+        if not parts[-1]:
+            parts.pop()
+        # One question can require several facts. Only reject a conflicting
+        # label when the reader quoted a whole, separately numbered question.
+        label = fragment.strip().rstrip("？?")
+        if len(parts) == len(records) and all(parts) and label in parts and parts.index(label) + 1 != position:
+            raise ValueError("Unknown answer labelled with a different question")
         fragments[position] = fragment
         records[index] = record[:2]
         # A reader can append a labelled gap after the answers. Restore its slot
         # only when the question itself independently confirms the ordinal.
         if (scope in ("含来源", "仅结果") and index == len(records) - 1 and 1 <= position <= index
+                and position < len(parts) and fragment in parts[position - 1] and any(parts[position:])
                 and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:index])):
-            outside, _ = masked_quotes(question)
-            parts = re.split(r"[？?]+", outside)
-            if position < len(parts) and fragment in parts[position - 1] and any(p.strip() for p in parts[position:]):
-                records.insert(position - 1, records.pop())
+            records.insert(position - 1, records.pop())
     return fragments
 
 

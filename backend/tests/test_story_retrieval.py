@@ -484,7 +484,7 @@ def test_unknown_question_can_only_quote_the_question(scope):
     assert result[0]["未知项"] == [2]
     assert result[0]["未知问句"] == {2: "值班长最后决定"}
     assert "十点" not in str(result)
-    for invalid in ("十点", "几点", "", None):
+    for invalid in ("十点", "几点", "你收到的安排是几点", "你收到的安排是几点？", "", None):
         with pytest.raises(ValueError):
             review(invalid)
 
