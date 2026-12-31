@@ -168,7 +168,7 @@ class StoryView:
                        history=[], character_context=self.context, branch_openings=(),
                        trimmed_dialogue_quotes=None, creator_reference="", creator_examples=(),
                        complete_history=(), folded_turn_offsets=(), with_summary_budget=None,
-                       select_trimmed_dialogue=None, selected_quotes=self.quotes)
+                       select_trimmed_dialogue=None, review_before_budget=False, selected_quotes=self.quotes)
 
 
 if TYPE_CHECKING:
@@ -239,6 +239,7 @@ class GenerationRequest:
     dialogue_focus: tuple[tuple[bool, str | None], ...] = field(default=(), repr=False)
     # Only the server-side story editor can choose reference-only retrieval.
     creative_task: CreativeTask | None = None
+    review_before_budget: bool = False
 
     @property
     def creative_prose(self) -> bool:
@@ -1072,6 +1073,20 @@ async def generate_character_response(
 
     if not request.creative_prose:
         request = replace(request, retrieval=prepare_answer_citations(request.retrieval))
+    # Roleplay fact reviews use the whole authorized path, independent of the writer's
+    # history cut. Budget only the approved view, or the original request for narration.
+    reviewed = (request.review_before_budget and not request.authority_refresh_count
+                and request.retrieval.status not in {"abstained", "error"} and not request.retrieval.source_lookup)
+    if reviewed:
+        await asyncio.to_thread(validate_history, request.complete_history or request.history)
+        if request.select_trimmed_dialogue is None:
+            raise ValueError("Missing roleplay evidence selector")
+        reader = partial(_generate_text, generate, before_model_call=request.before_model_call)
+        selection = await request.select_trimmed_dialogue(0, 0, reader, request.context_window_tokens)
+        if isinstance(selection, StoryView):
+            request = selection.apply(request)
+        elif selection is not None:
+            raise ValueError("Expected reviewed evidence or explicit continuation")
     # Tokenizing a long transcript can take seconds. Keep the request's
     # provider-specific counter via contextvars without blocking SSE or other chats.
     plan = await asyncio.to_thread(build_generation_request, request)
@@ -1104,7 +1119,7 @@ async def generate_character_response(
             request = refreshed
             plan = await asyncio.to_thread(build_generation_request, request)
     generate_text = partial(_generate_text, generate, before_model_call=request.before_model_call)
-    if plan.select_quote and not request.authority_refresh_count:
+    if plan.select_quote and not reviewed and not request.authority_refresh_count:
         selection = await plan.select_quote(generate_text, request.context_window_tokens)
         if selection is not None:
             if isinstance(selection, StoryView):

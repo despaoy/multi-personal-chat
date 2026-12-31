@@ -771,6 +771,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
     return with_summary_budget(GenerationRequest(
         message=message, persona_prompt=persona, history=history, memory_write_enabled=False,
+        review_before_budget=review_role and not mixed_scene,
         branch_openings=() if mixed_scene or non_restorable or edits or (openings and not openings[0][0]) else openings,
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
         creator_examples=examples, creator_reference="" if scoped_scene else settings["reference_text"],

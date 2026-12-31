@@ -1390,7 +1390,26 @@ async def test_mixed_location_from_current_opening(story_session, trimmed):
 
 
 @pytest.mark.asyncio
-async def test_mixed_question_budgets_the_profile_only_for_review(story_session):
+async def test_explicit_continuation_must_still_fit_the_original_profile(story_session):
+    from inference.context_budget import InputBudgetError
+
+    _, session = story_session
+    session["character"]["settings"]["persona"] = "雨天常去旧城区的图书馆。" * 450
+    request = prepare_request(session, [], "她问“哪本书？”随后转过身去。", complete_path=True)
+    calls = []
+
+    async def generate(*, stream=True, **kwargs):
+        calls.append(stream)
+        return '["续写"]'
+
+    with pytest.raises(InputBudgetError):
+        await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+    assert calls == [False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["夜子，你现在在哪儿，票是什么颜色？", "夜子，你拿到的票是什么颜色？"])
+async def test_fact_question_budgets_the_profile_only_for_review(story_session, question):
     from services.character_chat_selection import StorySelectionError
 
     _, session = story_session
@@ -1401,14 +1420,17 @@ async def test_mixed_question_budgets_the_profile_only_for_review(story_session)
     async def generate(*, messages, stream=True, **kwargs):
         calls.append(stream)
         if stream:
-            assert "图书馆" not in str(messages) and "北塔" in str(messages)
-            return "我在北塔，拿着蓝票。"
+            assert "图书馆" not in str(messages) and "蓝票" in str(messages)
+            assert ("北塔" in str(messages)) == ("在哪儿" in question)
+            return "蓝票。"
         assert json.loads(messages[-1]["content"])["references"][0]["content"] == settings["persona"]
+        if "在哪儿" not in question:
+            return '["仅结果",["资料",1,"蓝票"]]'
         return '["仅结果",["开场","北塔"],["资料",1,"蓝票"]]'
 
     def request(size):
         settings["persona"] = "夜子拿着蓝票。" + ("雨天常去旧城区的图书馆。" * 700)[:size]
-        req = prepare_request(session, [], "夜子，你现在在哪儿，票是什么颜色？", complete_path=True)
+        req = prepare_request(session, [], question, complete_path=True)
         return replace(req, context_window_tokens=8192, max_tokens=2048)
 
     await generate_character_response(request(5200), generate)
