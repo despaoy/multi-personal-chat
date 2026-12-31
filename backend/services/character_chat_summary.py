@@ -33,6 +33,7 @@ from character.story_quotes import STORY_QUOTE_CHARS, quote_lines
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
+from inference.json_decoding import load_unique_json
 from infra.environment import read_bool
 from services.character_chat_policy import (
     chat_task_config,
@@ -581,7 +582,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             "loraName": "default", "usedRag": False, "usedLora": False,
         }) if database is not None else nullcontext()
         async with usage, asyncio.timeout(config.timeout_seconds):
-            proposal = schema.model_validate_json(await writer.complete(messages))
+            proposal = schema.model_validate(load_unique_json(await writer.complete(messages)))
         if creative:
             # Only references in the budgeted batch may resolve to stored turn IDs.
             references = proposal.evidence.copy()

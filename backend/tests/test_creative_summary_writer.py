@@ -253,6 +253,17 @@ async def test_cast_requires_an_available_actor_and_verified_source(branch, fiel
 
 
 @pytest.mark.asyncio
+async def test_duplicate_cast_index_cannot_reassign_a_witness(branch):
+    session, turn, marker = _cast_session(branch, "roleplay")
+    turn["reply"] = marker["quote"] = "白鹭在山顶看见蓝旗。"
+    raw = _proposal(turn, scene=None, knowledge=[dict(marker, cast_index=0)])
+    writer = AsyncMock()
+    writer.complete.return_value = raw.replace('"cast_index": 0', '"cast_index": 1, "cast_index": 0')
+    state = await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+    assert state["summary_processing"] == "failed" and not state.get("summaries")
+
+
+@pytest.mark.asyncio
 async def test_pasted_names_cannot_disambiguate_cast_by_invisible_spacing(branch):
     session, turn, _ = _cast_session(branch, "roleplay")
     cards = session["state"]["creative"]["settings"]

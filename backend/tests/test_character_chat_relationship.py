@@ -5,6 +5,7 @@ import copy
 import json
 from dataclasses import replace
 from functools import partial
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -322,6 +323,25 @@ def test_dimension_suggestion_needs_confirmation_even_without_manual_relationshi
         assert branch["state"]["relationship"]["dimensions"] == pending["dimensions"]
     finally:
         db.close_connection()
+
+
+@pytest.mark.parametrize("fault", ["duplicate_action", "partial_price", "valid_price"])
+def test_relationship_changes_need_unambiguous_proposals_and_quotes(proposal, fault):
+    proposal["evidence"][0]["quote"] = "25元" if fault == "partial_price" else "125元"
+    raw = json.dumps(proposal)
+    if fault == "duplicate_action":
+        raw = '{"action":"keep",' + raw[1:]
+    writer = AsyncMock()
+    writer.complete.return_value = raw
+    prior = {"stage": "stranger", "summary": ""}
+    session = {"id": "session", "mode": "initial", "state": {"relationship": prior}}
+    result = asyncio.run(extractor(writer)("车费125元，一起旅行吧", "好，一起出发", session, "request"))
+    writer.complete.assert_awaited_once()
+    if fault == "valid_price":
+        assert result["relationship"]["stage"] == "acquaintance"
+    else:
+        assert result["relationship_processing"] == "failed"
+        assert result["relationship"] == prior and "relationship_proposal" not in result
 
 
 @pytest.mark.parametrize("fault", ["invented", "one_sided", "invalid", "low_confidence"])

@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.chat_relationship import RelationshipDimensions, RelationshipStage
 from character.memory_extractor import memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
+from character.story import find_excerpt
+from inference.json_decoding import load_unique_json
 from infra.environment import read_bool
 from services.character_chat_policy import (
     ModelHistoryScope,
@@ -106,7 +108,7 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
         )
         async with usage, asyncio.timeout(config.timeout_seconds):
             raw = await writer.complete(messages)
-        proposal = RelationshipProposal.model_validate_json(raw)
+        proposal = RelationshipProposal.model_validate(load_unique_json(raw))
         if proposal.action == "update" and proposal.confidence >= max(0.85, config.confidence_threshold):
             current = state["relationship"]
             choices = current.get("dimensions", {})
@@ -120,7 +122,8 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
             originals = {"user": message, "assistant": reply}
             if {item.role for item in proposal.evidence} != set(originals):
                 raise ValueError("Relationship update requires evidence from both participants")
-            if any(not item.quote.strip() or item.quote not in originals[item.role] for item in proposal.evidence):
+            if any(not item.quote.strip() or find_excerpt(originals[item.role], item.quote) < 0
+                   for item in proposal.evidence):
                 raise ValueError("Relationship evidence is not present in the current turn")
             relationship = {
                 "stage": proposal.stage or current["stage"],
