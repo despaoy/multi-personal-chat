@@ -512,11 +512,14 @@ function ChatWorkspace() {
     const removed = new Set(start >= 0 ? snapshot.turns.slice(start).map(turn => turn.id) : []);
     const warning = storySummaries?.some(segment => segment.sources?.some(source => removed.has(source.turn_id)))
       ? '涉及撤回内容的整段剧情摘要及其中的知情线索也会移除。' : '';
-    if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。' + warning)) return;
+    const target = editing && removed.has(editing) ? snapshot.turns.find(turn => turn.id === editing) : undefined;
+    const draftWarning = target && (draft !== target.message || inputKind !== (target.input_kind ?? 'story'))
+      ? '正在编辑的消息也会撤回，未保存的改动将丢失。' : '';
+    if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。' + warning + draftWarning)) return;
     void run(async () => {
       const saved = await api.retractCharacterChat(session.id, turnId, session.revision);
       if (activeChat.current?.sessionId !== session.id) return;
-      if (start >= 0 && editing && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
+      if (target) resetDraft();
       // Only a single revision advance guarantees the retained prefix still matches the receipt.
       const applied = start >= 0 && saved.id === session.id && saved.revision === session.revision + 1;
       if (applied) {
@@ -528,7 +531,7 @@ function ChatWorkspace() {
       }
       await refreshAfterChange(session.id, '已撤回', { applied });
     });
-  }, [session, snapshot, storySummaries, editing, run, applySnapshot, refreshAfterChange, resetDraft]);
+  }, [session, snapshot, storySummaries, editing, draft, inputKind, run, applySnapshot, refreshAfterChange, resetDraft]);
 
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
   const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && ending

@@ -603,8 +603,17 @@ test('retraction clears only removed edit targets, even when the session list fa
     globalThis.window.confirm = () => true;
     await click(renderer, '编辑');
     await change(input(), '改成乌龙');
+    let warning;
+    globalThis.window.confirm = message => { warning = message; return true; };
     await retract(1);
+    assert.doesNotMatch(warning, /未保存的改动/);
     assert.equal(input().props.value, '改成乌龙');
+    globalThis.window.confirm = message => { warning = message; return false; };
+    await retract(0);
+    assert.match(warning, /未保存的改动将丢失/);
+    assert.equal(input().props.value, '改成乌龙');
+    assert.equal(turns.length, 1);
+    globalThis.window.confirm = () => true;
     fail = true;
     await retract(0);
     assert.equal(input().props.value, '改成乌龙');
