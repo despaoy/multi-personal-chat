@@ -2306,6 +2306,24 @@ def test_partial_report_cannot_hide_a_withheld_fact(facts):
     assert select(private, later)[0]["quote"] == "林澈"
 
 
+@pytest.mark.parametrize("scope", ["沿革", "仅结果", "含来源"])
+def test_reference_title_cannot_bypass_withheld_body(scope):
+    from services.character_chat_selection import _selected
+
+    records = [[1, "蓝旗"]] if scope == "沿革" else []
+    note = dict(title="银狐设定", content="母亲是银狐，没人告诉夜子。")
+
+    def select(actor):
+        return _selected([scope, ["资料", 1, "银狐"], *records], [dict(role="user", quote="蓝旗")],
+                         actor, references=[note])
+
+    with pytest.raises(ValueError, match="withheld"):
+        select("夜子")
+    assert select("青竹")[0]["quote"] == "银狐"
+    note["content"] = "夜子亲眼看到母亲是银狐，没人通知夜子。"
+    assert select("夜子")[0]["quote"] == "银狐"
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 

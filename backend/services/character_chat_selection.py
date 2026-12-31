@@ -309,13 +309,16 @@ def _relay_sources(candidates, source, span, relay):
 def _field_offset(fields, span, start=0, *, character="", longer=()):
     """Order excerpts across fields without matching across their boundaries."""
     base = 0
+    first = -1
     for field in fields:
         offset = find_excerpt(field, span, max(0, start - base))
         if offset >= 0:
+            # A title establishes order but cannot override a restriction in the body.
             _check_disclosure(field, span, character, offset, longer=longer)
-            return base + offset
+            if first < 0:
+                first = base + offset
         base += len(field)
-    return -1
+    return first
 
 
 _ADDRESS = r"(?:(?:通知|告诉|告知|转告)了?|(?P<speech>跟|对|向))\s*"
