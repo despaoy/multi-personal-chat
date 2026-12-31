@@ -1482,6 +1482,11 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character, names=names, withheld=withheld,
                                               namesakes=namesakes)
+            # One inferred fact does not establish coverage of every question.
+            if (scope in ("含来源", "仅结果") and len(records) == 1
+                    and selected[0]["知情范围"] == "全部" and story_subquestions(question)):
+                selected[0]["知情范围"] = "仅限摘录"
+                selected[0].pop("提问顺序", None)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
             # Pending excerpts identify unknowns by text, not position. The

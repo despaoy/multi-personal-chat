@@ -130,6 +130,8 @@ class CreativeTask:
             return reply + delivery + source_note
         if scope == "部分":
             return "\n已知答案仅限摘录。" + uncertain + delivery + source_note
+        if scope == "仅限摘录":
+            return "\n逐项按摘录回答。缺少依据的只说不清楚，不猜原值，也不说没发生或没收到。" + source_note
         if scope in ("不知", "不明"):
             return (
                 "\n只对未知的剧情事实简短表示说不准。别推断自己是否做过、见过或听过。"

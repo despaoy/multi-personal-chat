@@ -416,6 +416,43 @@ def test_compound_questions_keep_an_addressed_report_with_its_correction():
     assert elsewhere not in review(count, elsewhere, update)
 
 
+def test_distant_report_needs_a_unique_delegation_and_later_notice():
+    from services.character_chat_recall import story_candidates
+
+    question = "你最早听谁说要在哪儿碰头？那是谁的主意？现在采风队改在哪儿集合了？"
+    report = "姜禾对林夏说：“领队托我告诉你，咱们星期天在老渡口见。”"
+    update = "领队发短信通知林夏，采风队的集合地点改为松林北门。"
+
+    def review(first, last, *, stage=None, extra="今天下雨。"):
+        lines = [first, extra, *(f"白鸽飞过第{i}座山。" for i in range(20)), last]
+        path = [(dict(session_id="s", position=i, message=line, reply="嗯。", plot_stage=stage if not i else None),
+                 True, False, i) for i, line in enumerate(lines)]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="林夏")
+        return {item["quote"] for _, item in hits}
+
+    assert {report, update} <= review(report, update)
+    assert report not in review(report, update, stage="earlier")
+    assert report not in review(update, report)
+    assert report not in review(report, update.replace("通知林夏", "通知小满"))
+    assert report not in review(report, update.replace("领队", "领队离开后，老师"))
+    assert report not in review(report, update, extra=report.replace("姜禾", "顾宁"))
+    for other in (report.replace("林夏", "小满"), report.replace("领队", "领班"), "姜禾对林夏说：“领队的日记在我这。”"):
+        assert other not in review(other, update)
+
+
+def test_single_known_change_does_not_establish_the_original_arrangement():
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    line = "渠长后来当面告诉林夏，开闸时间推迟到早晨八点"
+    facts = ["含来源", ["转述", "成立", [1, 1], line, "渠长", "当面"]]
+    evidence = _selected(facts, [{"role": "user", "quote": line}], "林夏",
+                         question="最初是谁通知你几点开闸的？后来渠长定的是几点？")
+    assert evidence[0]["知情范围"] == "仅限摘录"
+    assert "不猜原值" in CreativeTask.answer_boundary(evidence)
+
+
 @pytest.mark.parametrize("padding", [12, 13, 14, 36])
 def test_lexical_review_checks_unique_evidence_before_truncation(padding):
     from services.character_chat_recall import story_candidates

@@ -1339,12 +1339,21 @@ def _fragment_matches(part, hits, actor):
     return [hit for _, hit in candidates[:2]]
 
 
+def _later_notice(body, update, actor):
+    """A matching delegation and later notice are candidates, not proof of the same event."""
+    sources = re.findall(r"(?:^|[“，,。；;])([\w·]{2,}?)(?:拜托|委托|托|让|叫|请|要)我", body)
+    first = re.split(r"[，,。；;]", update, maxsplit=1)[0]
+    return (len(sources) == 1 and first.startswith(sources[0])
+            and any(header[1] == actor for header in notice_headers(first))
+            and not contains_knowledge_denial(update, name_key(actor)))
+
+
 def _linked_speech(hits, actor):
-    """Recover one direct statement linked to a neighboring lexical hit."""
+    """Prefer adjacent speech, then a unique earlier report from the same source."""
     mentions = [(loc, item) for loc, item in hits if actor in item["quote"]]
-    anchors = [(loc["position"], grams(item["quote"].replace(actor, " "))) for loc, item in mentions
+    anchors = [(loc["position"], item["quote"]) for loc, item in mentions
                if not loc.get("semantic_only") and not loc.get("continuation")]
-    match = None
+    adjacent, reports = [], []
     for loc, item in mentions:
         if not loc.get("semantic_only"):
             continue
@@ -1352,11 +1361,12 @@ def _linked_speech(hits, actor):
         if not direct_speaker(heading, actor):
             continue
         terms = grams(body.replace(actor, " "))
-        if any(abs(loc["position"] - pos) == 1 and terms & words for pos, words in anchors):
-            if match:
-                return None
-            match = (loc, item)
-    return match
+        if any(abs(loc["position"] - pos) == 1 and terms & grams(text.replace(actor, " ")) for pos, text in anchors):
+            adjacent.append((loc, item))
+        elif any(loc["position"] < pos and _later_notice(body, text, actor) for pos, text in anchors):
+            reports.append((loc, item))
+    matches = adjacent or reports
+    return matches[0] if len(matches) == 1 else None
 
 
 def _count_candidate(question, hits, actor):
