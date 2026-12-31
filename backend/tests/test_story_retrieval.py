@@ -229,6 +229,38 @@ def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
     assert not recall(parent, current)
 
 
+def test_numbered_pages_leave_room_for_the_item_among_its_accessories():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    original = "夜子核对了货单，红木箱重十斤，樟木箱重七斤。"
+    pages = [f"夜子在第{i}页写下，红木箱板重四斤，樟木箱板重三斤。" for i in range(1, 21)]
+    question = "两种箱子哪个更重，差多少？"
+
+    def review(allowed):
+        path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), i > 0 or allowed, False, i)
+                for i, line in enumerate([original, *pages])]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True)
+        return [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+
+    selected = review(True)
+    assert len(selected) == 16
+    assert {original, pages[0], pages[-1]} <= set(selected)
+    assert original not in review(False)
+
+
+def test_numeric_series_keeps_rank_leaders_and_endpoints_in_its_own_branch():
+    from services.character_chat_recall import _balance_numbered
+
+    rows = [(dict(session_id="s", position=i, sequence=0), dict(role="user", quote=f"红木箱重{i}斤。"))
+            for i in range(20)]
+    ranked = [*range(1, 19), 0, 19]
+    selected = _balance_numbered(rows, ranked)[:16]
+    assert selected[:8] == ranked[:8]
+    assert {0, 19} <= set(selected)
+    rows[1][0]["session_id"] = "parent"
+    assert _balance_numbered(rows, ranked) == ranked
+
+
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
     from services.character_chat_recall import story_candidates
 

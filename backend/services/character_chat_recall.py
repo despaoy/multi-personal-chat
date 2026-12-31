@@ -652,6 +652,34 @@ def _identity_variants(rows, groups, earliest, identity_for, distinct):
                 break
 
 
+def _balance_numbered(rows, ranked):
+    """Keep the leading half, both ends of a numeric series and one distinct account."""
+    pool = ranked[:STORY_READER_LIMIT]
+
+    def pattern(i):
+        loc, item = rows[i][:2]
+        return loc["session_id"], item.get("阶段"), item["role"], re.split(r"\d+", item["quote"])
+
+    series = pattern(pool[0])
+    if len(series[-1]) == 1 or any(pattern(i) != series for i in pool[1:]):
+        return ranked
+    if len({rows[i][1]["quote"] for i in pool}) != len(pool):
+        return ranked  # Exact duplicates need the receipt and identity checks below.
+
+    first = last = pool[0]
+    other = []
+    for i in ranked:
+        key = pattern(i)
+        if key == series:
+            if story_position(rows[i]) < story_position(rows[first]):
+                first = i
+            if story_position(rows[i]) > story_position(rows[last]):
+                last = i
+        elif not other and key[-1] != series[-1]:
+            other.append(i)
+    return list(dict.fromkeys([*pool[:STORY_READER_LIMIT // 2], first, last, *other, *ranked]))
+
+
 def _counted_heads(question):
     """Short nouns after a quantity can name a category, e.g. 两种杯子 → 杯."""
     from jieba.posseg import cut
@@ -881,6 +909,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     if diversify and not mixed_scene and len(ranked) > fact_budget:
         # Numbered repetitions can fill the entire embedding batch before a correction is scored.
         ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *distinct_patterns(limit), *ranked]))
+    elif perspective and semantic and not mixed_scene and len(ranked) > limit == STORY_READER_LIMIT:
+        ranked = _balance_numbered(rows, ranked)
 
     # Keep independently matching disclosures together. An early hit must not hide a later correction.
     disclosures = []
