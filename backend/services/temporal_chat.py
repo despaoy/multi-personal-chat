@@ -1,14 +1,11 @@
 """Temporal activity and transactional outbox dispatch adapters."""
 
 import asyncio
-import logging
 import os
 from contextlib import suppress
-from datetime import timedelta
 from functools import partial
 
 from temporalio import activity
-from temporalio.client import WorkflowExecutionStatus
 from temporalio.common import WorkflowIDReusePolicy
 from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 
@@ -19,6 +16,7 @@ from services.character_chat_memory import enrich_state
 from services.character_chat_relationship import enrich_relationship
 from services.character_chat_summary import enrich_summary
 from services.character_chat_vectors import build_memory_vectors
+from services.temporal_reconciliation import reconcile_workflows
 from workflows.chat_enrichment import FAILURE_STAGES, ChatEnrichmentWorkflow
 
 
@@ -66,20 +64,11 @@ async def reconcile_enrichment(database, client, after="", *, limit=8):
     repo = CharacterChatEnrichmentRepository(database)
     jobs = await asyncio.to_thread(repo.submitted_page, after, limit)
 
-    async def check(job):
+    def check(job):
         turn_id, revision = job["turn_id"], job["expected_revision"]
-        try:
-            handle = client.get_workflow_handle(_workflow_id(turn_id, revision))
-            info = await handle.describe(rpc_timeout=timedelta(seconds=5))
-            if info.status in (
-                WorkflowExecutionStatus.FAILED, WorkflowExecutionStatus.CANCELED,
-                WorkflowExecutionStatus.TERMINATED, WorkflowExecutionStatus.TIMED_OUT,
-            ):
-                await asyncio.to_thread(repo.fail, turn_id, revision)
-        except Exception as exc:
-            logging.getLogger(__name__).warning("Enrichment check unavailable: %s", type(exc).__name__)
+        return _workflow_id(turn_id, revision), partial(repo.fail, turn_id, revision)
 
-    await asyncio.gather(*(check(job) for job in jobs))
+    await reconcile_workflows(client, map(check, jobs))
     return jobs[-1]["turn_id"] if len(jobs) == limit else ""
 
 

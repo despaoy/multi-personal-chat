@@ -62,6 +62,18 @@ def test_source_workflow_failure_retry_restart_and_history_privacy(tmp_path, mon
                 assert repo.require_indexed('owner', corpus['id'], 'test-index', 'test-model')['index_attempt'] == 2
                 assert await restarted.index({'owner': 'owner', 'corpus_id': corpus['id'], 'attempt': 1}) == 'obsolete'
             assert calls == [1, 1, 1, 2]
+
+            queued = repo.publish('owner', char['id'], 1, [{'id': 'next', 'title': '后记', 'content': '新版本'}])
+            assert await temporal_sources.dispatch_sources(db, env.client, queue) == 1
+            await temporal_sources.reconcile_sources(db, env.client)
+            assert repo.get('owner', queued['id'])['index_status'] == 'submitted'
+            await env.client.get_workflow_handle(f"character-source-index-{queued['id']}-1").terminate()
+            await temporal_sources.reconcile_sources(db, env.client)
+            assert repo.get('owner', queued['id'])['index_status'] == 'failed'
+            assert await temporal_sources.dispatch_sources(db, env.client, queue) == 0
+            assert repo.retry_index_job('owner', queued['id'], 1)['index_attempt'] == 2
+            assert await restarted.fail({'owner': 'owner', 'corpus_id': queued['id'], 'attempt': 1}) == 'obsolete'
+            assert repo.get('owner', queued['id'])['index_status'] == 'pending'
     try:
         asyncio.run(exercise())
     finally:

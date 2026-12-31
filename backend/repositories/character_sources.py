@@ -132,6 +132,13 @@ class CharacterSourceRepository:
             "WHERE revoked=0 AND index_status='pending' ORDER BY created_at,id LIMIT :limit", {'limit': limit},
         )
 
+    def submitted_index_page(self, after, limit):
+        return self.database.execute_sql(
+            "SELECT id AS corpus_id,owner_user_id AS owner,index_attempt AS attempt FROM character_source_corpora "
+            "WHERE revoked=0 AND index_status='submitted' AND id>:after ORDER BY id LIMIT :limit",
+            {'after': after, 'limit': limit},
+        )
+
     def require_index_attempt(self, owner, corpus_id, attempt, *, rebuild=False):
         rows = self.database.execute_sql(
             'SELECT index_attempt,index_status FROM character_source_corpora '
