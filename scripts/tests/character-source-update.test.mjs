@@ -716,6 +716,69 @@ test('reloading a queued retry hides stale failure and polls through admission w
   }
 });
 
+for (const mode of ['poll', 'refresh', 'restored', 'edit']) test(`missing chat detaches local drafts only: ${mode}`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => false };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'branch', baseline: { history: [] }, state: { relationship: { stage: 'stranger' }, memories: [],
+      creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
+  const other = { ...session, id: 'other', title: '另一间' };
+  const turn = { id: 'turn', message: '原消息', reply: '原回复' };
+  const body = { message: '服务器保留的消息', revision: 4, request_id: 'failed' };
+  let missing = false;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session, other] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getCharacterChat: async id => {
+      if (id === other.id) return { session: other, turns: [] };
+      if (missing) throw new ErrorClass(404);
+      return { session, turns: [turn], generation_queued: mode === 'poll',
+        generation: mode === 'restored' ? { status: 'failed', request_id: body.request_id, body } : undefined };
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const field = id => renderer.root.findByProps({ id });
+    if (mode === 'restored') {
+      await click(renderer, '恢复到输入框');
+      await change(field('chat-message'), body.message + '！');
+    } else if (mode === 'edit') await click(renderer, '编辑输入');
+    else {
+      await change(field('creative-input-kind'), 'author');
+      await change(field('chat-message'), '来一段雨景');
+      await click(renderer, '创建分支');
+      await change(field('branch-title'), '另一条路');
+      await change(field('chat-hypothesis'), '假如没有下雨');
+    }
+    missing = true;
+    if (mode === 'poll') await act(async () => t.mock.timers.tick(1500));
+    else await click(renderer, '刷新会话');
+    assert.equal(renderer.root.findAllByProps({ id: 'chat-message' }).length, 0);
+    assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /原消息|原回复|服务器保留的消息/);
+    const detached = () => renderer.root.findAllByProps({ 'aria-label': '未发送的本机草稿' });
+    if (mode === 'restored' || mode === 'edit') return assert.equal(detached().length, 0);
+    for (const [label, value] of [['作者指令', '来一段雨景'], ['未保存的分支名称', '另一条路'], ['未保存的剧情前提', '假如没有下雨']]) {
+      const field = detached()[0].findByProps({ 'aria-label': label });
+      assert.ok(field.props.readOnly);
+      assert.equal(field.props.value, value);
+    }
+    await click(renderer, '另一间');
+    assert.equal(detached().length, 1);
+    if (mode === 'poll') await click(renderer, '丢弃本机草稿');
+    globalThis.window.confirm = () => true;
+    await click(renderer, '另一间');
+    assert.equal(detached().length, 0);
+    assert.equal(field('chat-message').props.value, '');
+    assert.equal(field('creative-input-kind').props.value, 'story');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('chat retains the draft but only reuses a request while polling confirms the same revision', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const initial = { session: { id: 'room', revision: 4 }, turns: [] };

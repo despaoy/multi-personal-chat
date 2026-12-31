@@ -6,6 +6,7 @@ import { createClientId } from '@/lib/client-id';
 export type CharacterChatSnapshot = Awaited<ReturnType<typeof api.getCharacterChat>>;
 
 type PendingMessage = { sessionId: string; body: SendCharacterChatMessage; regenerate?: boolean };
+type Composer = { draft: string; inputKind: CreativeInputKind; origin?: 'local' | 'submitted' | 'server' };
 type Recovery = PendingMessage & { deadline: number; error: string; previousAttempt?: number; saved: boolean };
 const STATUS_READ_TIMEOUT_MS = 10_000;
 
@@ -64,12 +65,16 @@ export function useCharacterChatGeneration(
     onMissing: (sessionId: string) => void;
   },
 ) {
-  const [{ draft, inputKind }, setInput] = useState<{ draft: string; inputKind: CreativeInputKind }>({ draft: '', inputKind: 'story' });
-  const setDraft = (draft: string) => setInput(current => ({ ...current, draft }));
-  const setInputKind = (inputKind: CreativeInputKind) => setInput(current => ({ ...current, inputKind }));
+  const [{ draft, inputKind }, setInput] = useState<Composer>({ draft: '', inputKind: 'story' });
   const [editing, setEditing] = useState<string>();
   const [streamRequest, setStreamRequest] = useState<{ sessionId: string; requestId: string } | null>(null);
   const pending = useRef<PendingMessage | null>(null);
+  const setDraft = (draft: string) => {
+    const submitted = draft === pending.current?.body.message;
+    setInput(current => ({ ...current, draft, origin: editing || (current.origin === 'server' && current.draft)
+      ? 'server' : submitted ? 'submitted' : 'local' }));
+  };
+  const setInputKind = (inputKind: CreativeInputKind) => setInput(current => ({ ...current, inputKind }));
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   // The server committed a newer version. Draft changes and polling timeouts cannot undo that.
   const [invalidated, setInvalidated] = useState<{ id: string; revision: number; reason: string }>();
@@ -90,14 +95,22 @@ export function useCharacterChatGeneration(
   const sourceUnavailable = creative?.sources === 'off' || !snapshot?.session.source_corpus_id;
   const editMissing = !!editing && (creative ? latest?.id !== editing : !snapshot?.turns.some(turn => turn.id === editing));
   const unchangedQuestion = !!editing && !!latest && !ending && draft.trim() === latest.message.trim();
-  const canSend = !staleSnapshot && !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
+  const canSend = !!sessionId && !staleSnapshot && !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
     && !pendingGeneration && (!enrichmentPending || !!creative || !!editing);
 
   const resetDraft = useCallback((message = '', turnId?: string, inputKind: CreativeInputKind = 'story') => {
     setRecovery(null);
     pending.current = null;
-    setInput({ draft: message, inputKind });
+    setInput({ draft: message, inputKind, origin: message ? 'server' : undefined });
     setEditing(turnId);
+  }, []);
+
+  // A missing session can leave a locally typed next message, never an editable server turn.
+  const detachDraft = useCallback(() => {
+    setRecovery(null);
+    pending.current = null;
+    setInput(current => current.origin === 'local' ? current : { draft: '', inputKind: 'story' });
+    setEditing(undefined);
   }, []);
 
   function restoreDraft(sessionId: string, body: SendCharacterChatMessage) {
@@ -155,6 +168,7 @@ export function useCharacterChatGeneration(
       };
     const previousAttempt = generation?.request_id === body.request_id ? generation.attempt : undefined;
     pending.current = { sessionId: session.id, body, regenerate };
+    if (!regenerate) setInput(current => ({ ...current, origin: 'submitted' }));
     setRecovery(null);
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
     let saved = false;
@@ -234,7 +248,7 @@ export function useCharacterChatGeneration(
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiRequestError && error.status === 404) {
-          resetDraft();
+          detachDraft();
           onMissing(sessionId);
           return;
         }
@@ -261,8 +275,8 @@ export function useCharacterChatGeneration(
       controller.abort();
       clearTimeout(timer);
     };
-  }, [sessionId, polling, onPoll, onPollError, onMissing, resetDraft, reconcileDraft, recovering, waitingRevision, previous]);
+  }, [sessionId, polling, onPoll, onPollError, onMissing, detachDraft, reconcileDraft, recovering, waitingRevision, previous]);
 
   return { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion, staleSnapshot, invalidateSnapshot,
-    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError: recovering?.error };
+    editing, editMissing, resetDraft, detachDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError: recovering?.error };
 }

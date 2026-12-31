@@ -202,7 +202,7 @@ function ChatWorkspace() {
     activeChat.current = { sessionId: id, index, id: response.turns[index]?.id };
     setSessions(previous => previous.map(item => item.id === id ? { ...item, revision } : item));
   }, []);
-  const removeSessions = useCallback((ids: string[]) => {
+  const removeSessions = useCallback((ids: string[], keepLocalBranch = false) => {
     const removed = new Set(ids);
     setContinuation(current => current && removed.has(current.id) ? undefined : current);
     setDeletedInboxSessions(previous => new Set([...previous, ...ids]));
@@ -219,16 +219,16 @@ function ChatWorkspace() {
     setCreativeDraft(undefined);
     setReplyDraft(undefined);
     setNewSession(true);
-    setBranch(undefined);
+    if (!keepLocalBranch) setBranch(undefined);
     return true;
   }, [characterId]);
 
   const onMissing = useCallback((id: string) => {
-    if (removeSessions([id])) setError('会话已删除或不可访问。');
+    if (removeSessions([id], true)) setError('会话已删除或不可访问。');
   }, [removeSessions]);
 
   const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion, staleSnapshot, invalidateSnapshot,
-    editing, editMissing, resetDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
+    editing, editMissing, resetDraft, detachDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
     useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
   const previousAttempt = generation && generation.status !== 'running' && generation.request_id === watchedRequest
     ? generation.attempt : undefined;
@@ -236,9 +236,9 @@ function ChatWorkspace() {
   const dismissMissing = useCallback((id: string) => {
     if (activeChat.current?.sessionId !== id) return false;
     onMissing(id);
-    resetDraft();
+    detachDraft();
     return true;
-  }, [onMissing, resetDraft]);
+  }, [onMissing, detachDraft]);
 
   const sharedRequest = useRef(0);
   const refreshShared = useCallback(async () => {
@@ -411,7 +411,7 @@ function ChatWorkspace() {
     ? '尚未创建的剧情前提与设定' : undefined;
 
   async function createSession(body: CreateCharacterChat) {
-    if (!confirmDiscard(...sessionDrafts)) return;
+    if (!confirmDiscard(...sessionDrafts, !session ? branchDraft : undefined)) return;
     // A summary can advance the parent while a branch receipt is in flight.
     // Replay the original revision until the form changes or the server rejects it.
     const payload = JSON.stringify(body.source_turn_id ? { ...body, source_revision: undefined } : body);
@@ -787,6 +787,15 @@ function ChatWorkspace() {
       }}>管理角色</Link></Button>
     </div>
     {error && <p role="alert" className="rounded-lg border border-destructive p-3 text-destructive">{error}</p>}
+    {!session && (draft || branchDraft) && <section aria-label="未发送的本机草稿" className="space-y-2 rounded-lg border p-3">
+      <p>原会话已不可用。以下草稿仅供复制，刷新页面后会丢失。</p>
+      {draft && <textarea aria-label={inputKind === 'story' ? '未发送的消息' : creativeInputLabels[inputKind]}
+        className="w-full rounded-md border bg-background p-2" readOnly value={draft} />}
+      {branch?.title && <Input aria-label="未保存的分支名称" readOnly value={branch.title} />}
+      {branch?.hypothesis && <textarea aria-label="未保存的剧情前提" readOnly value={branch.hypothesis}
+        className="w-full rounded-md border bg-background p-2" />}
+      <Button variant="outline" onClick={() => { resetDraft(); setBranch(undefined); }}>丢弃本机草稿</Button>
+    </section>}
     <ProactiveInbox key={historyRewrite} hiddenSessions={deletedInboxSessions} allowNavigation={id => {
       if (!newSession && session?.id === id) {
         if (!busy) void run(() => refreshSession(id));
