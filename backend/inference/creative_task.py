@@ -64,6 +64,9 @@ class CreativeTask:
             receipt = ""
             if any(item.get("dialogue_date") for item in evidence):
                 receipt = "按记录问获悉日期，只用明确送达的记录日。不要提及私下委托或其日期。晚收到旧消息不算新变更。"
+            if "记录顺序" in evidence[0]:
+                return ("\n两轮摘录内容相同，分别答出前后记录的值。问现在就说最近一次记的值，"
+                        "不用问句里的猜测替代。不推断期间经过或事件次数。" + receipt)
             current = "问现状按最后一次有效变更给出具体值。"
             if "未知项" in evidence[0]:
                 current = "不拿旧值代答现状。" + uncertain

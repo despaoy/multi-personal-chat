@@ -188,13 +188,13 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                        persona=None, today=None, adjustment=None, adjustment_positions=None):
     candidates = []
     namesakes = ()
+    sources = [] if character or identity_for else None
     if hits or scenes:
         try:
-            sources = [] if identity_for else None
             candidates = await asyncio.to_thread(
                 _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes, sources=sources,
             )
-            if sources:
+            if identity_for and sources:
                 historical, namesakes = await asyncio.to_thread(identity_for, sources)
                 identity = identity or historical
                 if adjustment is not None and (adjustment_positions is None or any(
@@ -221,7 +221,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         return None
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
-                                 openings=openings, references=(*references, *background), today=today)
+                                 openings=openings, references=(*references, *background), today=today, sources=sources)
 
 
 def _check_quoted_relay(text, span, relay):
@@ -752,7 +752,7 @@ def _question_fragments(records, question, scope):
     return fragments
 
 
-def _timeline(records, candidates, openings, references, full_reports=()):
+def _timeline(records, candidates, openings, references, full_reports=(), sources=None):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -793,6 +793,12 @@ def _timeline(records, candidates, openings, references, full_reports=()):
         for span in _ordered_spans(fields, spans):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
+    # Equal text alone cannot distinguish two turns from two excerpts of one utterance.
+    if sources and len(records) == len(by_source) == 2 and selected[0]["quote"] == selected[1]["quote"]:
+        earlier, later = (sources[i - 1] for i in sorted(by_source))
+        if earlier[0] < later[0] and earlier[1:] == later[1:]:
+            selected[0]["记录顺序"] = "较早一轮"
+            selected[1]["记录顺序"] = "较晚一轮"
     if full_reports:
         _link_repeated_reports(selected, records_in_order, candidates, full_reports)
     if gaps or unnumbered:
@@ -869,7 +875,7 @@ def _received_report(items, original, visible, parts):
     return [{**result, "quote": heard, "知情范围": "部分"}]
 
 
-def _selected(items, candidates, character, *, openings=None, references=(), question=""):
+def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None):
     parts = _report_parts(candidates) if character else {}
     full_reports = set()
     report = None
@@ -893,7 +899,8 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         scope, *records = items or ["不明"]
         fragments = _question_fragments(records, question, scope)
         if scope == "沿革":
-            selected = _timeline(records, candidates, openings, references, full_reports)
+            selected = _timeline(records, candidates, openings, references, full_reports,
+                                 sources=None if parts else sources)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character)
@@ -954,7 +961,7 @@ def _restore_sources(decision, aliases):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=(), namesakes=(), today=None):
+                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None):
     body = {} if character else {"question": question}
     aliases = {}
     timed = None
@@ -1078,7 +1085,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
         decision = _restore_sources(json.loads(result), aliases)
-        return _selected(decision, candidates, character, openings=openings, references=references, question=question)
+        return _selected(decision, candidates, character, openings=openings, references=references,
+                         question=question, sources=sources)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

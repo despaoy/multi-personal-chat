@@ -277,6 +277,34 @@ def test_numeric_series_keeps_both_occurrences_when_a_value_returns(values):
     assert sources[0][0] == 0 and sources[-1][0] == len(turns) - 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["separate", "same_turn", "same_sentence", "other_subject", "unknown"])
+async def test_repeated_timeline_excerpts_only_mark_proven_distinct_turns(case):
+    from services.character_chat_selection import select_story
+
+    phrase = "重量十斤"
+    original = f"夜子登记红木箱，{phrase}。"
+    later = original.replace("红木箱", "松木箱") if case == "other_subject" else original
+    lines = [original + later] if case == "same_sentence" else [original, later]
+    hits = [(dict(session_id="s", position=51 if case == "same_turn" else 51 + i, sequence=i),
+             dict(role="user", quote=line)) for i, line in enumerate(lines)]
+
+    async def generate(*, messages, **kwargs):
+        assert "记录顺序" not in str(messages)
+        decision = ["沿革", [len(lines), phrase], [1, phrase]]
+        if case == "unknown":
+            decision.append(["不明", 3])
+        return json.dumps(decision)
+
+    evidence = await select_story("最初和最后各多少？", hits, generate, 8192, False, character="夜子")
+    assert [item["quote"] for item in evidence] == [phrase, phrase]
+    if case == "separate":
+        assert [item["记录顺序"] for item in evidence] == ["较早一轮", "较晚一轮"]
+        assert "51" not in str(evidence) and "52" not in str(evidence)
+    else:
+        assert all("记录顺序" not in item for item in evidence)
+
+
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
     from services.character_chat_recall import story_candidates
 
