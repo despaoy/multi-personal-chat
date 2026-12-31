@@ -1263,12 +1263,14 @@ def test_unpunctuated_questions_only_expand_roleplay_review():
 
     for question in (
         "夜子，红布定了多少米", "夜子，定下来了吗", "夜子，车是几点走的呀",
+        "夜子，定下来了吗～", "夜子，红布定了多少米~", "夜子，车是几点走的呀〜！",
         "那天是几点从西门出发的", "当初收了多少钱定金", "上次等了多少秒才敲门来着",
     ):
         assert hits(question)
         assert not hits(question, perspective=False)
     for line in (
         "“定下来了吗”", "我拿了几米红布", "我在等你呢", "有多少拿多少", "不知道多少钱", "没啥",
+        "“定下来了吗～”", "我在等你呢～", "我问她几点走的~",
         "我问她几点走的", "导演还问我咱们一共拍了多少条", "妈让我把卖出去多少束花查清楚",
     ):
         assert not hits(line)

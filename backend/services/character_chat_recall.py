@@ -356,7 +356,7 @@ def _context_order(rows, question):
 
 def _spoken_question(outside, *, mixed_scene=False):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
-    clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…啊呀"))[-1].strip()
+    clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…~～〜啊呀"))[-1].strip()
     if clause.endswith("吗"):
         return True
     if re.search(r"不知|^别|(?<![你您])(?:知道|记[下得了])", clause):
