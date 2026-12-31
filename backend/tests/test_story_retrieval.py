@@ -792,6 +792,29 @@ def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+@pytest.mark.parametrize("separator", ["？", "，"])
+def test_unknown_label_must_belong_to_its_parallel_question(scope, separator):
+    from services.character_chat_selection import _selected
+
+    question = f"阿言，东厅票价多少{separator}西厅票价多少，北厅票价多少？"
+    pool = [dict(quote="阿言看到东厅票价十二元，北厅票价八元。")]
+
+    def review(label, query=question):
+        return _selected([scope, ["目睹", "成立", 1, "东厅票价十二元"], ["不明", 2, label],
+                          ["目睹", "成立", 1, "北厅票价八元"]], pool, "阿言", question=query)[0]
+
+    assert review("西厅票价多少")["未知问句"] == {2: "西厅票价多少"}
+    shared = f"你知道吗，东厅票价多少{separator}西厅和北厅票价多少？"
+    assert review("西厅", shared)["未知问句"] == {2: "西厅"}
+    for misplaced in ("东厅票价多少", "北厅票价多少"):
+        with pytest.raises(ValueError, match="different question"):
+            review(misplaced)
+    for quoted in ("“东厅已确认”", "《东厅已确认》"):
+        result = review("东厅已确认", f"东厅票价多少？他说{quoted}时，西厅多少钱？北厅呢？")
+        assert result["未知项"] == [2] and "未知问句" not in result
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_parallel_unknown_before_a_shared_followup_keeps_its_question_number(scope):
     from services.character_chat_selection import _selected
 

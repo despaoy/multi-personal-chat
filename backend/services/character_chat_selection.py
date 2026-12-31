@@ -1079,14 +1079,12 @@ def _ordered_spans(fields, spans, character, longer=(), *, context=None):
     return order
 
 
-def _parallel_question_slot(parts, slot, start):
-    """Count explicit questions before a soft separator, never a bare address."""
-    return slot + sum(
-        bool(story_question_text(clause[1].strip(), perspective=True))
-        for part in parts[:slot]
-        for clause in re.finditer(r"([^，,；;]+)[，,；;]", part[0])
-        if part.start() + clause.end() <= start
-    )
+def _parallel_question_breaks(parts):
+    """Only an explicit question before a comma can separate two answers."""
+    return [part.start() + clause.end()
+            for part in parts
+            for clause in re.finditer(r"([^，,；;]+)[，,；;]", part[0])
+            if story_question_text(clause[1].strip(), perspective=True)]
 
 
 def _question_fragments(records, question, scope):
@@ -1098,6 +1096,8 @@ def _question_fragments(records, question, scope):
     # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
     outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
     parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
+    breaks = _parallel_question_breaks(parts)
+    numbered = scope in ("含来源", "仅结果")
     fragments = {}
     located = set()
     for index, record in labels:
@@ -1115,12 +1115,16 @@ def _question_fragments(records, question, scope):
                      if part.start() <= start and end <= part.end() and re.search(r"\w", outside[start:end])), None)
         # A comma can corroborate an in-place label, never reorder the answers.
         # Timeline records count excerpts, so their indices need not match questions.
-        ordinal = slot
-        if slot and len(parts) > 1 and (scope == "沿革" or story_question_text(outside[start:end], perspective=True)):
-            ordinal = _parallel_question_slot(parts, slot, start)
-        parallel = (slot and slot < position == ordinal and
-                    (scope == "沿革" or scope in ("含来源", "仅结果") and index + 1 == position))
-        if slot and len(parts) == len(records) and slot != position and not parallel:
+        records[index] = record[:2]
+        if not slot:
+            continue
+        ordinal = slot + sum(cut <= start for cut in breaks)
+        # An object alone ("西厅") can share a question with another object.
+        explicit = numbered and story_question_text(outside[start:end], perspective=True)
+        parallel = slot < position == ordinal and (scope == "沿革" or (explicit and index + 1 == position))
+        if explicit and len(parts) + len(breaks) == len(records) and ordinal != position:
+            raise ValueError("Unknown answer labelled with a different question")
+        if len(parts) == len(records) and slot != position and not parallel:
             raise ValueError("Unknown answer labelled with a different question")
         if slot == position and (scope == "沿革" or ordinal == slot):
             located.add(position)
@@ -1128,11 +1132,10 @@ def _question_fragments(records, question, scope):
         # don't attach wording that points to a different question.
         if scope != "沿革" or len(parts) <= 1 or slot == position or parallel:
             fragments[position] = fragment
-        records[index] = record[:2]
     # Some readers append all gaps after the known answers. Restore only a fully
     # located suffix, preserving the order of the answers and chronological evidence.
     first = labels[0][0]
-    if (scope in ("含来源", "仅结果") and first and first + len(labels) == len(records)
+    if (numbered and first and first + len(labels) == len(records)
             and len(located) == len(labels) and max(located) <= len(records)
             and (len(parts) == len(records) or len(labels) == 1 and max(located) < len(parts))
             and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:first])):
