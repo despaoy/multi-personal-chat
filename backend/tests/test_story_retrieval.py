@@ -3347,6 +3347,40 @@ def test_vector_fillers_keep_a_marked_direct_notice_and_its_correction(monkeypat
     assert old not in review(hints)
 
 
+@pytest.mark.parametrize("marked", ["user", "assistant"])
+@pytest.mark.parametrize("strong_receipt", [False, True])
+def test_marked_repeated_exchange_keeps_its_own_notice_and_receipt(monkeypatch, marked, strong_receipt):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "排练时间几点？"
+    notice, receipt = "排练时间改到七点。", "我收到了。"
+    turns = [(notice, receipt), (notice, "我没收到。"), (notice, receipt)]
+    turns.extend((f"第{i}封信提到排练时间。", "嗯。") for i in range(6))
+    turns.extend((f"橱窗挂着第{i}幅油画。", "嗯。") for i in range(20))
+    path = [(dict(session_id="s", position=i, message=m, reply=r), True, False, i)
+            for i, (m, r) in enumerate(turns)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            scores = {notice: 0.2, receipt: 0.99 if strong_receipt else 0.2, "我没收到。": 0.2}
+            return np.array([[1.], *([scores.get(t, 0.87)] for t in texts[1:])])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    hints = {(0, marked, notice if marked == "user" else receipt)}
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48, semantic=True,
+                            perspective=True, hints=hints)
+    sources = []
+    pool = _shortlist(question, hits, True, roleplay=True, sources=sources)
+    assert len(pool) == 16
+    assert sources[:2] == [(0, "user", notice), (0, "assistant", receipt)]
+    assert pool[1]["同轮输入"] == [1]
+    assert [loc["position"] for loc, _ in hits if loc.get("knowledge_hint")] == [0]
+
+
 @pytest.mark.parametrize("paired", [6, 7, 8])
 def test_marked_notice_never_splits_a_selected_exchange(monkeypatch, paired):
     import numpy as np

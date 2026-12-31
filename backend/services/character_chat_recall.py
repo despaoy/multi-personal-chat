@@ -1123,12 +1123,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         deferred = unpaired + deferred
         hits = [hit for hit in hits if hit not in unpaired]
 
-    paired = set()
+    paired = {}
     for i, response in exchanges:
-        missing = [hit for hit in (rows[i][:2], *response) if hit not in hits]
+        exchange = (rows[i][:2], *response)
+        missing = [hit for hit in exchange if hit not in hits]
         if len(hits) + len(missing) <= fact_budget:
             hits.extend(missing)
-            paired.add(exchange_key(rows[i][0]))
+            paired[exchange_key(rows[i][0])] = exchange
     # Keep repetitions that fit after pairing each distinct notice with its introduction.
     for i in dated.values():
         if len(hits) >= fact_budget:
@@ -1136,6 +1137,24 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if rows[i][:2] not in hits:
             hits.append(rows[i][:2])
     hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
+    # An identical exchange can be a separate, verified receipt. Restore its own
+    # occurrence only in spare space, with its original date and speaker.
+    if extra and hinted_turns and not mixed_scene and direct < len(hits) < fact_budget:
+        for loc, _ in deferred:
+            pos = loc["position"]
+            turn = omitted[pos]
+            if not plot_line(turn, "user"):
+                continue
+            exchange = paired.get(exchange_key(loc))
+            if not exchange or not any((pos, item["role"], item["quote"]) in hints for _, item in exchange):
+                continue
+            restored_pair = [(dict(session_id=loc["session_id"], position=pos, sequence=src["sequence"]),
+                              _quote(turn, item["role"], item["quote"], dates))
+                             for src, item in exchange]
+            present = {story_position(hit) for hit in hits}
+            missing = [hit for hit in restored_pair if story_position(hit) not in present]
+            if len(hits) + len(missing) <= fact_budget:
+                hits.extend(missing)
     if perspective and semantic and len(hits) == 2 and (middle := _between_matches(hits, omitted, dates, query)):
         hits.append(middle)
     if (perspective and semantic and actor and limit == STORY_READER_LIMIT and not mixed_scene

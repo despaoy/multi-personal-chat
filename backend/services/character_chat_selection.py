@@ -165,12 +165,19 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.
-                missing = [i for i in indices[limit:] if i < direct and hits[i][0].get("knowledge_hint")]
-                if missing:
+                marked = [i for i in indices if i < direct and hits[i][0].get("knowledge_hint")]
+                if marked:
                     keep = set(dated).union(order[:MAX_RECOVERED_QUOTES])
-                    spare = _spare_vector_slots(hits, indices[:limit], keep)
-                    for slot, i in zip(spare, missing[:MAX_RECOVERED_QUOTES]):
-                        indices[slot] = i
+                    spare = list(_spare_vector_slots(hits, indices[:limit], keep))[:MAX_RECOVERED_QUOTES]
+                    for i in marked:
+                        # A receipt and its report must reach the reader together.
+                        loc, item = hits[i]
+                        group = [j for j in range(direct) if j not in indices[:limit]
+                                 and hits[j][0]["position"] == loc["position"]
+                                 and (j == i or hits[j][1]["role"] != item["role"])]
+                        if len(group) <= len(spare):
+                            for j in group:
+                                indices[spare.pop(0)] = j
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
