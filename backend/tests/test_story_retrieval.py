@@ -427,6 +427,37 @@ def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monk
     assert "knowledge_hint" not in str(selected)
 
 
+@pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])
+def test_crowded_reader_preserves_direct_coverage_and_only_bridges_matching_turns(change):
+    from services.character_chat_selection import _cover_distinct_hits
+
+    def hit(position, quote):
+        return dict(position=position, sequence=0, session_id="a"), dict(role="user", quote=quote, 阶段="剧情阶段1")
+
+    hits = [hit(i, f"名单第{i}页。") for i in range(18)]
+    hits[8] = hit(30, "入场凭蓝票。")
+    hits[9] = hit(32, "退场要交回。")
+    hits[14][0]["knowledge_hint"] = True
+    hits[15][0].update(position=13, sequence=1)
+    bridge = hit(31, "中途离席则重新取号。")
+    bridge[0]["semantic_only"] = True
+    if change == "session":
+        bridge[0]["session_id"] = "b"
+    if change == "stage":
+        bridge[1]["阶段"] = "剧情阶段2"
+    if change == "role":
+        bridge[1]["role"] = "assistant"
+    if change == "gap":
+        bridge[0]["position"] = 35
+    hits.append(bridge)
+    ranked = [*range(8), *range(10, 18), 8, 9, 18]
+    result = _cover_distinct_hits("名单上写着入场和退场有什么要求？", hits, ranked, 18, {16})
+    assert sorted(result) == list(range(len(hits)))
+    assert result[:8] == ranked[:8]
+    assert {8, 9, 13, 14, 15, 16, 17} <= set(result[:16])
+    assert (18 in result[:16]) == (change == "none")
+
+
 def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):
     import numpy as np
 

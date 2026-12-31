@@ -27,6 +27,7 @@ from services.character_chat_recall import (
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     attributed_speech,
+    grams,
     report_clauses,
     report_heading,
     report_key,
@@ -135,6 +136,56 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
+def _cover_distinct_hits(question, hits, indices, direct, protected):
+    """Spend redundant middle slots on different query terms, then one connecting turn."""
+    limit = STORY_READER_LIMIT
+    window = indices[:limit]
+    terms = grams(question)
+
+    def scope(i):
+        loc, item = hits[i]
+        return loc.get("session_id"), item.get("阶段"), item["role"]
+
+    def signature(i):
+        return scope(i), frozenset(terms & grams(hits[i][1]["quote"]))
+
+    groups = {}
+    for i in window:
+        if i < direct:
+            groups.setdefault(signature(i), []).append(i)
+    middle = {i for group in groups.values() if len(group) > 2
+              for i in sorted(group, key=lambda j: story_position(hits[j]))[1:-1]}
+    turns = Counter(hits[i][0]["position"] for i in window)
+    slots = []
+    for slot in range(limit // 2, limit):
+        i = window[slot]
+        loc = hits[i][0]
+        if i in middle and i not in protected and not loc.get("knowledge_hint") and turns[loc["position"]] == 1:
+            slots.append(slot)
+    if not slots:
+        return indices
+
+    covered = set(groups)
+    for i in range(limit // 2, limit):
+        key = signature(i)
+        if slots and key[1] and key not in covered:
+            window[slots.pop()] = i
+            covered.add(key)
+    if slots:
+        selected = {(scope(i), hits[i][0]["position"]) for i in window if i < direct}
+        for i in indices[limit:]:
+            if i < direct:
+                continue
+            position = hits[i][0]["position"]
+            neighbors = {position - 1, position + 1}
+            if all((scope(i), p) in selected for p in neighbors):
+                slot = next((s for s in reversed(slots) if hits[window[s]][0]["position"] not in neighbors), None)
+                if slot is not None:
+                    window[slot] = i
+                    break
+    return list(dict.fromkeys([*window, *indices]))
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -172,12 +223,12 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if scenes and len(hits) > limit and direct >= budget:
             indices = _diverse_fact_order(indices, scores, documents, budget)
         elif roleplay and not scenes and direct > limit:
-            # An unrelated background line can be very different from every lexical match.
-            # Only verified knowledge pointers may compete for these two additional slots.
+            # Give verified pointers first choice before diversifying direct hits.
             marked = [i for i in indices[limit:] if hits[i][0].get("knowledge_hint")]
             if marked:
                 ranked = _diverse_fact_order(indices[:limit] + marked, scores, documents, limit)
                 indices = list(dict.fromkeys([*ranked, *indices]))
+            indices = _cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]))
         if roleplay and len(hits) > limit:
             indices = _paired_order(hits, indices, budget, scores, documents)
             if not scenes and protected < direct <= limit:
