@@ -17,7 +17,7 @@ from character.decision_policy import relationship_stage_guidance
 from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
 from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
-from character.story import has_actor_card, name_key, plot_line
+from character.story import has_actor_card, individual_recipient, name_key, notice_recipient, plot_line
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
@@ -289,8 +289,8 @@ _SETTING_LABELS = {
 }
 
 
-def _historical_identity(session, turns, start_states, sources, *, cache=None, longer_names=None):
-    """Resolve namesakes only for shortlisted lines, without exposing retired card text."""
+def _historical_identity(session, turns, start_states, sources, *, cache=None, other_names=None):
+    """Resolve identities at the time of shortlisted lines without exposing card text."""
     settings = session["character"]["settings"]
     name = name_key(settings["name"])
     history = session["baseline"]["history"]
@@ -298,10 +298,16 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, l
     if cache is None:
         cache = {}
     origins = {}
+    recipients = {}
     namesakes = []
     for index, (position, role, quote) in enumerate(sources, 1):
-        if not name or name not in name_key(quote):
+        if not name:
             continue
+        text = name_key(quote)
+        if name not in text:
+            if position < len(history) or other_names is None or not (header := notice_recipient(text)):
+                continue
+            recipients[index] = header
         if position < len(history):
             source = history[position]
             if source.get("character_revision") != session["character_revision"]:
@@ -326,18 +332,21 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, l
     if local and start_states:
         for key, state in start_states(session, local.values()).items():
             cards = state.get("creative", {}).get("settings", ())
-            # A recipient follows a verb, while a witness precedes one. Check
-            # both ends of longer names against the cards active on this line.
-            titles = (name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character")
-            cache[key] = {title for title in titles if title.startswith(name) or title.endswith(name)}
+            cache[key] = {name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character"}
     for key, indices in origins.items():
         names = cache.get(key, set())
-        if name in names:
-            namesakes.extend(indices)
-        if longer_names is not None and (others := names - {name}):
-            for index in indices:
-                position, role, _ = sources[index - 1]
-                longer_names[position, role] = others
+        others = {t for t in names if t != name and (t.startswith(name) or t.endswith(name))}
+        for index in indices:
+            source = sources[index - 1]
+            if index in recipients:
+                recipient = individual_recipient(recipients[index], names)
+                if recipient:
+                    other_names[source] = {recipient}
+                continue
+            if name in names:
+                namesakes.append(index)
+            if other_names is not None and others:
+                other_names[source] = others
     return (settings["persona"] if namesakes else None), sorted(namesakes)
 
 
@@ -389,9 +398,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if branch != session["source_session_id"]:
                     adjustment_positions = {i for i, t in enumerate(inherited) if t.get("session_id") == branch}
     # Historical card names stay local to this request, never in either model's evidence.
-    longer_names = {}
+    other_names = {}
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={},
-                           longer_names=longer_names) if review_role else None
+                           other_names=other_names) if review_role else None
     if review_role:
         review_parts = _branch_openings(session, turns, session["hypothesis"], {})
         if len(review_parts) > 1 and not (recall_start or sensitive):
@@ -850,7 +859,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     hypothesis = _OPENING_SEPARATOR.join(parts) if parts else voice + session["hypothesis"]
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
-                                            identity_for=identity_for, today=today, longer_names=longer_names,
+                                            identity_for=identity_for, today=today, other_names=other_names,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),
                                             persona=settings["persona"] if character else None, adjustment=adjustment,

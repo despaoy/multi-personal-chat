@@ -301,7 +301,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=(),
-                       persona=None, today=None, adjustment=None, adjustment_positions=None, longer_names=None):
+                       persona=None, today=None, adjustment=None, adjustment_positions=None, other_names=None):
     candidates = []
     namesakes = ()
     sources = [] if character or identity_for else None
@@ -338,7 +338,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
                                  openings=openings, references=(*references, *background), today=today, sources=sources,
-                                 longer_names=longer_names)
+                                 other_names=other_names)
 
 
 def _check_quoted_relay(text, span, relay):
@@ -1240,9 +1240,9 @@ def _received_report(items, original, visible, parts, character, names):
     return [{**result, "quote": heard, "知情范围": "部分"}]
 
 
-def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, longer_names=None):
-    names = {i: longer_names[pos, role] for i, (pos, role, _) in enumerate(sources or (), 1)
-             if longer_names and (pos, role) in longer_names}
+def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, other_names=None):
+    names = {i: other_names[source] for i, source in enumerate(sources or (), 1)
+             if other_names and source in other_names}
     parts = _report_parts(candidates) if character else {}
     full_reports = set()
     report = None
@@ -1329,7 +1329,7 @@ def _restore_sources(decision, aliases):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, longer_names=None):
+                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None):
     body = {} if character else {"question": question}
     aliases = {}
     timed = None
@@ -1477,7 +1477,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
         decision = _restore_sources(json.loads(result), aliases)
         return _selected(decision, candidates, character, openings=openings, references=references,
-                         question=question, sources=sources, longer_names=longer_names)
+                         question=question, sources=sources, other_names=other_names)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

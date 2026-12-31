@@ -2483,7 +2483,7 @@ def test_dispatch_failure_and_joint_recipients_do_not_depend_on_fact_count(scope
     def select(notice):
         pool = [dict(role="user", quote=line) for line in [*facts, notice]]
         sources = [(i, "user", item["quote"]) for i, item in enumerate(pool)]
-        return _selected([scope, *records], pool, "夜子", sources=sources, longer_names={(count, "user"): {"夜子晴"}})
+        return _selected([scope, *records], pool, "夜子", sources=sources, other_names={sources[-1]: {"夜子晴"}})
 
     for notice in ("青竹还没打电话通知夜子。", "青竹打电话通知夜子，电话却没接通。",
                    "青竹打电话通知夜子，夜子没听见。", "青竹打电话通知夜子晴。"):
@@ -2648,6 +2648,35 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
         assert calls == [False, True]
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_other_recipient_uses_the_source_card_and_exact_sentence(story_session, enabled):
+    from services.character_chat import _historical_identity
+    from services.character_chat_selection import _selected
+
+    repo, session = story_session
+    sid = session["id"]
+    config = session["state"]["creative"]
+    card = dict(id="other", kind="character", title="白鹭", content="旧卡正文", enabled=enabled, locked=False)
+    session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
+    lines = ["青竹打电话通知白鹭带木桌。", "青竹打电话通知白鹭村全体居民带木桌。",
+             "青竹打电话通知白鹭和夜子带木桌。", "青竹打电话通知白鹭带领的全体队员带木桌。"]
+    repo.commit_turn(session, "notice", "".join(lines), "嗯。", "test")
+    repo.update_creative("1", sid, repo.current_revision("1", sid), config)
+    session, turns = repo.snapshot("1", sid, include_active_states=False)
+    sources = [(0, "user", line) for line in lines]
+    names = {}
+    assert _historical_identity(session, turns, repo.story_start_states, sources, other_names=names) == (None, [])
+    assert names == ({sources[0]: {"白鹭"}} if enabled else {})
+    for index, source in enumerate(sources):
+        decision = ["仅结果", ["转述", "成立", [1, 1], "木桌", "青竹", "电话"]]
+        pool = [dict(role="user", quote=source[2])]
+        if enabled and index == 0:
+            with pytest.raises(ValueError, match="withheld"):
+                _selected(decision, pool, "夜子", sources=[source], other_names=names)
+        else:
+            assert _selected(decision, pool, "夜子", sources=[source], other_names=names)
+
+
 @pytest.mark.parametrize("recipients,received", [
     ("夜子晴", False), ("白鹭和夜子晴", False), ("夜子和美", False),
     ("夜子晴、白鹭和夜子", True), ("夜子晴，随后青竹打电话通知夜子", True),
@@ -2658,7 +2687,7 @@ def test_relay_keeps_the_recipient_before_a_comma(recipients, received, excerpt)
 
     text = f"青竹打电话通知{recipients}，对手是林澈。"
     decision = ["仅结果", ["转述", "成立", [1, 1], excerpt, "青竹", "电话"]]
-    source = dict(sources=[(0, "user", text)], longer_names={(0, "user"): {"夜子晴", "夜子和美"}})
+    source = dict(sources=[(0, "user", text)], other_names={(0, "user", text): {"夜子晴", "夜子和美"}})
     if received:
         assert _selected(decision, [dict(quote=text)], "夜子", **source)[0]["quote"] == excerpt
     else:

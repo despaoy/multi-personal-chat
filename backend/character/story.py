@@ -88,6 +88,30 @@ _NOTIFY = r"(?:通知|告诉|告知|转告)了?"
 ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
 
 
+def notice_recipient(text):
+    """Return a single address header. Multiple dispatches need separate attribution."""
+    parts = re.split(_NOTIFY, text)
+    if len(parts) != 2:
+        return ""
+    return re.split(r"[，,。；;：:！？!?\n]", parts[1], maxsplit=1)[0].strip()
+
+
+def individual_recipient(header, titles):
+    """Match a card followed by a message, not a team or a list of recipients."""
+    title = max((t for t in titles if t and header.startswith(t)), key=len, default="")
+    if not title or title == header:
+        return title
+    from jieba.posseg import cut
+
+    tail = header[len(title):].strip()
+    word, tag = next(cut(tail))
+    # “带木桌” requests an action. “带领的队伍” identifies a group.
+    modifier = tail[len(word):].startswith("的")
+    if (tag == "v" and not modifier) or (tag == "a" and modifier):
+        return title
+    return ""
+
+
 def addresses_actor(match, character, longer):
     """Use the card identity comparison without shifting offsets in the evidence."""
     recipient = name_key(match.string[match.end():])
