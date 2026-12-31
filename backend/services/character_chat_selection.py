@@ -848,8 +848,22 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     return bool(re.search(received, notice))
 
 
+def _bind_speaker(item, source, offset, method, character):
+    """Preserve a trimmed first-person heading using only identities already visible to the writer."""
+    if not item["quote"].startswith("我"):
+        return
+    heading, body = report_heading(source)
+    if not heading or offset != len(source) - len(body):
+        return
+    sender = item.get("传话人")
+    if heading == character and method in ("亲历", "目睹"):
+        item["说话人"] = character
+    elif sender and heading in (sender, f"{sender}对{character}说"):
+        item["说话人"] = sender
+
+
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None,
-                 withheld=()):
+                 withheld=(), namesakes=()):
     names = names or {}
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
@@ -1065,6 +1079,10 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             if word := selected[key].get(field):
                 check_disclosure(_disclosure_context(candidates, original, delivery, character, word), word, character,
                                   longer=longer)
+    for key in verified:
+        source, offset, method, delivery = key
+        if source > 0 and source == delivery and source not in namesakes:
+            _bind_speaker(selected[key], candidates[source - 1]["quote"], offset, method, character)
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
@@ -1333,7 +1351,7 @@ def _received_report(items, original, visible, parts, character, names):
 
 
 def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, other_names=None,
-              withheld=()):
+              withheld=(), namesakes=()):
     names = {i: other_names[source] for i, source in enumerate(sources or (), 1)
              if other_names and source in other_names}
     parts = _report_parts(candidates) if character else {}
@@ -1364,7 +1382,8 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
                                  located_gaps=located, original=original, withheld=withheld)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
-                                              original=original, character=character, names=names, withheld=withheld)
+                                              original=original, character=character, names=names, withheld=withheld,
+                                              namesakes=namesakes)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
         return selected
@@ -1609,7 +1628,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             decision, withheld = _visibility_decision(decision, len(body["candidates"]))
         decision, withheld = _restore_sources(decision, withheld, aliases)
         return _selected(decision, candidates, character, openings=openings, references=references,
-                         question=question, sources=sources, other_names=other_names, withheld=withheld)
+                         question=question, sources=sources, other_names=other_names, withheld=withheld, namesakes=namesakes)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:

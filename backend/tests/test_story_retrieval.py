@@ -2995,6 +2995,23 @@ def test_relay_can_identify_the_speaker_without_inventing_a_channel():
             select(ids, *relay)
 
 
+def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():
+    from services.character_chat_selection import _selected
+
+    first = "我交了表"
+    relayed = "我听经理说要改期"
+    rows = [dict(role="user", quote=f"青竹：{first}。"), dict(role="user", quote=f"小满对青竹说：{relayed}。")]
+    facts = [["亲历", "成立", 1, first], ["转述", "成立", [2, 2], relayed, "小满"]]
+    result = _selected(["含来源", *facts], rows, "青竹")
+    assert [(item["quote"], item["说话人"]) for item in result] == [(first, "青竹"), (relayed, "小满")]
+    assert "小满" not in str(_selected(["仅结果", *facts], rows, "青竹"))
+    ambiguous = _selected(["含来源", *facts], rows, "青竹", namesakes=[1, 2])
+    assert all("说话人" not in item for item in ambiguous)
+    for prefix in ("", "另一个青竹：", "青竹：他低声说：", "其他人："):
+        rows[0]["quote"] = prefix + first
+        assert "说话人" not in _selected(["含来源", facts[0]], rows, "青竹")[0]
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 
