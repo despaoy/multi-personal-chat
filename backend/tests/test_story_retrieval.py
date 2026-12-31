@@ -2980,6 +2980,21 @@ async def test_identical_notices_bind_only_their_own_receipt(role, failed):
     assert result[0]["quote"] == "八点" and "_receipt_context" not in str(result)
 
 
+def test_relay_can_identify_the_speaker_without_inventing_a_channel():
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote="裁判跟小满说比赛暂停。"), dict(role="user", quote="领队离开了。")]
+
+    def select(ids, *relay):
+        return _selected(["含来源", ["转述", "成立", ids, "比赛暂停", *relay]], rows, "小满")
+
+    item, = select([1, 1], "裁判")
+    assert item["传话人"] == "裁判" and "传递方式" not in item
+    for ids, relay in [([1, 1], ["裁判", "当面"]), ([1, 2], ["裁判"]), ([1, 1], ["领队"])]:
+        with pytest.raises(ValueError):
+            select(ids, *relay)
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 
