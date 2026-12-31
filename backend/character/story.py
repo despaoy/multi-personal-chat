@@ -13,6 +13,16 @@ def name_key(text):
     return normalize("NFC", text.strip().casefold())
 
 
+def editor_text(text: str) -> str:
+    """Match textarea line endings while preserving intentional whitespace."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def same_message(left: str, right: str) -> bool:
+    """Ignore outer whitespace for message edits only, never for request identity."""
+    return editor_text(left).strip() == editor_text(right).strip()
+
+
 def has_actor_card(settings, name):
     key = name_key(name)
     return bool(key) and any(

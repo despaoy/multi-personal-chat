@@ -183,12 +183,13 @@ async def test_rewind_preserves_only_summaries_of_surviving_turns(story, action,
 
 
 @pytest.mark.asyncio
-async def test_deleted_memory_stays_excluded_across_reply_versions_and_forks(story):
+@pytest.mark.parametrize("separator,suffix", [("\n", ""), ("\r\n", " "), ("\r", ""), ("\n", " ")])
+async def test_deleted_memory_stays_excluded_across_reply_versions_and_forks(story, separator, suffix):
     repo, _, _, template = story
     character = template["character_id"]
     session = repo.create("u", character, "花店", creative=dict(CONFIG, mode="roleplay"))
     sid = session["id"]
-    fact = "旅人知道花店搬到了北街。"
+    fact = "旅人知道花店搬到了北街。\n店里只卖兰花。"
     first = repo.commit_turn(session, "one", fact, "我看见了。", "test")
     added = repo.manage_memory("u", sid, repo.current_revision("u", sid), content=fact)
     deleted = repo.manage_memory("u", sid, added["revision"], memory_id=added["state"]["memories"][0]["id"])
@@ -210,8 +211,10 @@ async def test_deleted_memory_stays_excluded_across_reply_versions_and_forks(sto
         return "嗯。", "test"
 
     service = CharacterChatService(repo.database, complete)
+    message = fact.replace("\n", separator) + suffix
     again = await service.generate("u", sid, revision=current["revision"], request_id="again",
-                                   message=fact, replace_turn_id=restored["id"])
+                                   message=message, replace_turn_id=restored["id"])
+    assert again["message"] == message
     current, turns = repo.snapshot("u", sid)
     assert not creative_summary_segment(current, turns)
     await service.generate("u", sid, revision=current["revision"], request_id="rewrite",

@@ -1516,13 +1516,15 @@ test('creative revisions preserve the next draft, retry safely and follow the cu
     await click(renderer, '恢复到输入框');
     assert.equal(button(renderer, '保存并继续').props.disabled, false);
     await click(renderer, '取消编辑');
-    turn = { id: 'note', input_kind: 'discussion', message: '节奏如何？', reply: '可以慢一点。' };
+    turn = { id: 'note', input_kind: 'discussion', message: '开场\r\n节奏如何？', reply: '可以慢一点。' };
     generation = { status: 'failed', request_id: 'retry', body: {
       request_id: 'retry', revision: session.revision, input_kind: 'source', message: '原作中有茶馆吗？' } };
     await click(renderer, '刷新会话');
     assert.doesNotMatch(text(renderer.root), /编辑回复|重新生成|恢复上一版回复/);
     await click(renderer, '编辑输入');
     assert.equal(field('creative-input-kind').props.value, 'discussion');
+    assert.equal(button(renderer, '保存并继续').props.disabled, true);
+    await change(field('chat-message'), '开场\n节奏如何？ ');
     assert.equal(button(renderer, '保存并继续').props.disabled, true);
     await change(field('chat-message'), '换视角如何？');
     assert.equal(button(renderer, '保存并继续').props.disabled, false);

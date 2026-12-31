@@ -5,6 +5,10 @@ import { createClientId } from '@/lib/client-id';
 
 export type CharacterChatSnapshot = Awaited<ReturnType<typeof api.getCharacterChat>>;
 
+export function editorText(text: string) {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 type PendingMessage = { sessionId: string; body: SendCharacterChatMessage; regenerate?: boolean };
 type Composer = { draft: string; inputKind: CreativeInputKind; origin?: 'local' | 'submitted' | 'server' };
 type Recovery = PendingMessage & { deadline: number; error: string; previousAttempt?: number; saved: boolean };
@@ -86,7 +90,7 @@ export function useCharacterChatGeneration(
   const ending = latest?.input_kind === 'discussion' || latest?.input_kind === 'source' ? undefined : latest;
   const sourceUnavailable = creative?.sources === 'off' || !snapshot?.session.source_corpus_id;
   const editMissing = !!editing && (creative ? latest?.id !== editing : !snapshot?.turns.some(turn => turn.id === editing));
-  const unchangedQuestion = !!editing && !!latest && !ending && draft.trim() === latest.message.trim();
+  const unchangedQuestion = !!editing && !!latest && !ending && editorText(draft).trim() === editorText(latest.message).trim();
   const canSend = !!sessionId && !staleSnapshot && !!draft.trim() && !editMissing && !unchangedQuestion && !(inputKind === 'source' && sourceUnavailable)
     && !pendingGeneration && (!enrichmentPending || !!creative || !!editing);
 

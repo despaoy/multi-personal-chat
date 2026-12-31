@@ -17,6 +17,7 @@ from character.library import CharacterSettings
 from db.database import SQLiteDB
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+from repositories.character_sources import CharacterSourceRepository
 from services.character_chat import CharacterChatService
 
 WORLD = dict(id="island", kind="world", title="群岛", content="岛上没有电", locked=True, enabled=True)
@@ -456,6 +457,40 @@ def test_local_creative_summary_refuses_remote_writer(creative_api):
     assert client.get(base).json()["creative_summary"]["status"] == "local_only"
     assert client.post(base + "/creative/summary", json={"revision": 2}).status_code == 422
     assert not CharacterChatEnrichmentRepository(repo.database).pending()
+
+
+@pytest.mark.parametrize("kind", ["discussion", "source"])
+def test_format_only_question_edit_cannot_rewind_manual_memory(creative_api, kind):
+    client, repo, character = creative_api
+    CharacterSourceRepository(repo.database).publish("1", character["id"], 1, [dict(id="doc", title="夜", content="月亮")])
+    session = repo.create("1", character["id"], "夜航", creative={**CONFIG, "sources": "explicit"})
+    base = f"/api/character-chats/{session['id']}"
+
+    async def submit(factory, **kwargs):
+        return await factory()
+
+    async def sources(request, session, **kwargs):
+        return request
+
+    runtime = SimpleNamespace(submit=submit, check_rate_limits=AsyncMock(), priority_for=lambda *_: 1)
+    client.app.state.runtime_container = RuntimeContainer(repo.database, lambda: False, runtime)
+    complete = AsyncMock(return_value=("月亮。", "test"))
+    client.app.dependency_overrides[service] = lambda: CharacterChatService(repo.database, complete, sources=sources)
+    message = "抬头\n看到了什么？"
+    turn = repo.commit_turn(session, "first", message, "月亮。", "test", input_kind=kind)
+    saved = client.post(base + "/memories", json=dict(revision=2, content="我喜欢喝牛奶。")).json()
+    edit = dict(revision=saved["revision"], request_id="edit", input_kind=kind, replace_turn_id=turn["id"])
+    for unchanged in (message, f" {message} ", message.replace("\n", "\r\n"), message.replace("\n", "\r")):
+        response = client.post(base + "/messages", json=dict(edit, message=unchanged))
+        assert response.status_code == 422 and "只能重新生成" in response.json()["detail"]
+    complete.assert_not_awaited()
+    assert client.get(base).json()["session"]["state"]["memories"] == saved["state"]["memories"]
+    changed = dict(edit, message="抬头\n还看到了什么？")
+    result = client.post(base + "/messages", json=changed)
+    assert result.status_code == 200
+    assert client.post(base + "/messages", json=changed).json()["id"] == result.json()["id"]
+    assert client.post(base + "/messages", json=dict(changed, message=changed["message"] + " ")).status_code == 409
+    complete.assert_awaited_once()
 
 
 @pytest.mark.asyncio

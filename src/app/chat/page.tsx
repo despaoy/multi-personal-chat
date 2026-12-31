@@ -18,7 +18,7 @@ import { GenerationDraft } from '@/components/chat/GenerationDraft';
 import { eventExcerpt, memoriesByTurn, MemoryContent, MemoryList } from '@/components/chat/MemoryList';
 import { ProactivePanel } from '@/components/chat/ProactivePanel';
 import { ProactiveInbox } from '@/components/chat/ProactiveInbox';
-import { generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
+import { editorText, generationFailure, useCharacterChatGeneration, type CharacterChatSnapshot } from '@/hooks/useCharacterChatGeneration';
 import { useRelationshipDraft } from '@/hooks/useRelationshipDraft';
 import type { CharacterChatDeletionPreview, CharacterChatRelationshipDimensions, CreateCharacterChat, SendCharacterChatMessage } from '@/lib/api-contracts';
 import { createClientId } from '@/lib/client-id';
@@ -60,10 +60,6 @@ function describeRelationshipDimensions(dimensions?: CharacterChatRelationshipDi
   const tone = dimensions?.tone ? relationshipTones[dimensions.tone] : '随人物和情境';
   const initiative = dimensions?.initiative ? relationshipInitiatives[dimensions.initiative] : '随人物和情境';
   return `交流语气：${tone}。聊天中的话题推进：${initiative}。`;
-}
-
-function editorText(text: string) {
-  return text.replace(/\r\n?/g, '\n');
 }
 
 function hasTurn(snapshot: CharacterChatSnapshot, turnId: string) {

@@ -25,6 +25,7 @@ from character.story import (
     name_key,
     plot_line,
     recipient_headers,
+    same_message,
 )
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
@@ -959,7 +960,7 @@ class CharacterChatService:
             latest = await asyncio.to_thread(repo.require_latest_turn, owner, session_id, replace_turn_id)
             if latest["input_kind"] != input_kind:
                 raise CreativeInputError("编辑末轮时需保留原输入类型")
-            if input_kind in {"source", "discussion"} and latest["message"] == message:
+            if input_kind in {"source", "discussion"} and same_message(latest["message"], message):
                 raise CreativeInputError("只能重新生成剧情或作者指令的正文")
         claim = asyncio.create_task(asyncio.to_thread(
             self.generations.claim, session, request_id, message, replace_turn_id, input_kind,

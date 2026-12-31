@@ -12,7 +12,15 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from typing_extensions import TypedDict
 
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
-from character.story import cast_titles, contains_knowledge_denial, has_actor_card, name_key, plot_line, recipient_spans
+from character.story import (
+    cast_titles,
+    contains_knowledge_denial,
+    has_actor_card,
+    name_key,
+    plot_line,
+    recipient_spans,
+    same_message,
+)
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -1027,7 +1035,7 @@ class CharacterChatRepository:
             previous = lookup(owner, session_id, replace_turn_id)
             replace_position = previous["position"]
             # Regenerating a reply does not grant permission to summarize the same input.
-            if replace_turn_id in excluded and previous["message"] == message:
+            if replace_turn_id in excluded and same_message(previous["message"], message):
                 state["summary_excluded_turn_ids"] = sorted((set(excluded) - {replace_turn_id}) | {turn_id})
                 if "creative" in state:
                     enqueue_enrichment = False
