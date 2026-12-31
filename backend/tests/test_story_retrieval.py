@@ -198,6 +198,34 @@ def test_small_semantic_pool_checks_both_related_turns_without_reviving_turn_mat
     assert [item["quote"] for item in selected] == ([first, second] if change == "none" else [])
 
 
+@pytest.mark.parametrize("second,similarity,keep", [
+    ("小安说七点到！", 0.3, False),
+    ("小安说七点到呢。", 0.3, False),
+    ("小安说八点到。", 0.01, False),
+    ("小安说八点到。", 0.3, True),
+    ("小安说七点到不了。", 0.3, True),
+])
+def test_adjacent_lines_need_distinct_content_and_independent_query_support(monkeypatch, second, similarity, keep):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "小安，你几点到？原来呢？"
+    lines = ["小安说七点到。", second]
+    hits = [(dict(position=i, sequence=0, semantic_only=True), dict(role="user", quote=text))
+            for i, text in enumerate(lines)]
+
+    class Vectors:
+        def embed_texts(self, texts):
+            same = [similarity, np.sqrt(1 - similarity**2)]
+            return np.array([[1, 0] if text == question else same for text in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    selected = _shortlist(question, hits, True, roleplay=True, actor="小安")
+    assert [item["quote"] for item in selected] == (lines if keep else [])
+
+
 @pytest.mark.parametrize("noise", [[], ["桌上有一支笔。"]])
 def test_roleplay_keeps_weaker_update_for_review_after_strong_match(monkeypatch, noise):
     import numpy as np

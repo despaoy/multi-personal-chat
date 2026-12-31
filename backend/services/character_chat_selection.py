@@ -216,14 +216,25 @@ def _paired_matches(question, actor, hits, query, documents, scores):
         return
     words = cut(" ".join(parts).replace(actor, " "), HMM=False)
     topic = {c for word, tag in words if tag.startswith(("n", "v", "m")) for c in word} - set("是在有")
+
+    def statement(text):
+        # Preserve internal signs, decimals, negation and changes of tense.
+        tokens = list(cut(text.rstrip(REPORT_ENDINGS), HMM=False))
+        while tokens and tokens[-1].flag == "y":
+            tokens.pop()
+        return "".join(token.word for token in tokens)
+
     for i, j in combinations(range(len(hits)), 2):
         left, a = hits[i]
         right, b = hits[j]
-        if min(scores[i], scores[j]) <= 0 or abs(left["position"] - right["position"]) != 1:
+        # Each line needs independent query support before its neighbor can boost it.
+        if min(scores[i], scores[j]) < 0.15 or abs(left["position"] - right["position"]) != 1:
             continue
-        if a["role"] != b["role"] or actor not in a["quote"] or actor not in b["quote"] or a["quote"] == b["quote"]:
+        if a["role"] != b["role"] or actor not in a["quote"] or actor not in b["quote"]:
             continue
         if topic.isdisjoint((a["quote"] + b["quote"]).replace(actor, " ")):
+            continue
+        if statement(a["quote"]) == statement(b["quote"]):
             continue
         # Do not revive an old value alone if the possible update fails the same check.
         weak = [(k, peer) for k, peer in ((i, j), (j, i)) if scores[k] < 0.45]
