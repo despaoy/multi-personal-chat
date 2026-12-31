@@ -1877,6 +1877,45 @@ def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_inpu
         assert _historical_identity(parent, [], None, sources) == ("沉着", expected)
 
 
+@pytest.mark.parametrize("input_card,reply_card", [(True, False), (False, True), (True, True)])
+def test_fork_preserves_only_verified_recipient_offsets_for_each_speaker(story_session, input_card, reply_card):
+    from services.character_chat import _historical_identity
+
+    repo, parent = story_session
+    sid = parent["id"]
+    config = parent["state"]["creative"]
+    card = dict(id="other", kind="character", title="白鹭", content="私人卡片正文", enabled=True, locked=False)
+
+    def configure(active):
+        return repo.update_creative("1", sid, repo.current_revision("1", sid),
+                                    {**config, "settings": [card] if active else []})
+
+    line = "青竹打电话通知白鹭带木桌。"
+    group = "青竹打电话通知白鹭村全体居民。"
+    turn = repo.commit_turn(configure(input_card), "first", group + line, line, "test")
+    if input_card != reply_card:
+        turn = repo.commit_turn(configure(reply_card), "new", turn["message"], line + group, "test",
+                                replace_turn_id=turn["id"])
+    parent = configure(False)
+    sources = [(0, "user", group), (0, "user", line), (0, "assistant", line)]
+    expected = {key: {"白鹭"} for key, enabled in zip(sources[1:], (input_card, reply_card), strict=True) if enabled}
+    for title in ("子分支", "孙分支"):
+        child = repo.create("1", parent["character_id"], title, source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=turn["id"])
+        repo.delete_sessions("1", [parent])
+        parent = repo.get("1", child["id"])
+        snapshot, = parent["baseline"]["history"]
+        assert "私人卡片正文" not in str(parent["baseline"])
+        assert "白鹭" not in str(snapshot["recipient_spans"])
+        names = {}
+        _historical_identity(parent, [], None, sources, other_names=names)
+        assert names == expected
+        for obsolete in (dict(snapshot, character_revision=-1), {k: v for k, v in snapshot.items() if k != "recipient_spans"}):
+            names = {}
+            _historical_identity({**parent, "baseline": {"history": [obsolete]}}, [], None, sources, other_names=names)
+            assert not names
+
+
 @pytest.mark.parametrize("previous_card", [False, True])
 def test_fork_overrides_only_a_stale_namesake_checkpoint(story_session, previous_card):
     from services.character_chat import _historical_identity

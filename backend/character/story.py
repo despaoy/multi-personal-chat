@@ -86,14 +86,19 @@ def unique_excerpt_offset(text, span):
 
 _NOTIFY = r"(?:通知|告诉|告知|转告)了?"
 ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
+_RECIPIENT = re.compile(_NOTIFY + r"[^\S\n]*([^，,。；;：:！？!?\n]+)")
 
 
 def notice_recipient(text):
-    """Return a single address header. Multiple dispatches need separate attribution."""
-    parts = re.split(_NOTIFY, text)
-    if len(parts) != 2:
-        return ""
-    return re.split(r"[，,。；;：:！？!?\n]", parts[1], maxsplit=1)[0].strip()
+    """Locate one address header. Multiple dispatches need separate attribution."""
+    match = _RECIPIENT.search(text)
+    if match and not re.search(_NOTIFY, text[match.start(1):]):
+        return match
+    return None
+
+
+def cast_titles(cards):
+    return {name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character"}
 
 
 def individual_recipient(header, titles):
@@ -109,6 +114,35 @@ def individual_recipient(header, titles):
     modifier = tail[len(word):].startswith("的")
     if (tag == "v" and not modifier) or (tag == "a" and modifier):
         return title
+    return ""
+
+
+def recipient_spans(text, titles, actor):
+    """Offsets use the same normalized text as identity comparisons, never card content."""
+    if not titles or titles == {actor}:
+        return []
+    spans = []
+    for match in _RECIPIENT.finditer(name_key(text)):
+        title = individual_recipient(match[1].strip(), titles)
+        if title and title != actor:
+            spans.append([match.start(1), match.start(1) + len(title)])
+    return spans
+
+
+def inherited_recipient(turn, role, quote):
+    spans = turn.get("recipient_spans", {}).get(role)
+    if not spans:
+        return ""
+    text = name_key(turn["message" if role == "user" else "reply"])
+    quote = name_key(quote)
+    offset = text.find(quote)
+    match = notice_recipient(quote)
+    if offset < 0 or not match:
+        return ""
+    start = offset + match.start(1)
+    for left, right in spans:
+        if left == start and left < right <= offset + match.end(1):
+            return individual_recipient(match[1].strip(), {text[left:right]})
     return ""
 
 

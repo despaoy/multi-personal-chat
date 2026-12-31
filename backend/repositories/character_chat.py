@@ -12,7 +12,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from typing_extensions import TypedDict
 
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
-from character.story import has_actor_card, plot_line
+from character.story import cast_titles, has_actor_card, name_key, plot_line, recipient_spans
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -546,9 +546,9 @@ class CharacterChatRepository:
             "memories": source["state"]["memories"],
         }
 
-    def _fork_namesakes(self, source, turns, snapshots):
+    def _fork_identities(self, source, turns, snapshots):
         """Use the existing checkpoints except where a revision changed the source."""
-        name = source["character"]["settings"]["name"]
+        name = name_key(source["character"]["settings"]["name"])
         revised = [turn for turn in turns if turn["replaces_turn_id"]]
         starts = {}
         for i in range(0, len(revised), 100):
@@ -560,10 +560,15 @@ class CharacterChatRepository:
         previous = source["baseline"]["state"]
         for index, turn in enumerate(snapshots):
             roles = []
-            for role in ("user", "assistant"):
+            for role, field in (("user", "message"), ("assistant", "reply")):
+                if not plot_line(turn, role):
+                    continue
                 start = starts.get((turn["id"], role), previous)
-                if plot_line(turn, role) and namesake(start):
+                titles = cast_titles(start.get("creative", {}).get("settings", ()))
+                if name in titles:
                     roles.append(role)
+                if spans := recipient_spans(turn[field], titles, name):
+                    turn.setdefault("recipient_spans", {})[role] = spans
             # Missing roles on legacy snapshots mean "consult the previous checkpoint".
             # A rewritten line can instead have a verified empty scope.
             revised_line = (turn["id"], "assistant") in starts and plot_line(turn, "assistant")
@@ -606,7 +611,7 @@ class CharacterChatRepository:
             })
         if through_turn and source["mode"] == "branch":
             if "creative" in source["state"]:
-                self._fork_namesakes(source, turns, history[len(inherited):])
+                self._fork_identities(source, turns, history[len(inherited):])
             # The parent's pre-turn baseline is not copied into its child's history.
             first = history[len(inherited)]
             before = source["baseline"]["state"]["relationship"]

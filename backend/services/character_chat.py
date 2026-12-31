@@ -17,7 +17,15 @@ from character.decision_policy import relationship_stage_guidance
 from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, parse_memory_timestamp
 from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
-from character.story import has_actor_card, individual_recipient, name_key, notice_recipient, plot_line
+from character.story import (
+    cast_titles,
+    has_actor_card,
+    individual_recipient,
+    inherited_recipient,
+    name_key,
+    notice_recipient,
+    plot_line,
+)
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
 from inference.context_budget import estimated_tokens
@@ -304,13 +312,13 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
         if not name:
             continue
         text = name_key(quote)
-        if name not in text:
-            if position < len(history) or other_names is None or not (header := notice_recipient(text)):
-                continue
-            recipients[index] = header
         if position < len(history):
             source = history[position]
             if source.get("character_revision") != session["character_revision"]:
+                continue
+            if other_names is not None and (recipient := inherited_recipient(source, role, quote)):
+                other_names[position, role, quote] = {recipient}
+            if name not in text:
                 continue
             if "namesake_roles" in source:
                 if role in source["namesake_roles"]:
@@ -324,6 +332,10 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
                 ):
                     namesakes.append(index)
         else:
+            if other_names is not None and (match := notice_recipient(text)):
+                recipients[index] = match[1].strip()
+            elif name not in text:
+                continue
             turn = turns[position - len(history)]
             key = (turn["id"], role)
             if key not in cache:
@@ -332,21 +344,19 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
     if local and start_states:
         for key, state in start_states(session, local.values()).items():
             cards = state.get("creative", {}).get("settings", ())
-            cache[key] = {name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character"}
+            cache[key] = cast_titles(cards)
     for key, indices in origins.items():
         names = cache.get(key, set())
         others = {t for t in names if t != name and (t.startswith(name) or t.endswith(name))}
         for index in indices:
             source = sources[index - 1]
-            if index in recipients:
-                recipient = individual_recipient(recipients[index], names)
-                if recipient:
-                    other_names[source] = {recipient}
-                continue
-            if name in names:
+            if name in names and name in name_key(source[2]):
                 namesakes.append(index)
-            if other_names is not None and others:
-                other_names[source] = others
+            if other_names is not None:
+                recipient = individual_recipient(recipients.get(index, ""), names)
+                matches = others | {recipient} if recipient and recipient != name else others
+                if matches:
+                    other_names[source] = matches
     return (settings["persona"] if namesakes else None), sorted(namesakes)
 
 

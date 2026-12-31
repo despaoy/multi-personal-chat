@@ -7,7 +7,7 @@ from .errors import RevisionConflictError
 
 HISTORY_NODES = "character_chat_history_nodes"
 HISTORY_PATH = "character_chat_history_path"
-_CHECKPOINT_FIELDS = ("state_after", "relationship_edits", "namesake_roles")
+_CHECKPOINT_FIELDS = ("state_after", "relationship_edits", "namesake_roles", "recipient_spans")
 HISTORY_OWNER_INDEX = "ix_character_chat_session_owner_scope"
 CREATE_HISTORY_OWNER_INDEX = (
     f"CREATE UNIQUE INDEX IF NOT EXISTS {HISTORY_OWNER_INDEX} ON character_chat_sessions (id,owner_user_id)"

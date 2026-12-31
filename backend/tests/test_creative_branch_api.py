@@ -56,6 +56,23 @@ def creative_api(tmp_path):
         db.close_connection()
 
 
+def test_recipient_offsets_remain_private_to_the_inherited_path(creative_api):
+    client, repo, character = creative_api
+    card = {**WORLD, "kind": "character", "title": "白鹭"}
+    parent = repo.create("1", character["id"], "启航", creative={**CONFIG, "settings": [card]})
+    turn = repo.commit_turn(parent, "first", "青竹打电话通知白鹭带木桌。", "嗯。", "test")
+    response = client.post("/api/character-chats", json=dict(
+        title="靠岸", character_id=character["id"], source_session_id=parent["id"],
+        source_revision=parent["revision"] + 1, source_turn_id=turn["id"],
+    ))
+    assert response.is_success and "recipient_spans" not in response.text
+    sid = response.json()["id"]
+    assert repo.get("1", sid)["baseline"]["history"][0]["recipient_spans"] == {"user": [[7, 9]]}
+    for compact in (True, False):
+        result = client.get(f"/api/character-chats/{sid}", params={"include_turn_states": not compact})
+        assert result.is_success and "recipient_spans" not in result.text
+
+
 def test_creative_tree_is_scoped_and_keeps_orphaned_branches(creative_api):
     client, repo, character = creative_api
     cid = character["id"]

@@ -340,7 +340,9 @@ def _summary_options(app, repo, session, turns=None):
     return {"status": status, "pending_turns": count}, turns
 
 
-def _attach_author_clues(repo, session, local=None):
+def _prepare_session_response(repo, session, local=None):
+    for inherited in session["baseline"]["history"]:
+        inherited.pop("recipient_spans", None)
     state = session["state"]
     if "creative" in state:
         sources = [s.get("source_session_id") for s in state.get("summaries", []) if s.get("knowledge") or s.get("evidence")]
@@ -369,10 +371,10 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
     enrichment_retryable = jobs.retryable(session)
     result = {"session": session, "turns": turns, "generation": generation,
               "enrichment_pending": enrichment_pending, "enrichment_retryable": enrichment_retryable}
+    local = _prepare_session_response(repo, session, None if cursor else turns)
     if "creative" in session["state"]:
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
-        local = _attach_author_clues(repo, session, None if cursor else turns)
         if not include_turn_states:
             for inherited in session["baseline"]["history"]:
                 inherited.pop("namesake_roles", None)
@@ -596,7 +598,7 @@ async def generation_event_stream(session_id: str, request_id: str, owner=Depend
 
 
 def _session_receipt(repo, session, local=None):
-    _attach_author_clues(repo, session, local)
+    _prepare_session_response(repo, session, local)
     return session
 
 
