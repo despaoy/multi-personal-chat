@@ -3552,6 +3552,7 @@ def test_missed_call_only_invalidates_its_own_fact(with_source, separator):
 @pytest.mark.parametrize("role", ["user", "assistant"])
 @pytest.mark.parametrize("receipt,blocked", [
     ("夜子没接到电话。", True), ("电话却没接通。", True),
+    ("但没接通。", True), ("没接通？", False), ("但没接通视频。", False),
     ("夜子没接电话，之后才读到纸条。", True),
     ("白鹭没接到电话。", False), ("夜子没接着问。", False), ("夜子没接电话？", False),
 ])
