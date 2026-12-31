@@ -68,11 +68,14 @@ class CreativeTask:
             if "记录顺序" in evidence[0]:
                 current = unknown or "问现在就说最近一次记的值，不用问句里的猜测替代。"
                 return "\n两轮摘录内容相同，分别答出前后记录的值。" + current + "不推断期间经过或事件次数。" + receipt
-            current = unknown or "问现状按最后一次有效变更给出具体值。"
+            current = unknown or (
+                "按最后一次有效变更给出具体值。只有通知时以自己收到的安排作答，"
+                "追问是否最终敲定或已经发生时，需要相应证据才能确认。"
+            )
             return (
                 "\n先在心里按原值和变更算清，照旧的沿用原值。算出的数值别说成原文写的。"
                 + receipt + current
-                + "用自己的口吻按提问顺序逐项答完就停。问到怎么算才列算式，问到来历才说原文明确的经过，不补动作。"
+                + "用自己的口吻逐项答完就停。问怎么算才列算式，问来历只说明确的经过，不补动作，也不猜谁没说什么。"
             )
         date_note = ""
         if any("获知记录日期" in item for item in evidence):
