@@ -2177,6 +2177,27 @@ async def test_withheld_opponent_stops_generation_before_answer(story_session):
     assert calls == [False]
 
 
+@pytest.mark.parametrize("facts", [["仅结果", ["转述", "成立", 1, "林澈"]], ["沿革", [1, "林澈"]]])
+def test_partial_report_cannot_hide_a_withheld_fact(facts):
+    from services.character_chat_selection import _selected
+
+    def select(text, evidence=facts):
+        notice = dict(role="user", quote=text)
+        pool = [notice, {"role": "assistant", "quote": "我走近了一步。", "同轮输入": [1]},
+                notice, {"role": "assistant", "quote": "我离开了会场。", "同轮输入": [3]},
+                dict(role="user", quote="青竹打电话通知了夜子对手换成林澈。")]
+        return _selected({"接收": ["前", "无"], "依据": evidence}, pool, "夜子")
+
+    private = "裁判把对手换成林澈，没通知夜子。"
+    for line in (private, "裁判把对手换成林澈，尚未公布也没通知夜子。"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(line)
+    for line in ("夜子亲眼看到对手换成林澈，没人通知夜子。", "裁判把对手换成林澈，没通知青竹。"):
+        assert select(line)[0]["quote"] == "林澈"
+    later = ["含来源", ["转述", "成立", 5, "林澈", "青竹", "电话"]]
+    assert select(private, later)[0]["quote"] == "林澈"
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 

@@ -324,16 +324,26 @@ def _address(character, longer):
     return rf"(?:(?:通知|告诉|告知|转告)了?\s*{actor}|(?:跟|对|向)\s*{actor}说)"
 
 
-def _direct_delivery(text, relay, character, longer):
+def _direct_delivery(text, relay, character, longer, *, context):
     """Only a direct dispatch can override an earlier explicit denial of receipt."""
     clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
     notice = clauses[0] if len(clauses) == 1 else ""
-    _check_disclosure(text, notice or text, character, text.find(notice), longer=longer)
+    _check_disclosure(context, notice or text, character, text.find(notice), longer=longer)
     sender = re.escape(relay["传话人"])
     channel = re.escape(relay.get("传递方式", ""))
     route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
     direct = rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_address(character, longer)}"
     return bool(re.match(direct, notice.strip()))
+
+
+def _disclosure_context(candidates, original, source):
+    """A withheld suffix still qualifies the audible prefix, but is never evidence."""
+    visible = candidates[source - 1]["quote"]
+    if original and visible and original[source - 1]["quote"] != visible:
+        full = original[source - 1]["quote"].lstrip()
+        if full.startswith(visible):
+            return full
+    return visible
 
 
 def _check_disclosure(text, span, character, offset=None, *, longer=()):
@@ -352,7 +362,7 @@ def _check_disclosure(text, span, character, offset=None, *, longer=()):
         # Keep independent clauses separate. A trailing “尚未公布，也没通知…” refers
         # to the preceding fact even when the excerpt omits the qualification.
         prefix = text[:denial.start()]
-        prefix = re.sub(r"[,，]\s*(?:(?:尚未|未|没有)(?:公布|公开)[,，]\s*)?(?:这件事)?[也但并还却尚仍]*$", "", prefix)
+        prefix = re.sub(r"[,，]\s*(?:(?:尚未|未|没有)(?:公布|公开)[,，]?\s*)?(?:这件事)?[也但并还却尚仍]*$", "", prefix)
         fact = re.split(r"[。！？!?；;，,\n]", prefix)[-1]
         start = len(prefix) - len(fact)
         end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
@@ -692,9 +702,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             inconclusive[i, offset] = span
             gaps.add(position)
             continue
-        if i >= delivery or not _direct_delivery(candidates[delivery - 1]["quote"], relay, character,
-                                                 names.get(delivery, ())):
-            _check_disclosure(candidate["quote"], span, character, offset, longer=names.get(i, ()))
+        if i >= delivery or not _direct_delivery(
+            candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
+            context=_disclosure_context(candidates, original, delivery),
+        ):
+            _check_disclosure(_disclosure_context(candidates, original, i), span, character, offset,
+                              longer=names.get(i, ()))
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -762,7 +775,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         delivery = key[3]
         for field in ("传话人", "传递方式"):
             if word := selected[key].get(field):
-                _check_disclosure(candidates[delivery - 1]["quote"], word, character, longer=names.get(delivery, ()))
+                _check_disclosure(_disclosure_context(candidates, original, delivery), word, character,
+                                  longer=names.get(delivery, ()))
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
@@ -800,7 +814,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     return known
 
 
-def _ordered_spans(fields, spans, character, longer=()):
+def _ordered_spans(fields, spans, character, longer=(), *, context=None):
     """Find the unique readable order, without assuming the first occurrence is the right one."""
     def matches(order, actor=""):
         start = 0
@@ -808,6 +822,8 @@ def _ordered_spans(fields, spans, character, longer=()):
             offset = _field_offset(fields, span, start, character=actor, longer=longer)
             if offset < 0:
                 return False
+            if actor and context and context != fields[0]:
+                _check_disclosure(context, span, actor, offset, longer=longer)
             start = offset + len(span)
         return True
 
@@ -865,7 +881,7 @@ def _question_fragments(records, question, scope):
 
 
 def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None,
-              located_gaps=frozenset()):
+              located_gaps=frozenset(), original=None):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -900,7 +916,9 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
     records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
-        for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ())):
+        context = _disclosure_context(candidates, original, source)
+        for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
+                                   context=context):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
     for source, (fields, item, spans) in backgrounds.items():
         for span in _ordered_spans(fields, spans, character):
@@ -1016,7 +1034,8 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         fragments, located = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
-                                 sources=None if parts else sources, character=character, names=names, located_gaps=located)
+                                 sources=None if parts else sources, character=character, names=names,
+                                 located_gaps=located, original=original)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character, names=names)
