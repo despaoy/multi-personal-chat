@@ -315,7 +315,7 @@ def sentence_transformer_embeddings(model, texts, *, batch_size, dimension, time
         if size < 4 or str(model.device) != "cpu" or getattr(model.tokenizer, "padding_side", None) != "right":
             return forward(features)
         # Split only when trimming the short rows saves at least a quarter of the batch.
-        short = ~mask[:, width // 2:].bool().any(dim=1)
+        short = ~mask[:, width // 2 :].bool().any(dim=1)
         if int(short.sum()) * 2 < size:
             return forward(features)
         rows = np.empty((size, dimension), dtype=np.float32)
