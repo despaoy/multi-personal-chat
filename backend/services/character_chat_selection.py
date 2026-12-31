@@ -259,6 +259,17 @@ def _relay_sources(candidates, source, span, relay):
     return matches[0], source
 
 
+def _field_offset(fields, span, start=0):
+    """Order excerpts across fields without matching across their boundaries."""
+    base = 0
+    for field in fields:
+        offset = find_excerpt(field, span, max(0, start - base))
+        if offset >= 0:
+            return base + offset
+        base += len(field)
+    return -1
+
+
 def _background_excerpt(record, openings, references):
     """Keep non-dialogue sources separate from positive candidate and relay IDs."""
     if not isinstance(record, list) or not record or record[0] not in ("开场", "父开场", "资料"):
@@ -275,10 +286,6 @@ def _background_excerpt(record, openings, references):
             raise ValueError("Invalid reference source")
         note = references[index - 1]
         fields = (note.get("title", ""), note["content"])
-        if not any(find_excerpt(field, span) >= 0 for field in fields):
-            raise ValueError("Invalid background excerpt")
-        # Preserve order within a note only after verifying each excerpt in its own field.
-        text = "\n".join(fields)
         source = index - len(references) - 2  # Ordered before the two openings.
         context = {"来源": "资料", "时序": "背景，不代表剧情先后"}
         if "调整于" in note or _BEFORE_EDIT in note:
@@ -288,13 +295,15 @@ def _background_excerpt(record, openings, references):
         if not openings or name not in openings or record[1:-1] not in ([], ["成立"]) or len(record) < 2:
             raise ValueError("Invalid opening source")
         text, stage = openings[name]
-        if find_excerpt(text, span) < 0:
-            raise ValueError("Invalid background excerpt")
+        fields = (text,)
         source = 0 if name == "开场" else -1
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
         if stage:
             context["阶段"] = stage
-    return source, text, {"role": "user", "quote": span, **context, "事实状态": "成立"}
+    offset = _field_offset(fields, span)
+    if offset < 0:
+        raise ValueError("Invalid background excerpt")
+    return source, fields, offset, {"role": "user", "quote": span, **context, "事实状态": "成立"}
 
 
 def _distinct_events(first, second):
@@ -503,10 +512,10 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         if position in gaps:
             continue
         if infer_scope and (background := _background_excerpt(fact, openings, references)):
-            source, text, item = background
-            key = (source, find_excerpt(text, item["quote"]), "", source)
+            source, fields, offset, item = background
+            key = (source, offset, "", source)
             if key in selected:
-                if selected[key]["quote"] != item["quote"] or find_excerpt(text, item["quote"], key[1] + 1) >= 0:
+                if selected[key]["quote"] != item["quote"] or _field_offset(fields, item["quote"], offset + 1) >= 0:
                     raise ValueError("Ambiguous background excerpt")
                 _share_answer(selected[key], position)
                 continue
@@ -680,12 +689,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     return known
 
 
-def _ordered_spans(text, spans):
+def _ordered_spans(fields, spans):
     """Find the unique readable order, without assuming the first occurrence is the right one."""
     def matches(order):
         start = 0
         for span in order:
-            offset = find_excerpt(text, span, start)
+            offset = _field_offset(fields, span, start)
             if offset < 0:
                 return False
             start = offset + len(span)
@@ -742,8 +751,8 @@ def _timeline(records, candidates, openings, limit, references, full_reports=())
     backgrounds = {}
     for record in records:
         if background := _background_excerpt(record, openings, references):
-            source, text, item = background
-            _, _, spans = backgrounds.setdefault(source, (text, item, []))
+            source, fields, _, item = background
+            _, _, spans = backgrounds.setdefault(source, (fields, item, []))
             spans.append(item["quote"])
             continue
         if record in (["不知"], ["不明"]):
@@ -769,10 +778,10 @@ def _timeline(records, candidates, openings, limit, references, full_reports=())
     records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
-        for span in _ordered_spans(candidate["quote"], by_source[source]):
+        for span in _ordered_spans((candidate["quote"],), by_source[source]):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
-    for source, (text, item, spans) in backgrounds.items():
-        for span in _ordered_spans(text, spans):
+    for source, (fields, item, spans) in backgrounds.items():
+        for span in _ordered_spans(fields, spans):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
     if full_reports:

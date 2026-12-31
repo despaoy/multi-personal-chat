@@ -1288,6 +1288,19 @@ def test_background_quotes_are_bound_to_one_original_field():
             select("沿革", ["资料", 1, span], ["资料", 1, "木匠"])
 
 
+def test_multiline_quote_cannot_borrow_a_second_match_from_the_card_title():
+    from services.character_chat_selection import _selected
+
+    card = dict(title="北门", content="八点出发。\n改为西门九点。\n北门\n八点出发。")
+    later = ["资料", 1, "北门\n八点出发"]
+    earlier = ["资料", 1, "西门九点"]
+    for scope in ("沿革", "仅结果", "含来源"):
+        answer = _selected([scope, later, earlier], [], "夜子", references=[card])
+        assert [item["quote"] for item in answer] == [earlier[-1], later[-1]]
+    with pytest.raises(ValueError):
+        _selected(["沿革", later, later], [], "夜子", references=[card])
+
+
 def test_two_deliveries_of_one_correction_keep_their_own_sources():
     from services.character_chat_selection import _selected
 
