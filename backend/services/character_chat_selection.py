@@ -337,13 +337,32 @@ def _direct_delivery(text, relay, character, longer, *, context):
     return bool(re.match(direct, notice.strip()))
 
 
-def _disclosure_context(candidates, original, source):
-    """A withheld suffix still qualifies the audible prefix, but is never evidence."""
-    visible = candidates[source - 1]["quote"]
-    if original and visible and original[source - 1]["quote"] != visible:
+def _disclosure_context(candidates, original, source, character, *spans):
+    """Validate excerpts against both sides of a partially received report."""
+    item = candidates[source - 1]
+    visible = item["quote"]
+    if not original:
+        return visible
+    if visible and original[source - 1]["quote"] != visible:
         full = original[source - 1]["quote"].lstrip()
         if full.startswith(visible):
             return full
+    # A reaction may quote the very words the listener missed. Only reject
+    # overlapping excerpts of the denied quote, not a later observation.
+    inputs = item.get("同轮输入", ())
+    denial = inputs and re.match(rf"{re.escape(character)}(?:没(?:有)?|未)听(?:见|到|清)\s*", visible)
+    if not denial:
+        return visible
+    _, quotes = masked_quotes(visible)
+    if not quotes or quotes[0][0] != denial.end():
+        return visible
+    start, end, words = quotes[0]
+    if any(find_excerpt(original[i - 1]["quote"], words) >= 0
+           and find_excerpt(candidates[i - 1]["quote"], words) < 0 for i in inputs):
+        for span in spans:
+            offset = find_excerpt(visible, span)
+            if 0 <= offset < end - 1 and offset + len(span) > start + 1:
+                raise ValueError("Evidence explicitly withheld from character")
     return visible
 
 
@@ -705,9 +724,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             continue
         if i >= delivery or not _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
-            context=_disclosure_context(candidates, original, delivery),
+            context=_disclosure_context(candidates, original, delivery, character, *relay.values()),
         ):
-            _check_disclosure(_disclosure_context(candidates, original, i), span, character, offset,
+            _check_disclosure(_disclosure_context(candidates, original, i, character, span), span, character, offset,
                               longer=names.get(i, ()))
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
@@ -776,7 +795,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         delivery = key[3]
         for field in ("传话人", "传递方式"):
             if word := selected[key].get(field):
-                _check_disclosure(_disclosure_context(candidates, original, delivery), word, character,
+                _check_disclosure(_disclosure_context(candidates, original, delivery, character, word), word, character,
                                   longer=names.get(delivery, ()))
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
@@ -917,7 +936,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
     records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
-        context = _disclosure_context(candidates, original, source)
+        context = _disclosure_context(candidates, original, source, character, *by_source[source])
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
                                    context=context):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))

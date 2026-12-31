@@ -570,6 +570,28 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
         select(["前", "无"], "沿革", [1, "三号栈桥"])
 
 
+@pytest.mark.parametrize("evidence", [
+    ["沿革", [4, "三号栈桥"]],
+    ["仅结果", ["转述", "成立", 4, "三号栈桥"]],
+    ["含来源", ["目睹", "成立", 4, "三号栈桥"]],
+])
+def test_missed_report_cannot_be_quoted_from_its_denial(evidence):
+    from services.character_chat_selection import _selected
+
+    notice = dict(role="user", quote="广播通知：渡船六点离港，请到三号栈桥。")
+    reaction = {"role": "assistant", "quote": "夜子没听见‘三号栈桥’，后来亲眼看见四号栈桥。", "同轮输入": [3]}
+    pool = [notice, {"role": "assistant", "quote": "只听清前半句。", "同轮输入": [1]}, notice, reaction]
+
+    def select(facts):
+        return _selected({"接收": ["前", "无"], "依据": facts}, pool, "夜子")
+
+    with pytest.raises(ValueError, match="withheld"):
+        select(evidence)
+    assert select(["沿革", [4, "四号栈桥"]])[0]["quote"] == "四号栈桥"
+    reaction["quote"] = "夜子亲眼看见‘三号栈桥’的路牌。"
+    assert select(evidence)[0]["quote"] == "三号栈桥"
+
+
 @pytest.mark.parametrize("ending", ["", "！", "!", "."])
 @pytest.mark.parametrize("separator", ["：", ":", " ： ", ":　"])
 def test_repeated_report_punctuation_does_not_change_what_was_heard(ending, separator):
