@@ -189,9 +189,8 @@ def _knowledge_spans(items, originals, character_id, cast_ids, eligible):
             raise ValueError("Knowledge source unavailable")
         text = turn["message" if item.role == "user" else "reply"]
         quote = item.quote.strip()
-        start = text.find(quote)
-        if (not memory_evidence_allowed(quote) or start < 0 or text.find(quote, start + 1) >= 0
-                or quote not in quote_lines(text, dialogue=True)):
+        start = unique_excerpt_offset(text, quote)
+        if start < 0 or not memory_evidence_allowed(quote) or quote not in quote_lines(text, dialogue=True):
             raise ValueError("Invalid knowledge evidence")
         key = field, actor, item.turn_id, item.role, start
         if key in spans and spans[key]["method"] != item.method:
@@ -227,7 +226,7 @@ def _verified_knowledge(summaries, turns, revision):
             start, end = marker.get("start"), marker.get("end")
             if type(start) is int and type(end) is int and 0 <= start < end <= len(text):
                 quote = text[start:end]
-                if (len(quote) <= STORY_QUOTE_CHARS and text.find(quote) == text.rfind(quote)
+                if (len(quote) <= STORY_QUOTE_CHARS and unique_excerpt_offset(text, quote) == start
                         and memory_evidence_allowed(quote) and quote in quote_lines(text, dialogue=True)):
                     yield marker, turn, quote, segment
 
@@ -292,7 +291,7 @@ def _scene_span(scene: SummaryEvidence, originals: dict) -> dict | None:
         raise ValueError("Invalid scene evidence")
     end = start + len(quote)
     prefix = text[:start].rstrip(" \t")
-    if (len(quote) > 140 or not memory_evidence_allowed(quote) or text.find(quote) != text.rfind(quote)
+    if (len(quote) > 140 or not memory_evidence_allowed(quote) or find_excerpt(text, quote, start + 1) >= 0
             or (prefix and prefix[-1] not in "。！？.!?\n")
             or (end < len(text) and quote[-1] not in "。！.!" and text[end] != "\n")
             or re.search(r"如果|假如|假设|梦见|梦里|打算|计划|还没到|并没到|不在", quote)

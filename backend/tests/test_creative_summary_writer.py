@@ -16,7 +16,7 @@ from inference.generation_request import build_generation_request
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
 from services.character_chat_enrichment import EnrichmentStageError, process_enrichment
-from services.character_chat_summary import creative_summary_segment, enrich_summary, valid_summaries
+from services.character_chat_summary import creative_summary_segment, enrich_summary, knowledge_hints, valid_summaries
 
 CONFIG = MemoryLlmConfig(True, "https://test.invalid", "fixture")
 
@@ -464,6 +464,35 @@ async def test_roleplay_does_not_backfill_unmarked_summaries(branch):
     assert latest["knowledge"][0]["turn_id"] == "new"
     assert json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"] == [
         {"turn_id": "T1", "user": new["message"], "assistant": new["reply"]}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("earlier", ["125", "1.25", "25"])
+async def test_numeric_marker_uses_the_same_complete_value_on_write_and_read(branch, earlier):
+    repo, session = branch
+    session["state"]["creative"]["mode"] = "roleplay"
+    quote = "25号站台。"
+    reply = f"原定是{earlier}号站台。现在在哪？{quote}"
+    turn = repo.commit_turn(session, "first", "你在哪？", reply, "test")
+    marker = dict(turn_id="T1", role="assistant", quote=quote)
+    writer = AsyncMock()
+
+    async def summarize(knowledge):
+        writer.complete.return_value = _proposal(turn, scene=marker, knowledge=knowledge)
+        return await enrich_summary(session, [turn], "summary", config=CONFIG, completion=writer)
+
+    state = await summarize([{**marker, "method": "目睹"}])
+    if earlier == "25":
+        assert state["summary_processing"] == "failed"
+        state = await summarize([])
+        assert not state["summaries"][0].get("scene")
+        return
+    segment, = state["summaries"]
+    assert segment["scene"]["start"] == segment["knowledge"][0]["start"] == reply.rindex(quote)
+    path = [({**turn, "position": 0},)]
+    assert knowledge_hints([segment], path, session["character_id"], session["character_revision"]) == {
+        (0, "assistant", quote),
+    }
 
 
 @pytest.mark.asyncio
