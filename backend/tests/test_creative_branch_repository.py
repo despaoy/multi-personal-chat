@@ -149,6 +149,37 @@ def test_creative_fork_keeps_dialogue_without_replaying_private_checkpoints(chat
     assert fork(source, first)["state"]["memories"] == source["state"]["memories"]
 
 
+@pytest.mark.asyncio
+async def test_ordinary_regeneration_keeps_deleted_memory_excluded_in_new_forks(chat):
+    repo, character = chat
+    parent = repo.create("owner", character, "花店")
+    sid = parent["id"]
+    message = "旅人知道花店搬到了北街。"
+    turn = repo.commit_turn(parent, "first", message, "我看到了。", "test")
+
+    def fork(point):
+        return repo.create("owner", character, "岔路", creative=dict(CREATIVE, mode="roleplay"),
+                           source_session_id=sid, source_turn_id=point["id"],
+                           source_revision=repo.current_revision("owner", sid))
+
+    sibling = fork(turn)
+    saved = repo.manage_memory("owner", sid, repo.current_revision("owner", sid), content=message)
+    deleted = repo.manage_memory("owner", sid, saved["revision"], memory_id=saved["state"]["memories"][0]["id"])
+    repo.commit_turn(deleted, "next", "再见。", "明天见。", "test")
+
+    async def complete(request, session, request_id):
+        return "我记得。", "test"
+
+    service = CharacterChatService(repo.database, complete)
+    for request_id in ("replace-middle", "replace-again"):
+        turn = await service.generate("owner", sid, request_id=request_id, revision=repo.current_revision("owner", sid),
+                                      replace_turn_id=turn["id"], message=message)
+        child = fork(turn)
+        assert turn["id"] in child["state"].get("summary_excluded_turn_ids", ())
+        assert child["baseline"]["history"][0]["message"] == message
+    assert repo.get("owner", sibling["id"]) == sibling
+
+
 def test_cast_identity_belongs_to_one_continuously_tracked_card(chat):
     repo, character = chat
     other = dict(CAST, id="b")

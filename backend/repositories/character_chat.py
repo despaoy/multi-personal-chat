@@ -1002,15 +1002,14 @@ class CharacterChatRepository:
         turn_id = uuid.uuid4().hex
         if replace_turn_id:
             excluded = state.get("summary_excluded_turn_ids", ())
-            if "creative" in state and replace_turn_id in excluded:
-                previous = self.require_latest_turn(owner, session_id, replace_turn_id)
-                replace_position = previous["position"]
-                # A new reply does not grant permission to summarize the same input.
-                if previous["message"] == message:
-                    state["summary_excluded_turn_ids"] = sorted((set(excluded) - {replace_turn_id}) | {turn_id})
+            lookup = self.require_latest_turn if "creative" in state and replace_turn_id in excluded else self._active_turn
+            previous = lookup(owner, session_id, replace_turn_id)
+            replace_position = previous["position"]
+            # Regenerating a reply does not grant permission to summarize the same input.
+            if replace_turn_id in excluded and previous["message"] == message:
+                state["summary_excluded_turn_ids"] = sorted((set(excluded) - {replace_turn_id}) | {turn_id})
+                if "creative" in state:
                     enqueue_enrichment = False
-            else:
-                replace_position = self._active_position(owner, session_id, replace_turn_id)
         if "creative" in state:
             finish_pending_processing(state, "skipped")
             if enqueue_enrichment:
@@ -1099,15 +1098,15 @@ class CharacterChatRepository:
             raise RevisionConflictError()
         return receipt
 
-    def _active_position(self, owner, session_id, turn_id):
+    def _active_turn(self, owner, session_id, turn_id):
         rows = self.database.execute_sql(
-            "SELECT t.position FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id "
+            "SELECT t.position,t.message FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id "
             "WHERE t.id=:turn AND t.session_id=:session AND t.active=1 AND s.owner_user_id=:owner",
             {"turn": turn_id, "session": session_id, "owner": owner},
         )
         if not rows:
             raise CharacterNotFoundError("消息不存在或已撤回")
-        return rows[0]["position"]
+        return rows[0]
 
     @staticmethod
     def deactivate_after(session_id, position):
@@ -1124,7 +1123,7 @@ class CharacterChatRepository:
 
     def _rewind_point(self, session, turn_id):
         session_id = session["id"]
-        position = self._active_position(session["owner_user_id"], session_id, turn_id)
+        position = self._active_turn(session["owner_user_id"], session_id, turn_id)["position"]
         # Previous edits can leave gaps. Restore exactly the last surviving checkpoint.
         previous = self.database.execute_sql(
             "SELECT id,state_after_json FROM character_chat_turns "
@@ -1152,7 +1151,7 @@ class CharacterChatRepository:
         session = self.get(owner, session_id)
         position, previous_id, state = self._rewind_point(session, turn_id)
         # Repeated revisions can have newer exclusions than the preceding checkpoint.
-        if "creative" in state and turn_id in session["state"].get("summary_excluded_turn_ids", ()):
+        if turn_id in session["state"].get("summary_excluded_turn_ids", ()):
             state["summary_excluded_turn_ids"] = session["state"]["summary_excluded_turn_ids"]
         earlier = []
         if previous_id and include_history:
