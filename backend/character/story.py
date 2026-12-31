@@ -367,6 +367,9 @@ def disclosure_context(text, start, end, character):
     return line
 
 
+_NOTICE_CLAUSE = re.compile(r"[^，,。；;！？!?.\n]+")
+
+
 def addressed_messages(text, character, longer, *, whole=False):
     """Yield each phone or SMS notice's range and explicit failure, preserving source offsets."""
     try:
@@ -381,20 +384,30 @@ def addressed_messages(text, character, longer, *, whole=False):
             prefix = outside[:address.start()]
             if name_key(character) in name_key(prefix) or re.search(r"[，,。；;！？!?\n]", prefix):
                 continue
-        clauses = re.finditer(r"[^，,。；;！？!?.\n]+", outside[address.end():])
-        message = next(clauses)
-        # “通知夜子，七点开船” separates the address from its message.
+        message = _NOTICE_CLAUSE.match(outside, address.end())
+        if not message:
+            continue
+        stop = message.end()
+        # A retry proves only its own message, never a later private change.
         header = re.escape(name_key(character)) + (rf"{HORIZONTAL_SPACE}*说" if address["speech"] else "")
-        stop = address.end() + message.end()
-        if outside.startswith(("，", ","), stop) and re.fullmatch(header, name_key(text[address.end():stop])):
-            body = next(clauses, None)
-            if body and body.start() == message.end() + 1 and not notice_headers(body[0]):
-                stop = address.end() + body.end()
+        bare = re.fullmatch(header, name_key(message[0]))
+        delivered_end = stop
         missed = False
-        if outside.startswith(("，", ",", "。", ".", "；", ";", "\n", "！", "!"), stop):
+        # Check receipt before consuming another item. A failed delivery
+        # qualifies the whole dispatch, not only the last price or time.
+        while outside.startswith(("，", ",", "。", ".", "；", ";", "\n", "！", "!"), stop):
             tail = outside[stop + 1:]
             missed = missed_receipt(tail if whole else receipt_clause(tail), character, address[1])
-        yield address.start(), stop, missed
+            if missed or outside[stop] not in "，,":
+                break
+            item = _NOTICE_CLAUSE.match(outside, stop + 1)
+            if (not item or name_key(item[0]).startswith(name_key(character))
+                    or "电话" in item[0] or "短信" in item[0] or notice_headers(item[0])):
+                break
+            stop = item.end()
+            if bare and delivered_end == message.end():
+                delivered_end = stop
+        yield address.start(), stop if missed else delivered_end, missed
 
 
 def missed_notice(text, character, longer, start, end, *, whole=False):

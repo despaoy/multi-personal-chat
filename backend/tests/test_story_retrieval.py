@@ -2920,6 +2920,28 @@ async def test_model_boundaries_project_only_public_story_fields(decision):
     assert (result["阶段"], result["dialogue_date"]) == (row["阶段"], row["dialogue_date"])
 
 
+@pytest.mark.parametrize("channel,denial", [("电话", "林筝没接到电话"), ("短信", "林筝没收到")])
+@pytest.mark.parametrize("separator", ["", "，", ","])
+def test_receipt_applies_to_every_item_but_not_a_separate_dispatch(channel, denial, separator):
+    from character.story import contradicts_knowledge
+    from services.character_chat_selection import _selected
+
+    header = f"小岑通过{channel}告诉林筝"
+    notice = header + separator + "修弓少收二十元，换弦照旧"
+
+    def review(text, quote):
+        return _selected(["沿革", [1, quote]], [dict(role="user", quote=text)], "林筝")
+
+    assert contradicts_knowledge(header + "，" + denial + "。", "林筝", "转述")
+    assert contradicts_knowledge(notice + "，" + denial + "。", "林筝", "转述")
+    for excerpt in ("二十元", "换弦照旧", notice):
+        with pytest.raises(ValueError, match="withheld"):
+            review(notice + "，" + denial + "。", excerpt)
+        for independent in ("店主另打电话", "店主又通知白鹭", "林筝看见了新告示"):
+            assert review(notice + "，" + independent + "，" + denial + "。", excerpt)
+        assert review(notice + "，" + denial + "？", excerpt)
+
+
 @pytest.mark.parametrize("with_source", [True, False])
 @pytest.mark.parametrize("separator", ["", "，"])
 def test_missed_call_only_invalidates_its_own_fact(with_source, separator):
