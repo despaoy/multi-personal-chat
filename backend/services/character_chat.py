@@ -864,7 +864,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 elif character and session["hypothesis"]:
                     hypothesis = _OPENING_SEPARATOR.join(parts) if parts else voice + session["hypothesis"]
                 quotes = await select_story(message, hits, generate, window, story_vectors,
-                                            character=character, scenes=scenes, identity=identity,
+                                            character=character, scenes=scenes, identity=identity, history=indexed,
                                             identity_for=identity_for, today=today, other_names=other_names,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),

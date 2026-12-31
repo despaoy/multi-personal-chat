@@ -272,10 +272,17 @@ def other_recipient(text, actor, names, start=None, end=None):
     return start < right and end > match.start()
 
 
+def receipt_clause(text):
+    """Only the immediately following statement can deny a delivery. Keep question marks."""
+    return re.split(r"[，,。；;！!.\n]", text.lstrip(), maxsplit=1)[0]
+
+
 def missed_receipt(clause, character, channel):
+    if "电话" in clause and "电话" not in channel:
+        return False
     subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
     return bool(re.fullmatch(
-        rf"{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|电话|到)?|听见|听到|听清|收到)",
+        rf"{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
         name_key(clause),
     ))
 
@@ -286,6 +293,7 @@ def addressed_messages(text, character, longer, *, whole=False):
         outside, _ = masked_quotes(text)
     except ValueError:
         return
+    outside = re.sub(r"(?<=\d)\.(?=\d)", "·", outside)
     for address in re.finditer(r"(电话|短信)(?:已|已经)?" + ADDRESS_PATTERN, outside):
         if not addresses_actor(address, character, longer):
             continue
@@ -293,7 +301,7 @@ def addressed_messages(text, character, longer, *, whole=False):
             prefix = outside[:address.start()]
             if name_key(character) in name_key(prefix) or re.search(r"[，,。；;！？!?\n]", prefix):
                 continue
-        clauses = re.finditer(r"[^，,。；;！？!?\n]+", outside[address.end():])
+        clauses = re.finditer(r"[^，,。；;！？!?.\n]+", outside[address.end():])
         message = next(clauses)
         # “通知夜子，七点开船” separates the address from its message.
         header = name_key(character) + ("说" if address["speech"] else "")
@@ -303,11 +311,9 @@ def addressed_messages(text, character, longer, *, whole=False):
             if body and body.start() == message.end() + 1 and not notice_recipient(body[0]):
                 stop = address.end() + body.end()
         missed = False
-        if outside.startswith(("，", ","), stop):
-            following = outside[stop + 1:]
-            if not whole:
-                following = re.split(r"[，,。；;！？!?\n]", following, maxsplit=1)[0]
-            missed = missed_receipt(following, character, address[1])
+        if outside.startswith(("，", ",", "。", ".", "；", ";", "\n", "！", "!"), stop):
+            tail = outside[stop + 1:]
+            missed = missed_receipt(tail if whole else receipt_clause(tail), character, address[1])
         yield address.start(), stop, missed
 
 

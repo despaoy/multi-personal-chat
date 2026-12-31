@@ -2707,6 +2707,54 @@ def test_missed_call_only_invalidates_its_own_fact(with_source, separator):
     assert select(f"{first}，{second}，白鹭的电话没接通。", "七点")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["user", "assistant"])
+@pytest.mark.parametrize("receipt,blocked", [
+    ("夜子没接到电话。", True), ("电话却没接通。", True),
+    ("夜子没接电话，之后才读到纸条。", True),
+    ("白鹭没接到电话。", False), ("夜子没接着问。", False), ("夜子没接电话？", False),
+])
+async def test_receipt_outside_the_shortlist_is_local_to_the_speaker(role, receipt, blocked):
+    from services.character_chat_selection import StorySelectionError, select_story
+
+    first = "青竹打电话通知夜子，夜航改停松浦。"
+    later = "夜子在码头亲眼看到告示写着南浦。"
+    loc = dict(session_id="s", position=3)
+    field = "message" if role == "user" else "reply"
+    turn = {**loc, "message": first, "reply": first, field: first + receipt + later}
+    history = [(turn, True, False, 0)]
+    hits = [(dict(loc, sequence=i), dict(role=role, quote=q)) for i, q in [(0, first), (2, later)]]
+
+    async def select(index, word):
+        async def review(*, messages, **kwargs):
+            assert receipt not in str(messages)
+            return json.dumps(["仅结果", ["目睹", "成立", index, word]])
+
+        return await select_story("夜航停哪里？", hits, review, 8192, False, character="夜子", history=history)
+
+    if blocked:
+        with pytest.raises(StorySelectionError) as exc:
+            await select(1, "松浦")
+        assert "withheld" in str(exc.value.__cause__)
+    else:
+        assert (await select(1, "松浦"))[0]["quote"] == "松浦"
+    result = await select(2, "南浦")
+    assert result[0]["quote"] == "南浦" and receipt not in str(result)
+
+
+def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
+    from services.character_chat_selection import _selected
+
+    def select(channel, receipt):
+        note = dict(content=f"青竹{channel}通知夜子，夜航改停松浦。{receipt}")
+        return _selected(["仅结果", ["资料", 1, "松浦"]], [], "夜子", references=[note])
+
+    assert select("短信", "夜子没接到电话。")
+    assert select("电话", "夜子没接到电话？")
+    with pytest.raises(ValueError, match="withheld"):
+        select("电话", "夜子没接到电话。")
+
+
 def test_repeated_fact_requires_a_retry_to_the_same_actor():
     from services.character_chat_selection import _selected
 

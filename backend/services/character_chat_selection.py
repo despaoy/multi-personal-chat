@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from itertools import pairwise, permutations
+from itertools import islice, pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
 from character.story import (
@@ -16,9 +16,10 @@ from character.story import (
     missed_notice,
     missed_receipt,
     name_key,
+    receipt_clause,
     unique_excerpt_offset,
 )
-from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech
+from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, quote_lines
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -138,7 +139,31 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
+def _receipt_contexts(history, locations, candidates, character):
+    """Bind a missed call to its original sentence even if the receipt was not retrieved."""
+    contexts = {}
+    turns = None
+    for index, loc in enumerate(locations):
+        item = candidates[index]
+        line = item["quote"]
+        if "电话" not in line and "短信" not in line:
+            continue
+        if turns is None:
+            turns = {(t["session_id"], t["position"]): t for t, allowed, *_ in history if allowed}
+        turn = turns.get((loc["session_id"], loc["position"]))
+        if not turn:
+            continue
+        field = "message" if item["role"] == "user" else "reply"
+        lines = islice(quote_lines(turn[field], dialogue=True), loc["sequence"], None)
+        if next(lines, None) != line:
+            continue
+        following = receipt_clause(next(lines, ""))
+        if following and any(missed_receipt(following, character, channel) for channel in ("电话", "短信")):
+            contexts[index] = line + "\n" + following
+    return contexts
+
+
+def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, locations=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -229,6 +254,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
     previous = None
     inputs = {}
     for loc, item in sorted(hits, key=story_position):
+        if locations is not None:
+            locations.append(loc)
         if sources is not None:
             sources.append((loc["position"], item["role"], item["quote"]))
         if roleplay and "session_id" in loc:
@@ -251,15 +278,20 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=(),
-                       persona=None, today=None, adjustment=None, adjustment_positions=None, other_names=None):
+                       persona=None, today=None, adjustment=None, adjustment_positions=None, other_names=None, history=()):
     candidates = []
+    contexts = {}
+    locations = [] if character and history else None
     namesakes = ()
     sources = [] if character or identity_for else None
     if hits or scenes:
         try:
             candidates = await asyncio.to_thread(
                 _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes, sources=sources,
+                locations=locations,
             )
+            if locations:
+                contexts = _receipt_contexts(history, locations, candidates, character)
             if identity_for and sources:
                 historical, namesakes = await asyncio.to_thread(identity_for, sources)
                 identity = identity or historical
@@ -288,7 +320,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
                                  openings=openings, references=(*references, *background), today=today, sources=sources,
-                                 other_names=other_names)
+                                 other_names=other_names, contexts=contexts)
 
 
 def _check_quoted_relay(text, span, relay):
@@ -422,8 +454,7 @@ def _failed_dispatch(dispatch, relay, character, addressed):
     if not addressed or not tail.startswith(("，", ",")):
         return False
     # Do not treat an unrelated missed message as a failed delivery.
-    following = re.split(r"[，,。；;！!\n]", tail[1:], maxsplit=1)[0]
-    return missed_receipt(following, character, channel)
+    return missed_receipt(receipt_clause(tail[1:]), character, channel)
 
 
 def _direct_delivery(text, relay, character, longer, *, context=None, offset=None):
@@ -444,7 +475,7 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
 def _disclosure_context(candidates, original, source, character, *spans):
     """Validate excerpts against both sides of a partially received report."""
     item = candidates[source - 1]
-    visible = item["quote"]
+    visible = item.get("_receipt_context", item["quote"])
     if not character:
         return visible
     if original and visible and original[source - 1]["quote"] != visible:
@@ -1278,6 +1309,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
         for item in selected:
+            item.pop("_receipt_context", None)
             item.pop("同条上句", None)
             item.pop("同轮输入", None)
         return selected
@@ -1332,7 +1364,8 @@ def _restore_sources(decision, aliases):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None):
+                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None,
+                          contexts=None):
     body = {} if character else {"question": question}
     aliases = {}
     timed = None
@@ -1479,6 +1512,10 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
         decision = _restore_sources(json.loads(result), aliases)
+        # Local receipt context can invalidate a citation but is never itself selectable.
+        if contexts:
+            candidates = [{**item, "_receipt_context": contexts[i]} if i in contexts else item
+                          for i, item in enumerate(candidates)]
         return _selected(decision, candidates, character, openings=openings, references=references,
                          question=question, sources=sources, other_names=other_names)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
