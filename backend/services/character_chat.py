@@ -7,7 +7,7 @@ import os
 import time
 from contextlib import nullcontext
 from dataclasses import replace
-from functools import lru_cache, partial
+from functools import cache, lru_cache, partial
 from html import escape
 from itertools import chain
 
@@ -178,7 +178,7 @@ def _branch_openings(session, turns, premise, edits):
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
 
 
-def _review_recall_scope(session, turns):
+def _review_recall_scope(session, turns, restriction):
     """Find the hard recall boundary and individual sensitive turns after it."""
     history = session["baseline"]["history"]
     excluded = set(session["state"].get("summary_excluded_turn_ids", ()))
@@ -188,7 +188,7 @@ def _review_recall_scope(session, turns):
         inherited = back >= len(turns)
         wrong_version = inherited and (revision is None or turn.get("character_revision") != revision)
         hidden = turn.get("input_kind", "story") not in ("story", "author")
-        restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
+        restrictions = {restriction(turn[k]) for k in ("message", "reply")}
         if wrong_version or turn["id"] in excluded or "restricted" in restrictions or (hidden and "sensitive" in restrictions):
             return len(history) + len(turns) - back, sensitive
         # A sensitive story turn is omitted individually. Earlier evidence remains eligible.
@@ -318,7 +318,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     updated_after = None
     opening = parent_opening = ""
-    recall_start, sensitive = _review_recall_scope(session, turns) if complete_path and prose else (0, set())
+    # Reuse exact-text classifications only within this request. Access and revision checks stay separate.
+    restriction = cache(memory_write_restriction) if story else memory_write_restriction
+    recall_start, sensitive = _review_recall_scope(session, turns, restriction) if complete_path and prose else (0, set())
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
@@ -697,13 +699,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
 
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
-            return story_candidates(message, eligible, primary, folded, dates, limit=limit, semantic=story_vectors)
+            return story_candidates(message, eligible, primary, folded, dates, limit=limit, semantic=story_vectors,
+                                    restriction=restriction)
 
         def review_candidates(primary, folded):
             if not character:
                 return candidates(primary, folded), (), {}
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
-            path = allowed_scene_path(scoped) if mixed_scene or parent_opening else ()
+            path = allowed_scene_path(scoped, restriction) if mixed_scene or parent_opening else ()
             if parent_opening and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
                 parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
@@ -714,7 +717,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      review_dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
                                      actor=character, record_clock=record_clock,
-                                     identity_for=identity_for,
+                                     identity_for=identity_for, restriction=restriction,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
             if mixed_scene:
                 return facts, scene_hits(path, review_dates, character), review
@@ -776,7 +779,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     return None if full and not character else quotes
                 return StoryView(quotes, reference_context([], reviewed=True))
             scene = await select_scene(scoped, summaries, primary, folded, generate, window, dates,
-                                       parent_id=parent)
+                                       parent_id=parent, restriction=restriction)
             return [scene] if scene else None
 
         return replace(

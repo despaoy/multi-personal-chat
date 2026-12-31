@@ -652,7 +652,8 @@ def _identity_variants(rows, groups, earliest, identity_for, distinct):
 
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
-                     perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None, record_clock=None):
+                     perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None, record_clock=None,
+                     restriction=memory_write_restriction):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -701,7 +702,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     for turn, allowed, compacted, index in reversed(indexed):
         if not allowed:
             break
-        restrictions = {memory_write_restriction(turn[k]) for k in ("message", "reply")}
+        restrictions = {restriction(turn[k]) for k in ("message", "reply")}
         if "restricted" in restrictions:
             break
         # Skip both sides without joining adjacent evidence across the gap.

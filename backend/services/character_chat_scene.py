@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 
-from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
+from character.memory_extractor import memory_evidence_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
 from character.story import plot_line
 from db.errors import RevisionConflictError
@@ -287,10 +287,10 @@ def _candidates(rows, *, ranked=False, character=None):
     return [item[1:] for item in best]
 
 
-def allowed_scene_path(indexed):
+def allowed_scene_path(indexed, restriction=memory_write_restriction):
     for i in reversed(range(len(indexed))):
         turn, allowed, *_ = indexed[i]
-        if not allowed or not all(memory_write_allowed(turn[k]) for k in ("message", "reply")):
+        if not allowed or any(restriction(turn[k]) for k in ("message", "reply")):
             return indexed[i + 1:]
     return indexed
 
@@ -304,9 +304,10 @@ def scene_hits(path, dates, character):
     ]
 
 
-async def select_scene(indexed, summaries, primary, folded, generate, window, dates, *, parent_id=None):
+async def select_scene(indexed, summaries, primary, folded, generate, window, dates, *, parent_id=None,
+                       restriction=memory_write_restriction):
     rows = [(turn, pos < (folded if compacted else primary))
-            for turn, _, compacted, pos in allowed_scene_path(indexed)]
+            for turn, _, compacted, pos in allowed_scene_path(indexed, restriction)]
     omitted = {turn["id"]: turn for turn, missing in rows if missing}
     if not omitted:
         return None
