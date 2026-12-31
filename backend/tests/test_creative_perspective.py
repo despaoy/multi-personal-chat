@@ -4,9 +4,11 @@ import pytest
 
 from character.library import CharacterSettings
 from db.database import SQLiteDB
+from inference.creative_task import CreativeTask
 from inference.generation_request import build_generation_request
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
+from services.character_chat_selection import _selected
 
 
 @pytest.mark.parametrize(("mode", "kind", "label"), [
@@ -45,3 +47,20 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
     assert ("戏外讨论" in system) == (kind == "discussion")
     assert ("他人心声" in system) == (kind != "discussion")
     assert ("叙述者" in system) == (mode == "novel")
+
+
+@pytest.mark.parametrize("link", ["随后", "同时", "随后阿言想起此前"])
+def test_direct_notifications_and_personal_action_share_only_explicit_order(link):
+    text = f"青竹打电话告诉阿言八点开会，{link}白鹭短信通知阿言九点开会，随后阿言亲手写下新时间。"
+    decision = ["含来源", ["亲历", "成立", 1, "阿言亲手写下新时间"],
+                ["转述", "成立", [1, 1], "九点", "白鹭", "短信"],
+                ["转述", "成立", [1, 1], "八点", "青竹", "电话"]]
+    evidence = _selected(decision, [dict(role="user", quote=text)], "阿言")
+    by_question = sorted(evidence, key=lambda item: item["提问顺序"])
+    ranks = [item.get("获知顺序") for item in by_question]
+    if link == "随后":
+        assert ranks == [3, 2, 1]
+        assert "不能确定先后" not in CreativeTask.answer_boundary(evidence)
+    else:
+        assert ranks[1] == ranks[2]
+        assert "不能确定先后" in CreativeTask.answer_boundary(evidence)

@@ -393,21 +393,33 @@ def _receipt_order(events, selected, candidates, relays):
     order = {key: (key[3], 0) for key in events}
     for delivery in {key[3] for key in events}:
         group = [key for key in events if key[3] == delivery]
-        if len(group) < 2 or not all("传递方式" in relays[key] for key in group):
+        reports = [key for key in group if key[2] == "转述"]
+        if len(group) < 2 or not reports or not all("传递方式" in relays[key] for key in reports):
             continue
         text = candidates[delivery - 1]["quote"]
         # A later recollection can mention an earlier messenger. Require a
         # one-to-one match between unambiguous speakers and clauses, not facts.
-        senders = {relays[key]["传话人"] for key in group}
-        clauses, sequential = _delivery_clauses(text, len(senders))
-        if len(clauses) < 2 or len(clauses) != len(senders):
+        senders = {relays[key]["传话人"] for key in reports}
+        personal = [key for key in group if key[2] != "转述"]
+        count = len(senders) + len(personal)
+        clauses, sequential = _delivery_clauses(text, count)
+        if count < 2 or len(clauses) != count:
             continue
         positions = {sender: i for sender in senders for i, clause in enumerate(clauses)
                      if clause.lstrip().startswith(sender) and sum(sender in part for part in clauses) == 1}
-        if len(set(positions.values())) != len(clauses):
+        if len(positions) != len(senders):
             continue
-        shared_channel = len({relays[key]["传递方式"] for key in group}) == 1
-        for key in group:
+        # Only mix direct reports and personal actions when the narrative
+        # explicitly orders every event and each excerpt identifies one clause.
+        actions = {key: i for key in personal for i, clause in enumerate(clauses)
+                   if clause.lstrip().startswith(selected[key]["quote"]) and text.count(selected[key]["quote"]) == 1}
+        if len(set(positions.values()) | set(actions.values())) != count:
+            continue
+        if personal and (not sequential or any(key[0] != delivery for key in reports) or masked_quotes(text)[1]):
+            continue
+        order.update((key, (delivery, i)) for key, i in actions.items())
+        shared_channel = len({relays[key]["传递方式"] for key in reports}) == 1
+        for key in reports:
             i = positions[relays[key]["传话人"]]
             # An earlier dispatch supplies its own content. Direct reports
             # must keep both the channel and the answer with their speaker.
