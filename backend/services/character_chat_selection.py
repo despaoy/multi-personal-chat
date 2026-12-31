@@ -45,11 +45,11 @@ _TIMELINE = """
 例：1「小安读到限额八人」2「小安收到通知，限额减少两人」3「小安走进展厅」4「主办方私下改为五人」。问按通知限额多少、实际多少、人在哪，返回 ["沿革",[1,"限额八人"],[2,"限额减少两人"],[3,"小安走进展厅"],["不明",2,"实际多少"]]。"""
 
 
-def _mixed_fact_order(order, scores, documents):
+def _diverse_fact_order(order, scores, documents, budget):
     """Keep lexical leaders, then spend two fact slots on relevant, distinct passages."""
-    split = MIXED_FACT_BUDGET - 2
+    split = budget - 2
     chosen, remaining = order[:split], order[split:]
-    while len(chosen) < MIXED_FACT_BUDGET and remaining:
+    while len(chosen) < budget and remaining:
         # Maximal marginal relevance: subtract similarity to the closest selected passage.
         best = max(remaining, key=lambda i: scores[i] - 0.5 * max(documents[i] @ documents[j] for j in chosen))
         chosen.append(best)
@@ -121,11 +121,18 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             lexical = iter(sorted(product, key=product.get))
             order = [next(lexical) if i in product else i for i in order]
         indices = list(dict.fromkeys([*range(min(direct, protected)), *order]))
-        if scenes and len(hits) > limit and direct >= MIXED_FACT_BUDGET:
-            # Otherwise the protected lexical prefix fills every slot before the scene merge.
-            indices = _mixed_fact_order(indices, scores, documents)
+        budget = MIXED_FACT_BUDGET if scenes else limit
+        if scenes and len(hits) > limit and direct >= budget:
+            indices = _diverse_fact_order(indices, scores, documents, budget)
+        elif roleplay and not scenes and direct > limit:
+            # An unrelated background line can be very different from every lexical match.
+            # Only verified knowledge pointers may compete for these two additional slots.
+            marked = [i for i in indices[limit:] if hits[i][0].get("knowledge_hint")]
+            if marked:
+                ranked = _diverse_fact_order(indices[:limit] + marked, scores, documents, limit)
+                indices = list(dict.fromkeys([*ranked, *indices]))
         if roleplay and len(hits) > limit:
-            indices = _paired_order(hits, indices, MIXED_FACT_BUDGET if scenes else limit, scores, documents)
+            indices = _paired_order(hits, indices, budget, scores, documents)
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}

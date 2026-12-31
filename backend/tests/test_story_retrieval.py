@@ -274,6 +274,32 @@ def test_vector_ranking_keeps_reactions_to_repeated_notices(monkeypatch):
     assert {correction, "我只听清了前半句。"} <= {item["quote"] for item in pool}
 
 
+def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    old = "我听说排练时间改成六点。"
+    update = "导演通知我，彩排延迟至傍晚七时。"
+    lines = [old, *[f"第{i}封信提到排练时间。" for i in range(24)], update]
+    hits = [(dict(position=i, sequence=0, semantic_only=line == update), dict(role="user", quote=line))
+            for i, line in enumerate(lines)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1, 0, 0], *([[0.8, 0.6, 0]] * 25), [0.6, 0, 0.8]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    question = "排练时间现在几点，之前呢？"
+    assert update not in str(_shortlist(question, hits, True, roleplay=True))
+    hits[-1][0]["knowledge_hint"] = True
+    selected = _shortlist(question, hits, True, roleplay=True)
+    assert len(selected) == 16
+    assert {old, update} <= {item["quote"] for item in selected}
+    assert "knowledge_hint" not in str(selected)
+
+
 def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):
     import numpy as np
 

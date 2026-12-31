@@ -597,6 +597,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     identity = (turn["session_id"], role, line)
                     key = (*identity, None)
                     if check_hint and (turn["position"], role, line) in hints:
+                        location["knowledge_hint"] = True
                         key = (*identity, "earliest" if (*identity, "latest") in extra else "latest")
                         if key not in extra:
                             # Keep recent receipts intact. Older distinct clues may replace
