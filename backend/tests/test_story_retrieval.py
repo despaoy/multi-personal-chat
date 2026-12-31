@@ -1395,6 +1395,20 @@ def test_same_sentence_checks_all_three_facts_by_speaker(third_speaker, link):
             _selected(["仅结果", wrong, other, time], pool, "夜子")
 
 
+@pytest.mark.parametrize("link", ["随后", "，随后", "同时", "", "；"])
+def test_quoted_reports_to_one_listener_keep_their_own_speakers(link):
+    from services.character_chat_selection import _selected
+
+    pool = [dict(quote=f"林岚打电话告诉阿言“渡船六点开，请准时。”{link}周衡打电话告诉阿言“八点开，别迟到。”")]
+    first = ["转述", "成立", [1, 1], "六点", "林岚", "电话"]
+    second = ["转述", "成立", [1, 1], "八点", "周衡", "电话"]
+    result = _selected(["含来源", second, first], pool, "阿言")
+    assert [e.get("获知顺序") for e in result] == ([1, 2] if "随后" in link else [None, None])
+    first[3], second[3] = second[3], first[3]
+    with pytest.raises(ValueError, match="different speaker"):
+        _selected(["仅结果", first, second], pool, "阿言")
+
+
 def test_parallel_deliveries_can_share_a_channel_without_an_order():
     from services.character_chat_selection import _selected
 

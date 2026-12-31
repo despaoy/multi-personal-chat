@@ -346,6 +346,20 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
+def _delivery_clauses(text, sender_count):
+    # Punctuation inside a quotation belongs to the message, not its delivery.
+    _, quotes = masked_quotes(text)
+    if len(quotes) == sender_count and quotes and quotes[-1][1] == len(text):
+        ends = [0, *(end for _, end, _ in quotes)]
+        clauses = [text[a:b].lstrip("，,；; \t　") for a, b in pairwise(ends)]
+        sequential = all(c.startswith(("随后", "接着", "然后")) for c in clauses[1:])
+        return [clauses[0], *(re.sub(r"^(?:随后|接着|然后|同时)", "", c) for c in clauses[1:])], sequential
+    clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", text)
+    if len(clauses) > 1:
+        return clauses, True
+    return re.split(r"[，,；;]\s*(?:同时)?", text), False
+
+
 def _receipt_order(events, selected, candidates, relays):
     """Verify reports by speaker, including multiple facts in a single delivery."""
     order = {key: (key[3], 0) for key in events}
@@ -354,13 +368,10 @@ def _receipt_order(events, selected, candidates, relays):
         if len(group) < 2 or not all("传递方式" in relays[key] for key in group):
             continue
         text = candidates[delivery - 1]["quote"]
-        clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", text)
-        sequential = len(clauses) > 1
-        if not sequential:
-            clauses = re.split(r"[，,；;]\s*(?:同时)?", text)
         # A later recollection can mention an earlier messenger. Require a
         # one-to-one match between unambiguous speakers and clauses, not facts.
         senders = {relays[key]["传话人"] for key in group}
+        clauses, sequential = _delivery_clauses(text, len(senders))
         if len(clauses) < 2 or len(clauses) != len(senders):
             continue
         positions = {sender: i for sender in senders for i, clause in enumerate(clauses)
