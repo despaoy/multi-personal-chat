@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -192,6 +192,19 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     assert "cast_knowledge" not in repo.get("1", child["id"])["state"]
     child["character_revision"] += 1
     assert not author_story_state(child, [])["cast_knowledge"]
+    saved = client.post(url + "/memories", json=dict(revision=current["revision"], content="我怕冷。")).json()
+    assert saved["state"]["cast_knowledge"] == expected
+    client.app.state.runtime_container.startup_env.update(
+        CHARACTER_CHAT_BACKGROUND_ENABLED="true", SUMMARY_LLM_ENABLED="true",
+        SUMMARY_LLM_MODEL="test", SUMMARY_LLM_BASE_URL="https://example.invalid/v1",
+    )
+    with patch.object(repo, "local_story_turns", wraps=repo.local_story_turns) as read:
+        queued = client.post(url + "/creative/summary", json={"revision": saved["revision"]}).json()
+    read.assert_called_once_with("1", sid)
+    assert queued["state"]["summaries"][0]["knowledge_clues"] == expected
+    assert queued["state"] == client.get(url).json()["session"]["state"]
+    current = repo.get("1", sid)
+    assert "cast_knowledge" not in current["state"]
     receipt = client.post(f"{url}/messages/{last['id']}/retract", json={"revision": current["revision"]}).json()
     retained = receipt["state"]
     assert retained["cast_knowledge"] == retained["summaries"][0]["knowledge_clues"] == expected

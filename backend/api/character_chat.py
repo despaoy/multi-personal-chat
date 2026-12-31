@@ -337,7 +337,7 @@ def _summary_options(app, repo, session, turns=None):
         if turns is None:
             turns = repo.local_story_turns(session["owner_user_id"], session["id"])
         count = len(creative_summary_segment(session, turns))
-    return {"status": status, "pending_turns": count}
+    return {"status": status, "pending_turns": count}, turns
 
 
 def _attach_author_clues(repo, session, local=None):
@@ -373,7 +373,7 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
         local = _attach_author_clues(repo, session, None if cursor else turns)
-        result["creative_summary"] = _summary_options(app, repo, session, local)
+        result["creative_summary"], _ = _summary_options(app, repo, session, local)
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")
     if cursor and turns and turns[0]["id"] == cursor:
@@ -387,7 +387,7 @@ def _require_summary(request, repo, owner, session_id, revision):
         raise HTTPException(409, "剧情已变化，请刷新后重试")
     if "creative" not in session["state"]:
         raise HTTPException(422, "仅创作分支可整理剧情")
-    options = _summary_options(request.app, repo, session)
+    options, local = _summary_options(request.app, repo, session)
     errors = {
         "disabled": "尚未启用后台任务或摘要模型",
         "local_only": "此分支仅允许本地模型，无法使用当前摘要服务",
@@ -397,14 +397,17 @@ def _require_summary(request, repo, owner, session_id, revision):
         raise HTTPException(422, errors[options["status"]])
     if not options["pending_turns"]:
         raise HTTPException(422, "没有可整理的新剧情")
+    return local
 
 
 @router.post("/{session_id}/creative/summary")
 def summarize_story(session_id: str, body: Revision, request: Request, owner=Depends(account), repo=Depends(repository)):
-    _require_summary(request, repo, owner, session_id, body.revision)
+    local = _require_summary(request, repo, owner, session_id, body.revision)
     jobs = CharacterChatEnrichmentRepository(repo.database)
-    return call(jobs.enqueue_creative_summary, owner, session_id, body.revision,
-                conflict_detail="剧情或整理任务已变化，请刷新后重试")
+    session = call(jobs.enqueue_creative_summary, owner, session_id, body.revision,
+                   conflict_detail="剧情或整理任务已变化，请刷新后重试")
+    # Enqueue alone changes no prose. A later revision needs fresh sources.
+    return _session_receipt(repo, session, local if session["revision"] == body.revision + 1 else None)
 
 
 @router.post("/{session_id}/enrichment/retry")
@@ -589,8 +592,8 @@ async def generation_event_stream(session_id: str, request_id: str, owner=Depend
     )
 
 
-def _session_receipt(repo, session):
-    _attach_author_clues(repo, session)
+def _session_receipt(repo, session, local=None):
+    _attach_author_clues(repo, session, local)
     return session
 
 
@@ -655,7 +658,8 @@ def delete_memory(session_id: str, memory_id: str, body: Revision, owner=Depends
 
 def memory_change(repo, owner, session_id, revision, **kwargs):
     try:
-        return call(lambda: repo.manage_memory(owner, session_id, revision, **kwargs))
+        session = call(lambda: repo.manage_memory(owner, session_id, revision, **kwargs))
+        return _session_receipt(repo, session)
     except HabitReplacementRequired as exc:
         raise HTTPException(422, {
             "code": "habit_replacement_required", "message": str(exc), "replace_ids": exc.replace_ids,
