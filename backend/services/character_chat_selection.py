@@ -6,6 +6,7 @@ import re
 from itertools import pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
+from character.story import find_excerpt
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -211,49 +212,6 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  openings=openings, references=(*references, *background), today=today)
 
 
-_NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
-_HAN_VALUE = re.compile(r"[零〇一二三四五六七八九两十百千万亿]{2,}")
-
-
-def _han_number_cuts(text):
-    """Protect measured values, not arbitrary adjacent numerals in names or prose."""
-    for match in _HAN_VALUE.finditer(text):
-        start, end = match.span()
-        if end == len(text) or text[end] not in "元块角斤米件张根份本位人个次年月日号点时分秒度":
-            continue
-        value = match[0]
-        unit = text[end]
-        if unit != "年" and not re.search(r"[十百千零〇]|[万亿]$", value):
-            continue
-        if unit in "点时日号" and text.endswith(("周", "星期", "礼拜"), 0, start):
-            start += 1
-        elif unit in "点时" and re.match(r"[三四五六七八九]十", value):
-            start += 1  # 张三十一点 ends in 十一点, not a 31st hour.
-        elif unit == "号" and start and text[start - 1] != "第" and re.match(r"[四五六七八九]十", value):
-            start += 1  # 李四十五号 can denote a name followed by a date.
-        yield from range(start + 1, end)
-
-
-def _cuts_number(text, offset):
-    if not 0 < offset < len(text):
-        return False
-    return ((text[offset - 1].isdecimal() and text[offset].isdecimal())
-            or bool(_NUMBER_SEPARATOR.match(text, offset - 1) or _NUMBER_SEPARATOR.match(text, offset)))
-
-
-def _find_excerpt(text, span, start=0):
-    """Match verbatim without turning part of a number into a different value."""
-    cuts = None
-    while (offset := text.find(span, start)) >= 0:
-        end = offset + len(span)
-        if cuts is None:
-            cuts = set(_han_number_cuts(text))
-        if offset not in cuts and end not in cuts and not _cuts_number(text, offset) and not _cuts_number(text, end):
-            return offset
-        start = offset + 1
-    return -1
-
-
 def _check_quoted_relay(text, span, relay):
     """Keep conditions intact, but don't borrow a sender from a different direct address."""
     _, quotes = masked_quotes(text)
@@ -272,7 +230,7 @@ def _check_quoted_relay(text, span, relay):
     if len(cuts) == 1:
         return
     parts = (text[a:b] for a, b in pairwise([*cuts, len(text)]))
-    if not any(all(_find_excerpt(part, v) >= 0 for v in (span, *relay.values())) for part in parts):
+    if not any(all(find_excerpt(part, v) >= 0 for v in (span, *relay.values())) for part in parts):
         raise ValueError("Invalid relay excerpt")
 
 
@@ -281,16 +239,16 @@ def _relay_sources(candidates, source, span, relay):
     item = candidates[source - 1]
     if not all(isinstance(v, str) and v.strip() for v in relay.values()):
         raise ValueError("Invalid relay excerpt")
-    if not all(_find_excerpt(item["quote"], v) >= 0 for v in relay.values()):
-        if (source > 1 and item.get("同条上句") == source - 1 and _find_excerpt(item["quote"], span) >= 0
-                and all(_find_excerpt(candidates[source - 2]["quote"], v) >= 0 for v in relay.values())):
+    if not all(find_excerpt(item["quote"], v) >= 0 for v in relay.values()):
+        if (source > 1 and item.get("同条上句") == source - 1 and find_excerpt(item["quote"], span) >= 0
+                and all(find_excerpt(candidates[source - 2]["quote"], v) >= 0 for v in relay.values())):
             return source, source - 1
         raise ValueError("Invalid relay excerpt")
     # Never redirect a truncated value in the delivery to a different, earlier fact.
     if span in item["quote"]:
         _check_quoted_relay(item["quote"], span, relay)
         return source, source
-    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if _find_excerpt(item["quote"], span) >= 0]
+    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if find_excerpt(item["quote"], span) >= 0]
     if len(matches) != 1:
         raise ValueError("Expected a unique relay fact")
     return matches[0], source
@@ -312,7 +270,7 @@ def _background_excerpt(record, openings, references):
             raise ValueError("Invalid reference source")
         note = references[index - 1]
         fields = (note.get("title", ""), note["content"])
-        if not any(_find_excerpt(field, span) >= 0 for field in fields):
+        if not any(find_excerpt(field, span) >= 0 for field in fields):
             raise ValueError("Invalid background excerpt")
         # Preserve order within a note only after verifying each excerpt in its own field.
         text = "\n".join(fields)
@@ -324,7 +282,7 @@ def _background_excerpt(record, openings, references):
         if not openings or name not in openings or record[1:-1] not in ([], ["成立"]) or len(record) < 2:
             raise ValueError("Invalid opening source")
         text, stage = openings[name]
-        if _find_excerpt(text, span) < 0:
+        if find_excerpt(text, span) < 0:
             raise ValueError("Invalid background excerpt")
         source = 0 if name == "开场" else -1
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
@@ -400,16 +358,16 @@ def _report_offset(text, span, relay):
     starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)
               if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还"))]
     if len(starts) < 2 or text.count(sender) != 1:
-        return _find_excerpt(text, span)
+        return find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
     for start, end in pairwise([*starts, len(text)]):
         if text.startswith(sender, start):
             report = text[start:end]
-            offset = _find_excerpt(report, span)
+            offset = find_excerpt(report, span)
             if offset < 0 or relay.get("传递方式", "") not in report:
                 raise ValueError("Relay evidence belongs to a different speaker")
             return start + offset
-    return _find_excerpt(text, span)
+    return find_excerpt(text, span)
 
 
 def _receipt_order(events, selected, candidates, relays):
@@ -448,7 +406,7 @@ def _receipt_order(events, selected, candidates, relays):
             # An earlier dispatch supplies its own content. Direct reports
             # must keep both the channel and the answer with their speaker.
             if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])
-                    or (key[0] == delivery and _find_excerpt(clauses[i], selected[key]["quote"]) < 0)):
+                    or (key[0] == delivery and find_excerpt(clauses[i], selected[key]["quote"]) < 0)):
                 raise ValueError("Relay evidence belongs to a different speaker")
             if sequential:
                 order[key] = (delivery, i)
@@ -486,9 +444,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             continue
         if infer_scope and (background := _background_excerpt(fact, openings, references)):
             source, text, item = background
-            key = (source, _find_excerpt(text, item["quote"]), "", source)
+            key = (source, find_excerpt(text, item["quote"]), "", source)
             if key in selected:
-                if selected[key]["quote"] != item["quote"] or _find_excerpt(text, item["quote"], key[1] + 1) >= 0:
+                if selected[key]["quote"] != item["quote"] or find_excerpt(text, item["quote"], key[1] + 1) >= 0:
                     raise ValueError("Ambiguous background excerpt")
                 _share_answer(selected[key], position)
                 continue
@@ -533,13 +491,13 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             # Resolve attribution before masking. Removing part of a delivery must
             # never reassign its words to an earlier, private account.
             i, delivery = _relay_sources(original or candidates, i, span, relay)
-            if original and any(_find_excerpt(candidates[delivery - 1]["quote"], word) < 0 for word in relay.values()):
+            if original and any(find_excerpt(candidates[delivery - 1]["quote"], word) < 0 for word in relay.values()):
                 # A direct announcement may be identified by its heading even when only
                 # the second clause was heard. Never expose that heading as attribution.
                 front, _ = report_clauses(original[delivery - 1]["quote"])
                 heading, separator, _ = front.partition("：")
                 if not (results_only and i == delivery and separator
-                        and all(_find_excerpt(heading, word) >= 0 for word in relay.values())):
+                        and all(find_excerpt(heading, word) >= 0 for word in relay.values())):
                     raise ValueError("Relay outside received text")
                 relay = {}
             if expected and expected != (i, delivery):
@@ -552,7 +510,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = (_report_offset(candidate["quote"], span, relay)
-                  if relay and i == delivery else _find_excerpt(candidate["quote"], span))
+                  if relay and i == delivery else find_excerpt(candidate["quote"], span))
         if offset < 0:
             raise ValueError("Invalid story excerpt")
         # Check uncertain spans against the source, but never merge them into
@@ -661,7 +619,7 @@ def _ordered_spans(text, spans):
     def matches(order):
         start = 0
         for span in order:
-            offset = _find_excerpt(text, span, start)
+            offset = find_excerpt(text, span, start)
             if offset < 0:
                 return False
             start = offset + len(span)

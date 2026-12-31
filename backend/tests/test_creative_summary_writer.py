@@ -9,6 +9,7 @@ import pytest
 
 from character.library import CharacterSettings
 from character.memory_llm import MemoryLlmConfig
+from db.character_chat_history import fingerprint
 from db.database import SQLiteDB
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from inference.generation_request import build_generation_request
@@ -95,6 +96,33 @@ async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_stor
     assert creative_summary_segment(session, history)[0]["id"] == "9"
     author["message"] = "新指令"
     assert not valid_summaries(session["state"], history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("field", "part"), [
+    ("evidence", "25元"), ("evidence", "75米"), ("evidence", "五元"), ("scene", "75米处。"),
+])
+async def test_new_summary_rejects_truncated_values_without_changing_existing_segments(branch, field, part):
+    repo, session = branch
+    old = repo.commit_turn(session, "first", "继续。", "原价125元。", "test")
+    session = repo.get("1", session["id"])
+    turn = repo.commit_turn(session, "next", "继续。", "票价125元，优惠二十五元。我们到了3.75米处。", "test")
+    prior = dict(summary="旧摘要", sources=[dict(turn_id=old["id"], fingerprint=fingerprint(old))],
+                 evidence=[dict(turn_id=old["id"], role="assistant", quote="25元")])
+    session["state"]["summaries"] = [prior]
+    writer = AsyncMock()
+    invalid = dict(turn_id="T1", role="assistant", quote=part)
+    valid = dict(turn_id="T1", role="assistant", quote="我们到了3.75米处。")
+    writer.complete.return_value = _proposal(turn, scene=invalid if field == "scene" else valid,
+                                            evidence=[valid, invalid] if field == "evidence" else [valid])
+    summarize = partial(enrich_summary, session, [old, turn], "summary", config=CONFIG, completion=writer)
+    state = await summarize()
+    writer.complete.assert_awaited_once()
+    assert state["summary_processing"] == "failed" and state["summaries"] == [prior]
+    writer.complete.return_value = _proposal(turn, scene=valid)
+    state = await summarize()
+    assert state["summary_processing"] == "completed" and state["summaries"][0] == prior
+    assert state["summaries"][1]["scene"]["turn_id"] == turn["id"]
 
 
 @pytest.mark.asyncio

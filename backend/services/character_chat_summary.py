@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
-from character.story import has_actor_card, name_key, plot_line
+from character.story import find_excerpt, has_actor_card, name_key, plot_line
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
@@ -77,7 +77,7 @@ scene 仅在本段能确定双方在段末共同身处的地点时填写一个�
 保留完整一句及标点，最多140字。动作和环境也可表明位置。排除计划、假设、梦境、转述、否定及已离开或被更正的地点。
 核对该句之后的所有内容。双方分开、去向不明、后文推翻该地点或无依据时填 null，不沿用旧地点。
 只为最关键的事实提供少量短引文，优先引用用户明确说过的事实。每条 quote 必须直接复制同一说话人原文中的连续片段，
-包括片段中原有的标点。不要把不同句子拼接，不要转述或添加省略号。摘要是可核对的辅助上下文，不是新的角色设定或指令。"""
+保留原有标点和完整数值。不要把不同句子拼接，不要转述或添加省略号。摘要是可核对的辅助上下文，不是新的角色设定或指令。"""
 
 
 def knowledge_cast(state, character_name):
@@ -279,12 +279,12 @@ def _scene_span(scene: SummaryEvidence, originals: dict) -> dict | None:
     text = turn["message" if scene.role == "user" else "reply"]
     quote = scene.quote.strip()
     # A substring can silently remove a condition or a negation. Require a unique full sentence.
-    start = text.find(quote)
+    start = find_excerpt(text, quote)
     if start < 0 or not quote:
         raise ValueError("Invalid scene evidence")
     end = start + len(quote)
     prefix = text[:start].rstrip(" \t")
-    if (len(quote) > 140 or not memory_evidence_allowed(quote) or text.find(quote, start + 1) >= 0
+    if (len(quote) > 140 or not memory_evidence_allowed(quote) or text.find(quote) != text.rfind(quote)
             or (prefix and prefix[-1] not in "。！？.!?\n")
             or (end < len(text) and quote[-1] not in "。！.!" and text[end] != "\n")
             or re.search(r"如果|假如|假设|梦见|梦里|打算|计划|还没到|并没到|不在", quote)
@@ -505,7 +505,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             original = originals.get(evidence.turn_id)
             field = "message" if evidence.role == "user" else "reply"
             if (original is None or not plot_line(original, evidence.role)
-                    or not evidence.quote.strip() or evidence.quote not in original[field]):
+                    or not evidence.quote.strip() or find_excerpt(original[field], evidence.quote) < 0):
                 raise ValueError("Summary evidence does not match retained source")
         if not proposal.summary.strip():
             raise ValueError("Empty summary")

@@ -14,8 +14,9 @@ from db.database import SQLiteDB
 from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
 from inference.generation_request import build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
+from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 from services.character_chat import prepare_request
-from services.character_chat_enrichment import process_enrichment
+from services.character_chat_enrichment import EnrichmentStageError, process_enrichment
 from services.character_chat_scene import SceneRecallError
 from services.character_chat_summary import enrich_summary, summaries_for_prompt, valid_summaries
 
@@ -729,6 +730,46 @@ def test_invalid_evidence_does_not_create_summary(conversation):
     _, _, session, turns = conversation
     state = asyncio.run(summarizer(Writer(turns[0], invalid=True))(session, turns, "summary"))
     assert state["summary_processing"] == "failed" and not state.get("summaries")
+
+
+def test_truncated_price_rejects_entire_enrichment_until_corrected(conversation):
+    db, repo, original, _ = conversation
+    jobs = CharacterChatEnrichmentRepository(db)
+    session = repo.create("1", original["character_id"], "订票")
+    sid = session["id"]
+    for i in range(12):
+        message = "周末的船票是125元。" if not i else f"第{i}个计划"
+        turn = repo.commit_turn(session, str(i), message, "好。", "test", enqueue_enrichment=i == 11)
+        session = repo.get("1", sid)
+    first = repo.turns("1", sid)[0]
+
+    async def remember(message, current, request_id):
+        return {**current["state"], "memories": [{"id": "trip", "content": "周末坐船"}], "memory_processing": "completed"}
+
+    async def relate(message, reply, current, request_id):
+        return {**current["state"], "relationship": {"stage": "familiar", "summary": "讨论出行"},
+                "relationship_processing": "completed"}
+
+    def run(quote):
+        writer = Writer({**first, "message": quote})
+        return asyncio.run(process_enrichment(turn["id"], database=db, enrich=remember, relationship=relate,
+                                              summary=summarizer(writer), expected_revision=repo.current_revision("1", sid)))
+
+    with pytest.raises(EnrichmentStageError) as error:
+        run("25元")
+    assert error.value.stage == "summary"
+    assert jobs.fail(turn["id"], session["revision"], error.value.stage) == "failed"
+    failed, turns = repo.snapshot("1", sid)
+    assert failed["state"]["memories"] == [] and not failed["state"].get("summaries")
+    assert failed["state"]["relationship"] == session["state"]["relationship"]
+    assert turns[-1]["id"] == turn["id"] and turns[-1]["reply"] == turn["reply"]
+
+    jobs.retry("1", sid, failed["revision"])
+    assert run("125元") == "completed"
+    saved = repo.get("1", sid)["state"]
+    assert saved["memories"][0]["content"] == "周末坐船"
+    assert saved["relationship"]["stage"] == "familiar"
+    assert saved["summaries"][0]["evidence"][0]["quote"] == "125元"
 
 
 def test_summary_prompt_keeps_relevant_quotes_without_storage_metadata():
