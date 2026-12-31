@@ -212,6 +212,26 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
 
 
 _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
+_HAN_VALUE = re.compile(r"[零〇一二三四五六七八九两十百千万亿]{2,}")
+
+
+def _han_number_cuts(text):
+    """Protect measured values, not arbitrary adjacent numerals in names or prose."""
+    for match in _HAN_VALUE.finditer(text):
+        start, end = match.span()
+        if end == len(text) or text[end] not in "元块角斤米件张根份本位人个次年月日号点时分秒度":
+            continue
+        value = match[0]
+        unit = text[end]
+        if unit != "年" and not re.search(r"[十百千零〇]|[万亿]$", value):
+            continue
+        if unit in "点时日号" and text.endswith(("周", "星期", "礼拜"), 0, start):
+            start += 1
+        elif unit in "点时" and re.match(r"[三四五六七八九]十", value):
+            start += 1  # 张三十一点 ends in 十一点, not a 31st hour.
+        elif unit == "号" and start and text[start - 1] != "第" and re.match(r"[四五六七八九]十", value):
+            start += 1  # 李四十五号 can denote a name followed by a date.
+        yield from range(start + 1, end)
 
 
 def _cuts_number(text, offset):
@@ -223,8 +243,12 @@ def _cuts_number(text, offset):
 
 def _find_excerpt(text, span, start=0):
     """Match verbatim without turning part of a number into a different value."""
+    cuts = None
     while (offset := text.find(span, start)) >= 0:
-        if not _cuts_number(text, offset) and not _cuts_number(text, offset + len(span)):
+        end = offset + len(span)
+        if cuts is None:
+            cuts = set(_han_number_cuts(text))
+        if offset not in cuts and end not in cuts and not _cuts_number(text, offset) and not _cuts_number(text, end):
             return offset
         start = offset + 1
     return -1
