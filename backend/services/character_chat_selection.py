@@ -139,6 +139,14 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
+def _excerpt(item, quote=None):
+    """Project only source metadata that can accompany a quote outside the service."""
+    row = {k: item[k] for k in ("role", "quote", "dialogue_date", "阶段") if k in item}
+    if quote is not None:
+        row["quote"] = quote
+    return row
+
+
 def _receipt_contexts(history, locations, candidates, character):
     """Bind a missed call to its original sentence even if the receipt was not retrieved."""
     contexts = {}
@@ -254,6 +262,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
     previous = None
     inputs = {}
     for loc, item in sorted(hits, key=story_position):
+        item = _excerpt(item)
         if locations is not None:
             locations.append(loc)
         if sources is not None:
@@ -965,7 +974,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             continue
         relays[key] = relay
         # Verify the delivery path even when the answer only needs the result.
-        item = {**candidate, "quote": span, "事实状态": status}
+        item = {**_excerpt(candidate, span), "事实状态": status}
         # Arrival is part of the timeline even when the messenger is omitted.
         if i != delivery:
             receipt = candidates[delivery - 1]
@@ -1183,7 +1192,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         context = _disclosure_context(candidates, original, source, character, *by_source[source])
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
                                    context=context):
-            records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
+            records_in_order.append((source, {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}))
     for source, (fields, item, spans) in backgrounds.items():
         recipients = _setting_recipients(fields, references, character)
         for span in _ordered_spans(fields, spans, character, recipients):
@@ -1209,8 +1218,8 @@ def _link_repeated_reports(selected, records, candidates, full_reports):
     """Relate a response to an earlier excerpt without exposing the repeated text."""
     # Several timeline excerpts may come from the same announcement.
     positions = {id(item): str(i) for i, item in enumerate(selected, 1)}
-    for _, response in records:
-        inputs = response.get("同轮输入", ())
+    for source, response in records:
+        inputs = candidates[source - 1].get("同轮输入", ()) if source > 0 else ()
         if len(inputs) != 1 or inputs[0] not in full_reports:
             continue
         current = inputs[0]
@@ -1308,15 +1317,11 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
                                               original=original, character=character, names=names)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
-        for item in selected:
-            item.pop("_receipt_context", None)
-            item.pop("同条上句", None)
-            item.pop("同轮输入", None)
         return selected
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
         raise ValueError("Invalid story evidence IDs")
-    return [candidates[i - 1] for i in sorted(items)]
+    return [_excerpt(candidates[i - 1]) for i in sorted(items)]
 
 
 def _numbered_settings(body, openings, index):
@@ -1455,7 +1460,12 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 instruction += f"{_BEFORE_EDIT}为N时，前N条在调整之前，其余在后。只标记设置变更，不证明事件发生或本人知情。"
         if not references_only:
             instruction += _TIMELINE
-    body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
+    body["candidates"] = []
+    for i, item in enumerate(candidates, 1):
+        row = _excerpt(item)
+        if character and "同条上句" in item:
+            row["同条上句"] = item["同条上句"]
+        body["candidates"].append({**row, "id": i})
     if character:
         # Repeated wording identifies where a link matters. Only the original
         # turn supplies the link, even when a notice recurs across a fork.
@@ -1463,12 +1473,12 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                   for item in body["candidates"] if item.get("role") == "user"}
         counts = Counter(inputs.values())
         replies = {i: [i] for i, text in inputs.items() if counts[text] > 1 and i not in receipts}
-        for item in body["candidates"]:
-            for source in item.pop("同轮输入", ()):
+        for index, item in enumerate(candidates, 1):
+            for source in item.get("同轮输入", ()):
                 if source in receipts:
-                    receipts[source].append(item["id"])
+                    receipts[source].append(index)
                 elif source in replies:
-                    replies[source].append(item["id"])
+                    replies[source].append(index)
         if replies:
             body["同轮回应"] = list(replies.values())
             instruction += (

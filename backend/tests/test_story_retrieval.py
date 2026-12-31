@@ -2683,6 +2683,27 @@ def test_later_delivery_allows_device_and_past_time_but_not_intent(route, channe
         select("如果" + route)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [
+    ["仅结果", ["亲历", "成立", 1, "蓝伞"]], ["沿革", [1, "蓝伞"]], [1],
+])
+async def test_model_boundaries_project_only_public_story_fields(decision):
+    from services.character_chat_selection import select_evidence
+
+    row = dict(role="assistant", quote="我拿着蓝伞。", dialogue_date="2026-04-04", 阶段="剧情阶段1")
+    candidate = {**row, "local_note": "本地核对专用"}
+
+    async def review(*, messages, **kwargs):
+        assert json.loads(messages[-1]["content"])["candidates"] == [{**row, "id": 1}]
+        return json.dumps(decision)
+
+    actor = None if decision == [1] else "夜子"
+    result, = await select_evidence("你拿着什么？", [candidate], review, 8192, character=actor)
+    assert "local_note" not in result
+    assert result["quote"] == ("蓝伞" if actor else row["quote"])
+    assert (result["阶段"], result["dialogue_date"]) == (row["阶段"], row["dialogue_date"])
+
+
 @pytest.mark.parametrize("with_source", [True, False])
 @pytest.mark.parametrize("separator", ["", "，"])
 def test_missed_call_only_invalidates_its_own_fact(with_source, separator):
