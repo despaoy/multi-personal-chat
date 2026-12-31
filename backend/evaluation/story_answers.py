@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unicodedata import normalize
 
 from character.library import CharacterSettings
 from character.story import find_excerpt
@@ -22,6 +23,11 @@ from services.character_chat import prepare_request
 _JSON_ESCAPES = re.compile(r'(?:\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))+')
 
 
+def _visible_text(text):
+    """Ignore pasted zero-width spaces and BOMs without folding case or altering review bindings."""
+    return normalize("NFC", text.replace("\u200b", "").replace("\ufeff", ""))
+
+
 @dataclass(frozen=True)
 class StoryProbe:
     story: str
@@ -33,12 +39,22 @@ class StoryProbe:
     window: int = 8192
     vectors: bool = False
     trace_quotes: tuple[str, ...] = ()
+    # One-based turn after which to fork, paired with the new branch premise.
+    forks: tuple[tuple[int, str], ...] = ()
+
+    def __post_init__(self):
+        previous = 0
+        for turn, premise in self.forks:
+            if type(turn) is not int or not previous < turn <= len(self.turns) or not premise.strip():
+                raise ValueError("Invalid story fork")
+            previous = turn
 
     @property
     def sample_id(self):
         fields = asdict(self)
-        if not self.trace_quotes:
-            del fields["trace_quotes"]  # Preserve existing run and review bindings.
+        for optional in ("trace_quotes", "forks"):
+            if not fields[optional]:
+                del fields[optional]  # Preserve existing run and review bindings.
         data = json.dumps(fields, sort_keys=True).encode()
         return hashlib.sha256(data).hexdigest()
 
@@ -46,14 +62,18 @@ class StoryProbe:
         """Check the wire, the HTML-escaped JSON envelope and an encoded value inside it."""
         if not self.secrets:
             return False
-        for _ in range(2):
-            if any(secret in text for secret in self.secrets):
+        canaries = tuple(filter(None, map(_visible_text, self.secrets)))
+        for depth in range(3):
+            visible = _visible_text(text)
+            if any(secret in text for secret in self.secrets) or any(secret in visible for secret in canaries):
                 return True
-            decoded = _JSON_ESCAPES.sub(lambda m: json.loads(f'"{m[0]}"'), unescape(text))
+            if depth == 2:
+                break
+            decoded = _JSON_ESCAPES.sub(lambda m: json.loads(f'"{m[0]}"'), unescape(visible))
             if text == decoded:
-                return False
+                break
             text = decoded
-        return any(secret in text for secret in self.secrets)
+        return False
 
 
 def _quote_trace(content, writer, targets):
@@ -110,9 +130,15 @@ async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
                     settings=[],
                 ),
             )
+            forks = dict(probe.forks)
             for i, (message, reply) in enumerate(probe.turns):
-                repo.commit_turn(session, str(i), message, reply, "test")
+                turn = repo.commit_turn(session, str(i), message, reply, "test")
                 session = repo.get("1", session["id"])
+                if i + 1 in forks:
+                    session = repo.create(
+                        "1", actor["id"], "分支", hypothesis=forks[i + 1].strip(),
+                        source_session_id=session["id"], source_revision=session["revision"], source_turn_id=turn["id"],
+                    )
             session, turns = repo.snapshot("1", session["id"], include_active_states=False)
 
             def states(*args):
@@ -153,11 +179,13 @@ def score(probes, rows, reviews, *, evaluation_id, model):
     for probe in probes:
         if not probe.story.strip() or not probe.required_facts or probe.sample_id in manifest:
             raise ValueError("Invalid or duplicate story probe")
-        history = (probe.actor.strip(), tuple((msg.strip(), reply.strip()) for msg, reply in probe.turns))
+        history = (_visible_text(probe.actor).strip(),
+                   tuple((_visible_text(msg).strip(), _visible_text(reply).strip()) for msg, reply in probe.turns))
         rubric = (probe.required_facts, probe.secrets, probe.trace_quotes)
+        forks = tuple((i, premise.strip()) for i, premise in probe.forks)
         if (
             identities.setdefault(history, probe.story) != probe.story
-            or rubrics.setdefault((history, probe.question.strip()), rubric) != rubric
+            or rubrics.setdefault((history, forks, probe.question.strip()), rubric) != rubric
         ):
             raise ValueError("Identical story input has conflicting identity or rubric")
         manifest[probe.sample_id] = probe

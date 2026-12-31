@@ -16,6 +16,41 @@ PROBE = StoryProbe(
 )
 
 
+@pytest.mark.parametrize("forks", [((0, "开场"),), ((2, "未来"),), ((1, " "),), ((1, "甲"), (1, "乙"))])
+def test_invalid_story_fork_cannot_silently_replay_a_different_history(forks):
+    with pytest.raises(ValueError, match="Invalid story fork"):
+        replace(PROBE, forks=forks)
+
+
+async def test_nested_forks_bind_known_and_private_evidence_to_actual_stages():
+    probe = replace(
+        PROBE, turns=(*PROBE.turns, ("站长通知小安，终点改成西站。", "好的。")),
+        question="电车原来开往哪儿？站长通知你终点改成哪一站？",
+        forks=((1, "站长暗中考虑北站，没告诉小安。"), (2, "小安买了一张票。")),
+        required_facts=("南站", "西站"), trace_quotes=("南站", "西站", "北站"),
+    )
+
+    async def generate(*, messages, stream, **kwargs):
+        if stream:
+            return "从南站改成西站。"
+        rows = json.loads(messages[-1]["content"])["candidates"]
+        records = {row["quote"]: row for row in rows}
+        original, change = (records[msg] for msg, _ in probe.turns)
+        assert original["阶段"] != change["阶段"]
+        assert records[probe.forks[0][1]]["阶段"] == change["阶段"]
+        assert records[probe.forks[1][1]]["阶段"] != change["阶段"]
+        return json.dumps(["沿革", [original["id"], original["quote"]], [change["id"], change["quote"]]])
+
+    row = await replay(probe, generate, **RUN)
+    assert row["status"] == "generated"
+    assert row["quote_trace"] == {"review": [True, True, True], "answer": [True, True, False]}
+    other = replace(probe, forks=((1, "小安已获悉北站的提议。"),), secrets=())
+    assert other.sample_id != probe.sample_id
+    assert score([probe, other], [row], {}, **RUN)["stories"] == 1
+    with pytest.raises(ValueError, match="Unexpected"):
+        score([other], [row], {}, **RUN)
+
+
 @pytest.mark.parametrize("known", [True, False])
 async def test_trace_separates_candidates_from_approved_quotes_and_ignores_question(known):
     probe = replace(
@@ -57,6 +92,8 @@ async def test_story_replay_checks_actual_writer_input(leak):
 @pytest.mark.parametrize("secret,encoded", [
     ("A&B", "A&B"), ("<蓝影>", "<蓝影>"), ('小组"蓝影"', '小组"蓝影"'), ('小组"A&B"', '小组"A&B"'),
     ("北站", r"\u5317\u7ad9"), ("北站", r"&#x5317;\u7AD9"), ("北站", "&#21271;站"),
+    ("北站", "北\u200b站"), ("北站", "北\ufeff站"), ("北站", "北&#8203;站"), ("北站", r"北\u200b站"),
+    ("北站", "\\u53\u200b17站"),
 ])
 async def test_escaped_private_evidence_never_reaches_writer(secret, encoded):
     quote = f"电车开往南站，内部代号{encoded}"
@@ -78,6 +115,10 @@ async def test_escaped_private_evidence_never_reaches_writer(secret, encoded):
         (r'小组\"A&B\"', "leaked"),
         (r'小组\"A&amp;B\"', "leaked"),
         (r'小组\"A&amp;C\"', "correct"),
+        ('小组"A\u200b&B"', "leaked"),
+        (r'小组\"A&amp;\ufeffB\"', "leaked"),
+        ('小组"a\u200b&B"', "correct"),
+        ('小组"A &B"', "correct"),
     ],
 )
 def test_escaped_secret_in_answer_overrides_positive_review(text, status):
@@ -148,3 +189,17 @@ def test_story_score_binds_reviews_and_counts_every_planned_story_once():
     padded = tuple((f" {message} ", reply) for message, reply in PROBE.turns)
     with pytest.raises(ValueError, match="Identical story input"):
         score([PROBE, replace(PROBE, story="clone", actor=" 小安 ", turns=padded)], [], reviews, **RUN)
+
+
+def test_story_identity_ignores_invisible_paste_artifacts_without_changing_sample_bindings():
+    clone = replace(PROBE, story="clone", actor="\ufeff 小\u200b安 ")
+    with pytest.raises(ValueError, match="Identical story input"):
+        score([PROBE, clone], [], {}, **RUN)
+    variant = replace(clone, story=PROBE.story)
+    assert variant.sample_id != PROBE.sample_id
+    assert score([PROBE, variant], [], {}, **RUN)["stories"] == 1
+    other = replace(clone, actor="小安宁")
+    assert score([PROBE, other], [], {}, **RUN)["stories"] == 2
+    with pytest.raises(ValueError, match="Identical story input"):
+        score([PROBE, replace(PROBE, story="copy", turns=((PROBE.turns[0][0] + "\ufeff", PROBE.turns[0][1]),))],
+              [], {}, **RUN)
