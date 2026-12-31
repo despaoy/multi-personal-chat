@@ -652,8 +652,8 @@ def _identity_variants(rows, groups, earliest, identity_for, distinct):
                 break
 
 
-def _balance_numbered(rows, ranked):
-    """Keep the leading half, both ends of a numeric series and one distinct account."""
+def _numbered_leaders(rows, ranked):
+    """Identify both ends of a numeric series and one distinct account."""
     pool = ranked[:STORY_READER_LIMIT]
 
     def pattern(i):
@@ -662,9 +662,9 @@ def _balance_numbered(rows, ranked):
 
     series = pattern(pool[0])
     if len(series[-1]) == 1 or any(pattern(i) != series for i in pool[1:]):
-        return ranked
-    if len({rows[i][1]["quote"] for i in pool}) != len(pool):
-        return ranked  # Exact duplicates need the receipt and identity checks below.
+        return ()
+    if len({rows[i][1]["quote"] for i in pool}) == 1:
+        return ()  # An unchanged notice is not a series of updates.
 
     first = last = pool[0]
     other = []
@@ -677,7 +677,7 @@ def _balance_numbered(rows, ranked):
                 last = i
         elif not other and key[-1] != series[-1]:
             other.append(i)
-    return list(dict.fromkeys([*pool[:STORY_READER_LIMIT // 2], first, last, *other, *ranked]))
+    return first, last, *other
 
 
 def _counted_heads(question):
@@ -906,11 +906,15 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 break
         return list(representatives.values())
 
+    endpoints = ()
     if diversify and not mixed_scene and len(ranked) > fact_budget:
         # Numbered repetitions can fill the entire embedding batch before a correction is scored.
         ranked = list(dict.fromkeys([*ranked[:MAX_RECOVERED_QUOTES], *distinct_patterns(limit), *ranked]))
     elif perspective and semantic and not mixed_scene and len(ranked) > limit == STORY_READER_LIMIT:
-        ranked = _balance_numbered(rows, ranked)
+        leaders = _numbered_leaders(rows, ranked)
+        if leaders:
+            endpoints = leaders[:2]
+            ranked = list(dict.fromkeys([*ranked[:direct], *leaders, *ranked]))
 
     # Keep independently matching disclosures together. An early hit must not hide a later correction.
     disclosures = []
@@ -989,8 +993,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 key += (item["role"] in source.get("namesake_roles", ()),)
             context = neighbors.get(story_position(rows[i]))
             contexts = seen.setdefault(key, {})
-            # A correction can restore the exact original wording at a later turn.
-            if (context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES) and i not in disclosures:
+            # A series can return to its original value. Its two occurrences are distinct evidence.
+            repeated = context in contexts or len(contexts) >= MAX_RECOVERED_QUOTES
+            if repeated and i not in disclosures and i not in endpoints:
                 if perspective and context in contexts:
                     latest = contexts[context]
                     if date and date != rows[latest][1].get("dialogue_date") and len(dated) < fact_budget:

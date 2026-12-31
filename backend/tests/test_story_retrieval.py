@@ -248,17 +248,33 @@ def test_numbered_pages_leave_room_for_the_item_among_its_accessories():
     assert original not in review(False)
 
 
-def test_numeric_series_keeps_rank_leaders_and_endpoints_in_its_own_branch():
-    from services.character_chat_recall import _balance_numbered
+def test_numeric_series_requires_one_branch_and_a_change():
+    from services.character_chat_recall import _numbered_leaders
 
     rows = [(dict(session_id="s", position=i, sequence=0), dict(role="user", quote=f"红木箱重{i}斤。"))
             for i in range(20)]
     ranked = [*range(1, 19), 0, 19]
-    selected = _balance_numbered(rows, ranked)[:16]
-    assert selected[:8] == ranked[:8]
-    assert {0, 19} <= set(selected)
+    assert _numbered_leaders(rows, ranked) == (0, 19)
     rows[1][0]["session_id"] = "parent"
-    assert _balance_numbered(rows, ranked) == ranked
+    assert not _numbered_leaders(rows, ranked)
+    assert not _numbered_leaders([rows[0]] * len(rows), ranked)
+
+
+@pytest.mark.parametrize("values", [[6, *range(1, 21)], [10, *range(1, 60), 10]])
+def test_numeric_series_keeps_both_occurrences_when_a_value_returns(values):
+    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "红木箱最初和现在各重几斤？"
+    turns = [dict(session_id="s", position=i, message=f"夜子在账本登记，红木箱重{value}斤。", reply="嗯。")
+             for i, value in enumerate(values)]
+    path = [(turn, True, False, turn["position"]) for turn in turns]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                            perspective=True, actor="夜子")
+    sources = []
+    _shortlist(question, matched_exchange(question, hits, "夜子"), False, roleplay=True, sources=sources)
+    assert len(sources) == 16
+    assert sources[0][0] == 0 and sources[-1][0] == len(turns) - 1
 
 
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
