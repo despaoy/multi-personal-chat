@@ -262,9 +262,10 @@ def create_session(body: CreateSession, owner=Depends(account), repo=Depends(rep
     if body.source_session_id and not body.source_turn_id:
         conflict_detail = "继承预览已过期，请点击“刷新继承预览”，核对后重新确认。"
     try:
-        return call(lambda: repo.create(owner, **body.model_dump()), conflict_detail=conflict_detail)
+        session = call(lambda: repo.create(owner, **body.model_dump()), conflict_detail=conflict_detail)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    return _session_receipt(repo, session)
 
 
 @router.get("/shared-memories")
@@ -341,10 +342,13 @@ def _summary_options(app, repo, session, turns=None):
 
 def _attach_author_clues(repo, session, local=None):
     state = session["state"]
-    if "creative" in state and any(segment.get("knowledge") for segment in state.get("summaries", [])):
-        if local is None:
+    if "creative" in state:
+        sources = [s.get("source_session_id") for s in state.get("summaries", []) if s.get("knowledge")]
+        if not sources:
+            return local
+        if local is None and session["id"] in sources:
             local = repo.local_story_turns(session["owner_user_id"], session["id"])
-        session["state"] = author_story_state(session, local)
+        session["state"] = author_story_state(session, local or ())
     return local
 
 

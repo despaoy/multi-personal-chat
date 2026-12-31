@@ -179,12 +179,17 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
         assert view["cast_knowledge"] == view["summaries"][0]["knowledge_clues"] == expected
     current, turns = repo.snapshot("1", sid)
     assert "cast_knowledge" not in current["state"]
+    assert client.post(root, json=body).json()["state"]["cast_knowledge"] == expected
     assert not knowledge_hints([segment], [(first, True, False, 0)], character["id"], current["character_revision"])
     assert not author_story_state(current, [{**turns[0], "reply": "修正。"}])["cast_knowledge"]
     assert not author_story_state(current, [{**turns[0], "input_kind": "author"}])["cast_knowledge"]
-    child = repo.create("1", character["id"], "分支", source_session_id=sid,
-                        source_revision=current["revision"], source_turn_id=last["id"])
-    assert client.get(f"{root}/{child['id']}").json()["session"]["state"]["cast_knowledge"] == expected
+    fork = dict(character_id=character["id"], title="分支", source_session_id=sid, request_id="fork",
+                source_revision=current["revision"], source_turn_id=last["id"])
+    child = client.post(root, json=fork).json()
+    assert child["state"]["cast_knowledge"] == child["state"]["summaries"][0]["knowledge_clues"] == expected
+    assert client.post(root, json=fork).json()["state"] == child["state"]
+    assert client.get(f"{root}/{child['id']}").json()["session"]["state"] == child["state"]
+    assert "cast_knowledge" not in repo.get("1", child["id"])["state"]
     child["character_revision"] += 1
     assert not author_story_state(child, [])["cast_knowledge"]
     receipt = client.post(f"{url}/messages/{last['id']}/retract", json={"revision": current["revision"]}).json()
@@ -204,6 +209,7 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     unlocked = save_card(relation["revision"], locked=False)
     renamed = save_card(unlocked["revision"], title="船长")
     assert renamed["state"]["cast_knowledge"] == []
+    assert client.post(root, json=body).json()["state"]["cast_knowledge"] == []
     assert "cast_knowledge" not in repo.get("1", sid)["state"]
     assert client.get(url).json()["session"]["state"]["cast_knowledge"] == []
     client.app.dependency_overrides[get_current_user] = lambda: {"user_id": "2"}
