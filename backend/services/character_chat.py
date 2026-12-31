@@ -313,7 +313,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     updated_after = None
     opening = parent_opening = ""
-    recall_start, sensitive = _review_recall_scope(session, turns) if story else (0, set())
+    recall_start, sensitive = _review_recall_scope(session, turns) if complete_path and prose else (0, set())
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
@@ -554,7 +554,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 continue
             if folded:
                 folded_offsets.append(len(complete_history))
-                if recall_wording:
+                # New verbatim excerpts obey the same boundary as direct recall.
+                if recall_wording and (not recall_start or turn["position"] >= recall_start):
                     folded_sources[turn["id"]] = turn
             complete_history.extend(pair)
     if greeting_pending:

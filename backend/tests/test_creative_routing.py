@@ -623,8 +623,9 @@ def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later)
     assert "钥匙交给了青竹。" not in plan.messages[-1]["content"]
 
 
+@pytest.mark.parametrize("kind", ["story", "author", "discussion"])
 @pytest.mark.parametrize("gate", ["opt_out", "discussion", "excluded", "sensitive"])
-def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, gate):
+def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, gate, kind):
     session, turns = long_story
     earlier = "青铜钥匙交给了小满。"
     turns[0]["message"] = earlier
@@ -634,9 +635,27 @@ def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, g
         turns[1]["reply"] = "这里有一条口令。"
     else:
         turns[3 if gate == "discussion" else 1]["reply"] = "不要记住这件事。"
-    request = prepare_request(session, turns, "青铜钥匙在谁手里？", complete_path=True)
+    request = prepare_request(session, turns, "青铜钥匙在谁手里？", complete_path=True, input_kind=kind)
     plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
     assert (earlier in plan.messages[-1]["content"]) == (gate == "sensitive")
+
+
+@pytest.mark.parametrize("kind", ["story", "author", "discussion"])
+def test_story_opt_out_blocks_new_excerpt_but_keeps_saved_summary_and_full_history(long_story, kind):
+    session, turns = long_story
+    first = turns[0]
+    first["message"] = "青铜钥匙交给了小满。"
+    turns[2]["reply"] = "不要记住这件事。"
+    session["state"]["summaries"] = [dict(
+        summary="物品已交接。", sources=[dict(turn_id=first["id"], fingerprint=fingerprint(first))],
+        evidence=[dict(turn_id=first["id"], role="assistant", quote=first["reply"])],
+    )]
+    request = prepare_request(session, turns, "青铜钥匙交给谁了，原话是什么？", complete_path=True, input_kind=kind)
+    short = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    assert "物品已交接。" in short.messages[-1]["content"]
+    assert all(first["message"] not in row["content"] for row in short.messages)
+    full = build_generation_request(replace(request, context_window_tokens=32768, max_tokens=512))
+    assert any(first["message"] in row["content"] for row in full.messages[:-1])
 
 
 def test_recovered_story_update_follows_its_opening_and_precedes_the_question(long_story):
