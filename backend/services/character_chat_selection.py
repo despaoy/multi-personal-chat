@@ -697,19 +697,44 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     if any(delivery != receipt for _, delivery in linked):
         return False
     text = candidates[receipt - 1]["quote"]
-    # A planned, conditional or failed contact cannot justify all three facts.
-    if re.search(r"没|未|不|无法|如果|打算|计划|[?？]", text):
+    outside, _ = masked_quotes(text)
+    # Quoted instructions do not establish delivery. Bind all three fields to
+    # one dispatch, even if another messenger addresses the actor later.
+    if sender not in outside or channel not in outside:
         return False
+    clauses = re.split(r"[，,；;。！？!?\n]", outside)
+    route, *continuation = re.split(r"[，,；;。！？!?\n]", channel)
     actor = name_key(character)
-    notice = name_key(text)
+    received = rf"{re.escape(actor)}(?:当面|亲自|已经)?(?:收到|读完|读到|听到|听见|签收)"
+    if not route.strip() or (continuation and not re.fullmatch(received + "了?", name_key("，".join(continuation)))):
+        return False
+    matches = [i for i, clause in enumerate(clauses) if route in clause and sender in clause.partition(route)[0]]
+    if not matches and route.startswith(("亲手交给", "交给")):
+        # A written message may describe the author, then the handoff.
+        matches = [i for i in range(1, len(clauses))
+                   if clauses[i].lstrip().startswith(route) and sender in clauses[i - 1]]
+    if len(matches) != 1 or outside.rstrip().endswith(("？", "?")):
+        return False
+    index, = matches
+    notice = name_key(clauses[index])
+    following = name_key(clauses[index + 1]) if index + 1 < len(clauses) else ""
+    if following.startswith((actor, "但", "却")) and re.search(r"没|未|无法", following):
+        return False
+    # A planned, conditional or failed contact cannot justify all three facts.
+    if re.search(r"没|未|不|无法|如果|打算|计划", notice):
+        return False
     if not actor or actor == name_key(sender) or any(
-        notice.rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
+        name_key(text).rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
     ):
         return False
     for other in sorted(names.get(receipt, ()), key=len, reverse=True):
         notice = notice.replace(other, " ")
-    return bool(any(addresses_actor(m, actor, ()) for m in re.finditer(rf"{ADDRESS_PATTERN}|交给\s*", notice))
-                or re.search(rf"{re.escape(actor)}(?:当面|亲自|已经)?(?:收到|读完|读到|听到|听见|签收)", notice))
+        following = following.replace(other, " ")
+    if address := re.search(rf"{ADDRESS_PATTERN}|交给\s*", notice):
+        return addresses_actor(address, actor, ())
+    if re.fullmatch(rf"{re.escape(name_key(sender))}(?:打了?|通过|用|发了?)?{re.escape(name_key(route))}", notice):
+        return bool(re.match(received, following))
+    return bool(re.search(received, notice))
 
 
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None):
