@@ -307,23 +307,20 @@ def _private_notice(outside, left, stop, match, actor, names, start, end):
     if not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     right = match.end()
-    quoted = outside.startswith(("：", ":"), right)
-    if quoted:
-        # First-person speech belongs to the sender. Its commas do not
-        # terminate the message, but a new action by the actor can.
-        next_actor = re.search(rf"[，,；;]\s*{re.escape(actor)}", outside[right:stop])
-        right = right + next_actor.start() if next_actor else stop
-    elif name_key(match[1]) == recipient:
-        # “通知白鹭，道具换成木桌。” includes the message in the following clause.
-        body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:stop])
-        if body:
-            right += body.end()
+    # A bare recipient introduces the entire list, including subsequent
+    # comma-separated changes. Only the address can establish a witness.
+    if outside.startswith(("：", ":"), right) or (
+        name_key(match[1]) == recipient and outside.startswith(("，", ","), right)
+    ):
+        body = right + 1
+        next_actor = re.search(rf"[，,；;]\s*{re.escape(actor)}", outside[body:stop])
+        right = body + next_actor.start() if next_actor else stop
     # Scope witnesses to this dispatch. An actor named in a subsequent
     # observation does not retroactively become a recipient.
     subject = re.escape(actor)
     # A departure closes the previous observation even midway through a sentence.
     departure = rf"(?:^|[，,；;])\s*{subject}(?:走|离开|离场)(?:之)?后[，,]"
-    context = re.split(departure, name_key(outside[left:match.end() if quoted else right]))[-1]
+    context = re.split(departure, name_key(outside[left:match.end()]))[-1]
     if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     # A trailing acknowledgement can describe hearing the dispatch itself.

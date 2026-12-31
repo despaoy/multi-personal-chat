@@ -3363,6 +3363,7 @@ def test_other_recipient_does_not_depend_on_the_model_repeating_the_channel(scop
                          sources=[source], other_names={source: {"白鹭"}})
 
     for text in ("昨晚青竹通过手机短信通知白鹭带木桌。", "青竹通过手机短信通知白鹭，道具是木桌。",
+                 "青竹通过手机短信通知白鹭，先去东门，道具是木桌。",
                  "昨晚青竹通过手机短信通知白鹭：“你带木桌。”"):
         with pytest.raises(ValueError, match="withheld"):
             select(text)
