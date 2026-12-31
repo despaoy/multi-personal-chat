@@ -77,7 +77,10 @@ class CreativeTask:
             date_note = "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
         if "提问顺序" in evidence[0]:
             if delivery:
-                reply = "\n按提问顺序逐项回答，只说所问的具体值，问到来源才讲来历。摘录是选段，不能用条数或顺序推断总次数。"
+                reply = (
+                    "\n按问题逐项答结果，问到来源才讲来历。问变更后的值时，合并同一安排的原值和明确变更，"
+                    "算清后直接报结果，照旧的沿用原值。别把推算说成原话，也别用摘录条数推断总次数。"
+                )
             else:
                 count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
                 reply = (
