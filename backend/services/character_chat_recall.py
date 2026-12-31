@@ -445,9 +445,22 @@ def report_clauses(quote):
     return None
 
 
+def report_heading(text):
+    """Split the heading without treating a clock time or a URL as a speaker."""
+    match = re.match(r"([^:：]*[^:：\s\d])\s*[:：]\s*(\S.*)", text)
+    if match and not match[2].startswith("//"):
+        return match[1], match[2]
+    return "", text
+
+
 def report_key(quote):
     """Group equivalent notices without using normalized text as evidence."""
-    return report_clauses(quote.rstrip(REPORT_ENDINGS)) or quote
+    clauses = report_clauses(quote.rstrip(REPORT_ENDINGS))
+    if not clauses:
+        return quote
+    front, back = clauses
+    heading, body = report_heading(front)
+    return (f"{heading}：{body}" if heading else front), back
 
 
 def grams(text):

@@ -571,13 +571,15 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
 
 
 @pytest.mark.parametrize("ending", ["", "！", "!", "."])
-def test_repeated_report_punctuation_does_not_change_what_was_heard(ending):
+@pytest.mark.parametrize("separator", ["：", ":", " ： ", ":　"])
+def test_repeated_report_punctuation_does_not_change_what_was_heard(ending, separator):
     from services.character_chat_selection import _selected
 
-    text = "广播通知：余票1,200张，请到三号栈桥"
-    pool = [dict(role="user", quote=text + "。"),
+    original = "广播通知：余票1,200张，请到三号栈桥"
+    text = original.replace("：", separator)
+    pool = [dict(role="user", quote=original + "。"),
             {"role": "assistant", "quote": "只听清了前半句。", "同轮输入": [1]},
-            dict(role="user", quote=text + "。"),
+            dict(role="user", quote=original + "。"),
             {"role": "assistant", "quote": "这次听清了后半句。", "同轮输入": [3]},
             dict(role="user", quote=text + ending)]
 
@@ -587,10 +589,15 @@ def test_repeated_report_punctuation_does_not_change_what_was_heard(ending):
     with pytest.raises(ValueError):
         select("无", ["转述", "成立", 5, "三号栈桥"])
     pool[2]["quote"] = text + ending
-    for excerpt in (text + ending, text, text.partition("：")[2]):
+    for excerpt in (text + ending, text, "余票1,200张，请到三号栈桥"):
         report, = select("后", ["转述", "成立", [3, 3], excerpt, "广播", "广播"])
         assert report["quote"] == "请到三号栈桥" + ending
         assert "1,200" not in str(report)
+    front = text.split("，")[0]
+    assert select("前", ["转述", "成立", 3, front])[0]["quote"] == front
+    if separator != "：":
+        with pytest.raises(ValueError):
+            select("前", ["转述", "成立", 3, original.split("，")[0]])
     with pytest.raises(ValueError):
         select("后", ["转述", "成立", [3, 3], text + "！！", "广播", "广播"])
 

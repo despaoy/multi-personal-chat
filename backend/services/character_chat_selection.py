@@ -21,6 +21,7 @@ from services.character_chat_recall import (
     STORY_READER_LIMIT,
     attributed_speech,
     report_clauses,
+    report_heading,
     report_key,
     requested_day_leaders,
     requests_original_words,
@@ -676,8 +677,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                 # A direct announcement may be identified by its heading even when only
                 # the second clause was heard. Never expose that heading as attribution.
                 front, _ = report_clauses(original[delivery - 1]["quote"])
-                heading, separator, _ = front.partition("：")
-                if not (results_only and i == delivery and separator
+                heading, _ = report_heading(front)
+                if not (results_only and i == delivery and heading
                         and all(find_excerpt(heading, word) >= 0 for word in relay.values())):
                     raise ValueError("Relay outside received text")
                 relay = {}
@@ -1000,7 +1001,7 @@ def _received_report(items, original, visible, parts, character, names):
     heard = visible[source - 1]["quote"]
     endings = REPORT_ENDINGS + "？"
     announcement = text.rstrip(endings)
-    if not heard or heard == text or span.rstrip(endings) not in (announcement, announcement.partition("：")[2]):
+    if not heard or heard == text or span.rstrip(endings) not in (announcement, report_heading(announcement)[1]):
         return None
     # Validate the exact quote, speaker and delivery before projecting the approved part.
     result, = _known_facts(items[0], items[1:], original, character=character, names=names)
