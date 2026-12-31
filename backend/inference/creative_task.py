@@ -112,7 +112,8 @@ class CreativeTask:
             )
         if perspective and self.mode == "roleplay" and self.kind == "story":
             return (
-                f"\n{_PLAYER_VOICE}回答时换回角色视角，‘我’指角色，‘你’指玩家。称呼玩家时沿用已约定的称呼。"
+                f"\n{_PLAYER_VOICE}摘录的 role 只表示谁执笔。先辨认原话里谁对谁说，再用角色口吻回答。"
+                "别人对角色说的‘你’，转述时说‘我’。不要把角色的任务交给玩家。称呼玩家时沿用已约定的称呼。"
                 "只说台词。让性格体现在措辞里，别靠补写经历来表现。"
                 "按 dialogue_evidence 中的事实状态回答事情本身。否定就明确说没发生，未知只表示无法确认，别顺着问法猜。"
                 "按摘录说清谁做了什么，问到经历或消息来源才讲。"
