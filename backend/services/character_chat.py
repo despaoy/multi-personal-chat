@@ -222,7 +222,7 @@ def _review_openings(session, turns, raw, recall_start):
     return current, inherited[-1][1]
 
 
-def _dialogue_dates(turns, today):
+def _dialogue_dates(turns):
     dates = {}
     for turn in turns:
         try:
@@ -232,7 +232,7 @@ def _dialogue_dates(turns, today):
         except (ValueError, OverflowError):
             # Older snapshots may have no usable timestamp. Never borrow the branch creation date.
             continue
-    return dates if any(day != today for day in dates.values()) else {}
+    return dates
 
 
 class CreativeOutputError(RuntimeError):
@@ -348,10 +348,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     frame = "扮演以下角色，以人物的立场自然回应。" if in_character else "创作参考资料。"
     role_header = f"{frame}角色名：{settings['name']}\n"
     persona = ""
-    today = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE).date().isoformat()
+    clock = observation_clock().astimezone(DEFAULT_MEMORY_TIMEZONE)
+    today = clock.date().isoformat()
     if not prose:
         persona += f"\n本次对话日期为 {today}（UTC+8）。剧情中的时间以剧情为准。"
-    dates = _dialogue_dates(retained, today)
+    # Same-day dates are redundant in the transcript, but not when verifying a record date.
+    recorded = _dialogue_dates(retained)
+    dates = recorded if any(day != today for day in recorded.values()) else {}
+    by_record = review_role and any(term in message for term in ("聊天记录", "对话记录", "聊天历史", "对话历史", "按记录"))
+    record_clock = clock if by_record else None
+    review_dates = recorded if record_clock else dates
     if dates:
         persona += (
             "历史轮次的【对话日期】和引文的 dialogue_date 是记录日期，不属于原话。"
@@ -641,7 +647,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         def reference_context(sections, *, reviewed=False):
             base = reviewed_reference if reviewed or mixed_scene else reference
             data = {**base, "conversation_summaries": sections}
-            if dates:
+            if dates or (reviewed and review_dates):
                 data["本轮提问日期（今天）"] = today
             return replace(request.character_context, profile_context=reviewed_persona if reviewed else persona,
                            conversation_reference_context=json.dumps(data, ensure_ascii=False))
@@ -692,12 +698,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             # Scene continuity stops at sensitive turns. Ordinary facts skip only those turns.
             hint_path = path if mixed_scene else (row for row in scoped if row[0]["id"] not in sensitive)
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
-                                     dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene, actor=character,
+                                     review_dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
+                                     actor=character, record_clock=record_clock,
                                      identity_for=identity_for,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
             if not mixed_scene:
                 return facts if story_vectors else matched_exchange(facts), (), review
-            return facts, scene_hits(path, dates, character), review
+            return facts, scene_hits(path, review_dates, character), review
 
         def recover(primary, folded):
             if mixed_scene:

@@ -11,6 +11,7 @@ from unicodedata import category
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
 from character.story import name_key, plot_line
+from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 STORY_QUOTE_CHARS = 140
@@ -409,11 +410,16 @@ def grams(text):
     return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
 
-def _requested_dates(question):
+def _requested_dates(question, record_clock):
     """Keep explicit dates distinct when grouping otherwise identical notices."""
     dates = set(re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", question))
     for year, month, day in re.findall(r"(?<!\d)(?:(\d{4})年)?(\d{1,2})月(\d{1,2})[日号]", question):
         dates.add(f"{year}-{int(month):02}-{int(day):02}")
+    if record_clock:
+        for span in source_temporal_spans(question):
+            when = resolve_temporal_expression(span, observed_at=record_clock)
+            if when and when.precision == "day":
+                dates.add(when.lower.date().isoformat())
     return dates
 
 
@@ -531,7 +537,7 @@ def _identity_variants(rows, groups, earliest, identity_for):
 
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
-                     perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None):
+                     perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None, record_clock=None):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -550,7 +556,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     needles = terms | query | topics
     extra = {}
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
-    requested = _requested_dates(question) if perspective and dates else set()
+    requested = _requested_dates(question, record_clock) if perspective and dates else set()
     hinted_turns = {(pos, role) for pos, role, _ in hints} if diversify else set()
     hinted = []
     hint_patterns = Counter()
@@ -615,6 +621,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if perspective and shared:
                     matched = linked_match(turn, shared, matched)
                 if matched:
+                    if record_clock and requested and _requested_day(day := dates.get(turn["id"]), requested):
+                        location["requested_day"] = day
                     rows.append((location, _quote(turn, role, line, dates), words, overlap / len(text)**0.5))
                     if perspective and len(lines) > 1:
                         # The sender may not share any terms with the question.
@@ -771,6 +779,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if alternatives:
                     related.append(max(alternatives)[-1])
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *related, *ranked]))
+
+    if record_clock and requested and len(ranked) > fact_budget:
+        leaders = requested_day_leaders((i, rows[i][0]) for i in ranked)
+        ranked = list(dict.fromkeys([*leaders, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
     adjacent = set()

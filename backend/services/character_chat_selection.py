@@ -787,7 +787,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         body["character"] = character
         if today and any(c.get("dialogue_date") for c in candidates):
             body["本轮提问日期（今天）"] = today
-            instruction += "\ndialogue_date 是该轮记录日期。按记录问昨天时以本轮提问日期为准，剧情时间以原文为准。"
+            instruction += "\ndialogue_date 是该轮记录日期，缺失时日期未知。按记录问昨天时以本轮提问日期为准，剧情时间以原文为准。"
         if requests_original_words(question):
             instruction += "\n问原话时，直接引语保留原有引号和标点。只有转述时摘已知大意，不补引号或措辞。"
         if identity:

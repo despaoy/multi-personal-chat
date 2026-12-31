@@ -841,6 +841,40 @@ async def test_review_uses_the_same_record_clock_as_the_answer(story_session, mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["昨天", "1月1日", "2025-01-01", "今天"])
+async def test_record_date_survives_candidate_pressure_and_missing_timestamps(story_session, monkeypatch, when):
+    from datetime import datetime, timezone
+
+    _, session = story_session
+    clock = datetime(2025, 1, 1, 16, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("services.character_chat.observation_clock", lambda: clock)
+    turns = [dict(id=str(i), session_id=session["id"], message=f"夜子收到{color}色票根。", reply="嗯。",
+                  created_at="2025-01-01T16:00:00Z") for i, color in enumerate("蓝黄绿青紫黑白灰粉金银橙棕桃茶褐墨靛铜碧翠杏绯黛米")]
+    turns[-1]["created_at"] = None
+    if when != "今天":
+        turns[0]["created_at"] = "2025-01-01T15:59:59Z"
+    request = prepare_request(session, turns, f"按聊天记录，{when}收到的票根是什么颜色？", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if stream:
+            assert "2025-01-02" in str(messages)
+            return "记不清了。"
+        data = json.loads(messages[-1]["content"])
+        assert data["本轮提问日期（今天）"] == "2025-01-02"
+        by_quote = {item["quote"]: item.get("dialogue_date") for item in data["candidates"]}
+        assert by_quote[turns[-1]["message"]] is None
+        assert by_quote[turns[-2]["message"]] == "2025-01-02"
+        if when != "今天":
+            assert by_quote[turns[0]["message"]] == "2025-01-01"
+        return '["不明"]'
+
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("before_fork", [True, False])
 async def test_mixed_question_preserves_when_the_manual_relationship_changed(story_session, before_fork):
     repo, parent = story_session
