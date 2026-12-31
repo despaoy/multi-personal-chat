@@ -43,7 +43,7 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从送达句摘传话人和方式。送达句只有指代时，回到对应委托摘具体值，不能用话题名代替答案。逐项更新，保留未改的值。对应不明填不明。直接告知用同一编号两次。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
-全不知道只返回 ["不明"]。无需核对事实的自由续写才返回 []。"""
+全不知道只返回 ["不明"]。"""
 
 _TIMELINE = """
 沿革格式：["沿革",来源条目,...]。只有 candidates 用 [原有id,已知原文]，不能按事件重新编号。按时间逐字摘原值、变更和其他答案的最短依据，同句多摘不重叠。委托句只摘传达给本人的内容，不带私下委托过程。问何时或由谁告知时，另摘实际送达原话，保留对象。对应不明则该项填未知。
@@ -794,10 +794,11 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         report = _received_report(items, original, candidates, parts)
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
-    if not items:
-        return []
     if character:
-        scope, *records = items
+        # Missing evidence must never reopen the unreviewed transcript.
+        if items == ["续写"] and not parts:
+            return []
+        scope, *records = items or ["不明"]
         fragments = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, timeline_limit, references, full_reports)
@@ -897,6 +898,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 + '\n直接收到的通知在“仅结果”中用单个通知编号，回应中的见闻用该回应的编号。只摘实际收到的内容。'
                 '格式示例：{"接收":["全","无"],"依据":["仅结果",["转述","成立",1,"南楼"],["不明"]]}'
             )
+        elif not scene:
+            instruction += '\n仅当本轮是无需核对任何事实的自由续写时，返回 ["续写"]。事实问题缺少依据时返回 ["不明"]。'
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},

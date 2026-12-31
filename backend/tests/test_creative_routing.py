@@ -734,7 +734,9 @@ async def test_full_roleplay_projects_knowledge_before_answer(long_story, label)
         if not stream:
             body = json.loads(messages[-1]["content"])
             assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
-            return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1]]', "不知": '["不知"]', "续写": '[]'}[label]
+            assert '["续写"]' in messages[0]["content"]
+            return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1]]',
+                    "不知": '["不知"]', "续写": '["续写"]'}[label]
         text = "".join(m["content"] for m in messages)
         assert ("蓝伞" in text) == (label == "续写")
         assert ("西门" in text) == (label == "续写")
@@ -781,7 +783,8 @@ async def test_hidden_story_detail_cannot_return_through_summary_or_history(long
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("decision", ['["不明"]', "[]"])
-async def test_unreviewed_story_sources_stay_out_of_fact_answers(long_story, decision):
+@pytest.mark.parametrize("window", [4800, 32768])
+async def test_unreviewed_story_sources_stay_out_of_fact_answers(long_story, decision, window):
     session, history = long_story
     session["state"]["creative"]["mode"] = "roleplay"
     turns = [history[0], history[1], history[-1]]
@@ -801,10 +804,11 @@ async def test_unreviewed_story_sources_stay_out_of_fact_answers(long_story, dec
         assert [q["quote"] for q in json.loads(messages[-1]["content"])["candidates"]] == [turns[2]["message"]]
         return decision
 
-    result = await generate_character_response(request, generate)
+    result = await generate_character_response(replace(request, context_window_tokens=window, max_tokens=512), generate)
     text = str(result.plan.messages)
+    assert "不明" in text
     for fragment in ("商定口令", "约定的口令", "白鹭", "海燕"):
-        assert (fragment in text) == (decision == "[]")
+        assert fragment not in text
 
 
 @pytest.mark.asyncio

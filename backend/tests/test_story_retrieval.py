@@ -629,6 +629,9 @@ def test_masking_a_delivery_cannot_turn_a_private_correction_into_a_relay():
         review("后", [2, 2], "西厅")  # The speaker is outside the received text.
     assert review("前", [2, 2], "周五")[0]["quote"] == "周五"
     assert review("全", [2, 2], "西厅")[0]["quote"] == "西厅"
+    with pytest.raises(ValueError):
+        _selected({"接收": ["前", "无"], "依据": ["续写"]}, pool, "夜子")
+    assert _selected([], pool, None) == []
 
 
 @pytest.mark.parametrize("count", [4, 12, 24])
