@@ -54,7 +54,7 @@ async def replay(session, rows, *, vectors=False):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("name", "baseline"), [
-    ("island", 30), ("journey", 26), ("daily", 20), ("mystery", 21), ("studio", 43),
+    ("island", 30), ("journey", 27), ("daily", 20), ("mystery", 21), ("studio", 51),
 ])
 async def test_story_retrieval(tmp_path, name, baseline):
     db = SQLiteDB(tmp_path / "story.db")

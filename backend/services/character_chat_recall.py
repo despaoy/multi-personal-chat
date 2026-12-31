@@ -657,7 +657,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                             repeats.add(key)
                     extra[key] = ({**location, "semantic_only": True}, _quote(turn, role, line, dates))
 
-    if semantic and limit > STORY_READER_LIMIT and len(rows) > STORY_READER_LIMIT:
+    if len(rows) > STORY_READER_LIMIT and (not semantic or limit > STORY_READER_LIMIT):
         rows = _context_order(rows, question)
     elif semantic and len(rows) > limit:
         chars = set("".join(terms))
