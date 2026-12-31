@@ -203,6 +203,7 @@ async def test_one_summary_separates_cast_and_character_evidence(branch, mode):
     payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
     assert payload["cast"] == ["白鹭", "小满"]
     assert ("character" in payload) == (mode == "roleplay")
+    assert payload.get("identity") == ("谨慎" if mode == "roleplay" else None)
     assert all(key not in str(payload) for key in ("internal-", "card-", "不应发送的人物设定"))
     source = dict(turn_id="one", role="assistant", start=0, end=len(turn["reply"]))
     expected = [dict(source, cast_id="internal-0", method="目睹"), dict(source, cast_id="internal-5", method="亲历")]
@@ -237,17 +238,19 @@ async def test_pasted_names_cannot_disambiguate_cast_by_invisible_spacing(branch
 
 
 @pytest.mark.asyncio
-async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card(branch):
+@pytest.mark.parametrize("persona", ["我是船长司书。", "我是琴师司书。"])
+async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card(branch, persona):
     repo, session = branch
     card = dict(id="a", kind="character", title=" 司书 ", content="未公开的船长设定",
                 enabled=True, locked=False, track_knowledge=True)
     config = {**session["state"]["creative"], "mode": "roleplay"}
     session = repo.update_creative("1", session["id"], session["revision"], {**config, "settings": [card]})
-    repo.commit_turn(session, "first", "另一位司书独自看到蓝旗。", "船长离港。", "test")
+    repo.commit_turn(session, "first", "船长司书独自看到蓝旗。琴师司书独自看到红旗。", "船长离港。", "test")
     session = repo.get("1", session["id"])
     session = repo.update_creative("1", session["id"], session["revision"], config)
     last = repo.commit_turn(session, "next", "信使当面通知司书八点开船。", "我点点头。", "test")
     session, history = repo.snapshot("1", session["id"], include_active_states=False)
+    session["character"]["settings"]["persona"] = persona
     writer = AsyncMock()
     writer.complete.return_value = _proposal(last, "T2", scene=None, knowledge=[
         dict(turn_id="T2", role="user", quote=last["message"], method="转述"),
@@ -255,8 +258,28 @@ async def test_actor_namesake_is_marked_at_the_source_without_exporting_the_card
     state = await enrich_summary(session, history, "job", database=repo.database, config=CONFIG, completion=writer)
     payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
     assert [turn.get("同名卡") for turn in payload["turns"]] == [["user", "assistant"], None]
+    assert payload["identity"] == persona
     assert "cast" not in payload and card["content"] not in str(payload)
     assert state["summaries"][0]["knowledge"][0]["turn_id"] == last["id"]
+
+
+@pytest.mark.asyncio
+async def test_summary_drops_identity_when_only_namesake_turn_falls_out_of_budget(branch):
+    session, turn, _ = _cast_session(branch, "roleplay")
+    session["baseline"]["state"] = {"creative": {"settings": []}}
+    turn["state_after"] = session["state"]
+    second = dict(turn, id="two", reply="另一位司书到了。")
+    persona = "我是船长司书。" * 100
+    session["character"]["settings"]["persona"] = persona
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[])
+    await enrich_summary(session, [turn, second], "job", config=replace(CONFIG, max_input_chars=len(persona)),
+                         completion=writer)
+    writer.complete.assert_awaited_once()
+    messages = writer.complete.await_args.args[0]
+    payload = json.loads(messages[-1]["content"])
+    assert len(payload["turns"]) == 1 and "同名卡" not in payload["turns"][0]
+    assert "identity" not in payload and persona not in str(messages)
 
 
 @pytest.mark.asyncio
