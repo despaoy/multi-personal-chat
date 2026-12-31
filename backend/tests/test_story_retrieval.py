@@ -469,6 +469,24 @@ def test_repeated_report_punctuation_does_not_change_what_was_heard(ending):
     assert "1,200" not in str(report)
 
 
+@pytest.mark.parametrize("price", ["125元", "1.25元", "１２５元", "二十五元"])
+def test_unknown_question_counts_only_complete_prices(price):
+    from services.character_chat_selection import _selected
+
+    fragment = price[-3:] if price != "二十五元" else "五元"
+
+    def review(first, second):
+        return _selected(["仅结果", ["亲历", "成立", 1, first], ["不明", 2, fragment]],
+                         [{"quote": f"我交了车费{first}。"}], "夜子",
+                         question=f"车费是{first}吗？餐费是{second}吗？")
+
+    assert review(price, fragment)[0]["未知问句"] == {2: fragment}
+    with pytest.raises(ValueError):
+        review(price, "36元")
+    with pytest.raises(ValueError):
+        review(fragment, fragment)
+
+
 @pytest.mark.parametrize("scope", ["沿革", "仅结果", "含来源"])
 def test_unknown_question_can_only_quote_the_question(scope):
     from services.character_chat_selection import _selected

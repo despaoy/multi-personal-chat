@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
-from character.story import find_excerpt, has_actor_card, name_key, plot_line
+from character.story import find_excerpt, has_actor_card, name_key, plot_line, unique_excerpt_offset
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
@@ -327,13 +327,9 @@ def _story_order(quotes, story):
     first = quotes[0]
     turn = story[first["turn_id"]][1]
     text = turn["reply" if first["role"] == "assistant" else "message"]
-    positions = {}
-    for item in quotes:
-        quote = item["quote"]
-        start = find_excerpt(text, quote)
-        if start < 0 or find_excerpt(text, quote, start + 1) >= 0:
-            return quotes
-        positions[quote] = start
+    positions = {item["quote"]: unique_excerpt_offset(text, item["quote"]) for item in quotes}
+    if -1 in positions.values():
+        return quotes
     return sorted(quotes, key=lambda item: positions[item["quote"]])
 
 

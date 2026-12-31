@@ -6,7 +6,7 @@ import re
 from itertools import pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
-from character.story import find_excerpt
+from character.story import find_excerpt, unique_excerpt_offset
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -641,7 +641,7 @@ def _question_fragments(records, question, scope):
             continue
         _, position, fragment = record
         if (type(position) is not int or not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
-                or question.find(fragment) < 0 or question.find(fragment) != question.rfind(fragment)):
+                or unique_excerpt_offset(question, fragment) < 0):
             raise ValueError("Expected a unique question excerpt")
         outside, _ = masked_quotes(question)
         parts = [part.strip() for part in re.split(r"[？?]+", outside)]
@@ -657,7 +657,7 @@ def _question_fragments(records, question, scope):
         # A reader can append a labelled gap after the answers. Restore its slot
         # only when the question itself independently confirms the ordinal.
         if (scope in ("含来源", "仅结果") and index == len(records) - 1 and 1 <= position <= index
-                and position < len(parts) and fragment in parts[position - 1] and any(parts[position:])
+                and position < len(parts) and find_excerpt(parts[position - 1], fragment) >= 0 and any(parts[position:])
                 and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:index])):
             records.insert(position - 1, records.pop())
     return fragments

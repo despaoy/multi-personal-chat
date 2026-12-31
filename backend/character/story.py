@@ -65,3 +65,9 @@ def find_excerpt(text, span, start=0):
             return offset
         start = offset + 1
     return -1
+
+
+def unique_excerpt_offset(text, span):
+    """Only complete occurrences count when deciding whether an excerpt is ambiguous."""
+    start = find_excerpt(text, span)
+    return start if start >= 0 and find_excerpt(text, span, start + 1) < 0 else -1
