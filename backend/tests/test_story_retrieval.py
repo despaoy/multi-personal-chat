@@ -205,6 +205,30 @@ def test_common_name_does_not_hide_short_subjects_in_a_price_change():
     assert set(facts) <= {item["quote"] for _, item in hits}
 
 
+@pytest.mark.parametrize("limit", [16, 48])
+def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
+    from services.character_chat_recall import story_candidates
+
+    original = "夜子登记青瓷杯十二只、白瓷杯十五只。"
+    transfer = "白瓷杯中的三只送到了展馆。"
+    lines = [original, "雨停了。", transfer, "散场了。", "我倒了两杯咖啡和三杯茶。", *(f"第{i}页。" for i in range(60))]
+    indexed = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+               for i, line in enumerate(lines)]
+    parent, current = "复点后青瓷杯更正为十只。", "展馆退回一只白瓷杯。"
+
+    def recall(*openings, mixed=False):
+        hits = story_candidates("两种杯子各剩多少？", indexed, len(lines), 0, {}, limit=limit,
+                                semantic=True, perspective=True, mixed_scene=mixed, opening_texts=openings)
+        assert len(hits) <= limit
+        return {item["quote"] for loc, item in hits if not loc.get("semantic_only")}
+
+    assert recall() == recall(parent) == recall(parent, "桌上放着奖杯。") == {original}
+    assert recall(parent, current) == {original, transfer}
+    assert not recall(parent, current, mixed=True)
+    indexed[3] = (indexed[3][0], False, False, 3)
+    assert not recall(parent, current)
+
+
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
     from services.character_chat_recall import story_candidates
 
@@ -634,11 +658,11 @@ def test_timeline_links_only_unambiguous_fully_heard_repetitions():
     split = {"接收": ["全", "全"], "依据": [
         "沿革", [5, "昨日录音重播"], [1, "东库"], [1, "每人领六袋"], [3, "改领四袋"],
     ]}
-    result = _selected(split, pool, "夜子", timeline_limit=4)
+    result = _selected(split, pool, "夜子")
     assert [item["quote"] for item in result] == ["每人领六袋", "东库", "改领四袋", "昨日录音重播"]
     assert "第1、2条" in result[-1]["同轮通知"]
     partial = {**split, "接收": ["全", "前"]}
-    assert "同轮通知" not in _selected(partial, pool, "夜子", timeline_limit=4)[-1]
+    assert "同轮通知" not in _selected(partial, pool, "夜子")[-1]
     third = [*pool, notice, {"role": "assistant", "quote": "又播了一遍。", "同轮输入": [6]}]
     ambiguous = {"接收": ["全"] * 3, "依据": ["沿革", [1, "六袋"], [4, "东库"], [7, "又播了一遍"]]}
     assert "同轮通知" not in _selected(ambiguous, third, "夜子")[-1]
@@ -2133,10 +2157,13 @@ async def test_nested_price_changes_follow_the_forks(story_session, pivot_kind, 
         if stream:
             return "十一元。"
         data = json.loads(messages[-1]["content"])
-        assert "九元" in data["branch_hypothesis"]["父开场"]
         ids = {item["quote"]: item["id"] for item in data["candidates"]}
-        latest = "开场" if at_opening else ids[change]
-        return json.dumps(["沿革", [latest, "再加两元"], ["父开场", "改为九元"], [ids[original], "十二元"]])
+        if at_opening:
+            assert "九元" in data["branch_hypothesis"]["父开场"]
+            middle, latest = "父开场", "开场"
+        else:
+            middle, latest = ids["夜子接到通知，票价改为九元。"], ids[change]
+        return json.dumps(["沿革", [latest, "再加两元"], [middle, "改为九元"], [ids[original], "十二元"]])
 
     request = prepare_request(session, turns, "夜子，票价几次调整后是多少？", complete_path=True)
     result = await generate_character_response(request, generate)

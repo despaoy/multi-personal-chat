@@ -652,9 +652,25 @@ def _identity_variants(rows, groups, earliest, identity_for, distinct):
                 break
 
 
+def _counted_heads(question):
+    """Short nouns after a quantity can name a category, e.g. 两种杯子 → 杯."""
+    from jieba.posseg import cut
+
+    return {head for count, noun in pairwise(cut(question))
+            if count.flag == "m" and len(count.word) > 1 and noun.flag in ("n", "q")
+            and len(head := noun.word.removesuffix("子")) == 1}
+
+
+def _category_words(text, heads):
+    """Keep compound nouns and separately segmented heads, not measures like 两杯."""
+    from jieba.posseg import cut
+
+    return (word for word, tag in cut(text) if word[-1] in heads and (len(word) == 1 or tag.startswith("n")))
+
+
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
                      perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None, record_clock=None,
-                     restriction=memory_write_restriction):
+                     restriction=memory_write_restriction, opening_texts=()):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -670,7 +686,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
 
     query = grams(question)
     event = _story_event_filter(question, terms)
-    needles = terms | query | topics
+    heads = _counted_heads(outside) if perspective and not mixed_scene else set()
+    if heads and len(opening_texts) == 2:
+        # Use only a shared compound from both reviewed openings, never a lone character.
+        common = grams(opening_texts[0]) & grams(opening_texts[1])
+        terms.update(word[-2:] for text in opening_texts for word in _category_words(text, heads)
+                     if word[-2:] in common)
+    needles = terms | query | topics | heads
     extra = {}
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
     requested = _requested_dates(question, record_clock) if perspective and dates else set()
@@ -731,6 +753,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if topics and not topics.isdisjoint(text):
                     # “纸杯” should not outrank the actual answer to “哪种纸”.
                     words += len(topics.intersection(segment(text)))
+                if heads and any(text.count(head) >= 2 for head in heads):
+                    endings = Counter(word[-1] for word in _category_words(text, heads))
+                    words += int(any(count >= 2 for count in endings.values()))
                 shared = query & grams(text)
                 overlap = len(shared)
                 location = dict(session_id=turn["session_id"], position=turn["position"], sequence=sequence)

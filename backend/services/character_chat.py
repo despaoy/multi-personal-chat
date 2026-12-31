@@ -787,6 +787,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      review_dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
                                      actor=character, record_clock=record_clock,
+                                     opening_texts=tuple(text for text, _ in review.values()),
                                      identity_for=identity_for, restriction=restriction,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
             if mixed_scene:
