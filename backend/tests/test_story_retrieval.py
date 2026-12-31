@@ -1171,6 +1171,31 @@ async def test_manual_address_order_uses_the_summary_change_not_the_last_save(st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("premise", ["", "夜子叫玩家紫衣。"])
+async def test_parent_adjustment_precedes_child_opening_without_visible_parent_lines(story_session, premise):
+    repo, root = story_session
+    parent = repo.create("1", root["character_id"], "起点", hypothesis=premise, creative=root["state"]["creative"])
+    for i in range(2):
+        pivot = repo.commit_turn(parent, str(i), "讨论大纲", "好。", "test", input_kind="discussion")
+        parent = repo.get("1", parent["id"])
+    parent = repo.update_relationship("1", parent["id"], parent["revision"], "close", "夜子叫玩家小鹿。")
+    child = repo.create("1", root["character_id"], "子分支", source_session_id=parent["id"],
+                        source_revision=parent["revision"], source_turn_id=pivot["id"], hypothesis="夜子叫玩家青竹。")
+    repo.commit_turn(child, "next", "夜子叫玩家阿言。", "嗯。", "test")
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "好。"
+        assert "讨论大纲" not in str(messages)
+        return '["沿革",["开场","青竹"],["资料",1,"小鹿"],[1,"阿言"]]'
+
+    session, turns = repo.snapshot("1", child["id"])
+    request = prepare_request(session, turns, "夜子，我先后叫什么名字？", complete_path=True)
+    evidence = _answer_evidence(await generate_character_response(request, generate))
+    assert [item["quote"] for item in evidence] == ["小鹿", "青竹", "阿言"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("restore", [False, True])
 async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, restore):
     repo, root = story_session

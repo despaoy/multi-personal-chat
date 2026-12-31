@@ -338,7 +338,10 @@ def _story_order(records, openings):
             targets = {items[0].get("阶段")}
             if source == -1 and "开场" in openings:
                 targets.add(openings["开场"][1])
-            pivot = next((i for i, stage in enumerate(stages) if stage in targets), len(selected))
+            # Filtering out every parent discussion can leave both openings unnumbered.
+            pivot = next((i for i, stage in enumerate(stages) if stage in targets and not (
+                source == 0 and selected[i].get("调整于") in ("父分支开场后", "当前分支开场前")
+            )), len(selected))
         elif after := re.fullmatch(r"剧情阶段(\d+)开场后", items[0].get("调整于", "")):
             # Empty forks can leave a numbered adjustment with no quoted opening or same-stage event.
             target = int(after[1])
