@@ -1290,6 +1290,33 @@ def test_notice_cannot_supply_the_words_denied_by_its_listener(evidence):
         assert _selected(evidence, [notice, {**reply, **counter}], "小安")
 
 
+@pytest.mark.parametrize("reply", ["我没听见。", "小安什么都没听到！", "我没听清‘三楼’。"])
+def test_hearing_denial_needs_an_unambiguous_complete_exchange(reply):
+    from services.character_chat_selection import _selected, _shortlist
+
+    def select(message="老师通知小安明天在图书馆三楼集合。", reaction=reply, *, omitted="", namesakes=()):
+        turn = dict(session_id="s", position=0, message=message + omitted, reply=reaction)
+        hits = [(dict(session_id="s", position=0, sequence=0), dict(role=role, quote=text))
+                for role, text in [("user", message), ("assistant", reaction)]]
+        pool = _shortlist("明天几楼集合？", hits, False, roleplay=True, actor="小安",
+                          history=[(turn, True, False, 0)])
+        return _selected(["沿革", [1, "三楼"]], pool, "小安", namesakes=namesakes)
+
+    with pytest.raises(ValueError, match="withheld"):
+        select()
+    with pytest.raises(ValueError, match="withheld"):
+        select("老师对小安说：“明天在图书馆三楼集合。”")
+    assert select("老师发短信通知小安明天在图书馆三楼集合。")
+    assert select("老师通知小安宁明天在图书馆三楼集合。")
+    assert select("老师通知小安和青竹明天在图书馆三楼集合。")
+    assert select("老师对小安说：“明天集合。”小安抬头看见三楼的指示牌。")
+    assert select(omitted="管理员又通知了一遍。")
+    assert select(namesakes=(1,))
+    assert select(namesakes=(2,))
+    for partial in ("我没听见？", "小安没听清。", "我没听到后半句。", "青竹说：“我没听见。”"):
+        assert select(reaction=partial)
+
+
 @pytest.mark.parametrize("ending", ["", "！", "!", "."])
 @pytest.mark.parametrize("separator", ["：", ":", " ： ", ":　"])
 def test_repeated_report_punctuation_does_not_change_what_was_heard(ending, separator):

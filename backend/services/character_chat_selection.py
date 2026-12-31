@@ -20,6 +20,7 @@ from character.story import (
     name_key,
     notice_headers,
     receipt_clause,
+    recipient_headers,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, quote_spans
@@ -181,12 +182,16 @@ def _receipt_contexts(history, ordered, character):
     for index, (loc, item) in enumerate(ordered):
         turn = loc.get("session_id"), loc["position"]
         wanted.setdefault(turn, {}).setdefault(item["role"], []).append((index, loc["sequence"]))
-    contexts = {}
+    contexts, complete = {}, set()
     for turn, allowed, *_ in history:
         if not allowed or not (roles := wanted.get((turn["session_id"], turn["position"]))):
             continue
         for role, positions in roles.items():
             text = turn["message" if role == "user" else "reply"]
+            # One selected line need not be the entire utterance.
+            index, sequence = positions[0]
+            if len(positions) == 1 and sequence == 0 and ordered[index][1]["quote"] == text.strip():
+                complete.add(index)
             if not any(word in text for word in ("电话", "短信", "对此", "这件事")):
                 continue
             spans = list(islice(quote_spans(text, dialogue=True), positions[-1][1] + 1))
@@ -199,7 +204,7 @@ def _receipt_contexts(history, ordered, character):
                     context = disclosure_context(text, start, end, character)
                     if context != line:
                         contexts[index] = context
-    return contexts
+    return contexts, complete
 
 
 def _include_linked_notice(hits, indices, actor):
@@ -411,7 +416,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             merged.setdefault(story_position(hit), hit)
         hits = list(merged.values())[:limit]
     ordered = sorted(hits, key=story_position)
-    contexts = _receipt_contexts(history, ordered, actor) if actor and history and ordered else {}
+    contexts, complete = _receipt_contexts(history, ordered, actor) if actor and ordered else ({}, set())
     candidates = []
     previous = None
     inputs = {}
@@ -428,6 +433,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 inputs.setdefault(turn, []).append(len(candidates) + 1)
             elif turn in inputs:
                 item = {**item, "同轮输入": inputs[turn]}
+                if history:
+                    item["_complete_turn"] = index in complete and inputs[turn][0] - 1 in complete
             # Consecutive reader IDs alone cannot establish continuity in the original text.
             scope = (loc["session_id"], loc["position"], item["role"], item.get("阶段"))
             # A second independently attributed speech cannot borrow the first speaker.
@@ -649,6 +656,37 @@ def _missed_words(visible, character):
             yield start + 1, end - 1, words
 
 
+def _notice_body(text, character):
+    """Return the addressed content, excluding written channels and later observations."""
+    from jieba.posseg import cut
+
+    heading, body = report_heading(text)
+    if heading and direct_speaker(heading, character):
+        try:
+            _, quotes = masked_quotes(body)
+        except ValueError:
+            return None
+        start = len(text) - len(body)
+        if quotes and quotes[0][0] == 0:
+            return start + 1, start + quotes[0][1] - 1
+        return start, start + len(receipt_clause(body))
+    headers = recipient_headers(text)
+    if len(headers) != 1:
+        return None
+    header = headers[0]
+    if any(channel in text[:header.start()] for channel in ("短信", "邮件", "微信", "纸条", "书面")):
+        return None
+    recipient = name_key(header[1])
+    actor = name_key(character)
+    if not recipient.startswith(actor):
+        return None
+    # A name prefix alone cannot identify a listener (e.g. 小安宁 or 小安和青竹).
+    tail = recipient[len(actor):].lstrip()
+    if not tail or next(cut(tail, HMM=False)).flag not in ("t", "v"):
+        return None
+    return header.start(1), header.end(1)
+
+
 def _missed_ranges(candidates, source, visible, character):
     item = candidates[source - 1]
     if item.get("role") == "assistant" and item.get("同轮输入"):
@@ -656,17 +694,24 @@ def _missed_ranges(candidates, source, visible, character):
             if any(find_excerpt(candidates[i - 1]["quote"], words) >= 0 for i in item["同轮输入"]):
                 yield start, end
     elif item.get("role") == "user":
-        headers = notice_headers(visible)
-        if len(headers) != 1 or not name_key(headers[0][1]).startswith(name_key(character)):
-            return
         # Check the notice too. Selecting its ID must not bypass the reply's denial.
         for reply in candidates:
-            if reply.get("同轮输入") != [source] or reply.get("阶段") != item.get("阶段"):
+            if (reply.get("同轮输入") != [source] or reply.get("阶段") != item.get("阶段")
+                    or reply.get("_complete_turn") is False or "听" not in reply["quote"]):
                 continue
+            body = _notice_body(visible, character)
+            if not body:
+                return
+            left, right = body
+            if reply.get("_complete_turn") and re.fullmatch(
+                rf"(?:我|{re.escape(name_key(character))})(?:什么[也都])?(?:没(?:有)?|未)听(?:到|见)",
+                name_key(reply["quote"]).rstrip(REPORT_ENDINGS),
+            ):
+                yield left, right
             for _, _, words in _missed_words(reply["quote"], character):
                 start = unique_excerpt_offset(visible, words)
                 # Do not apply the denial to a separate observation after this clause.
-                if headers[0].start(1) <= start and start + len(words) <= headers[0].end(1):
+                if left <= start and start + len(words) <= right:
                     yield start, start + len(words)
 
 
@@ -1576,6 +1621,12 @@ def _received_report(items, original, visible, parts, character, names):
 
 def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, other_names=None,
               withheld=(), namesakes=()):
+    if namesakes:
+        candidates = [
+            {**item, "_complete_turn": False}
+            if i in namesakes or any(j in namesakes for j in item.get("同轮输入", ())) else item
+            for i, item in enumerate(candidates, 1)
+        ]
     names = {i: other_names[source] for i, source in enumerate(sources or (), 1)
              if other_names and source in other_names}
     parts = _report_parts(candidates) if character else {}
