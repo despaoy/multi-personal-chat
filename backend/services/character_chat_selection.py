@@ -598,9 +598,15 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     if len(sources) > MAX_RECOVERED_QUOTES:
         raise ValueError("Too many story sources")
     for key, item in selected.items():
-        unknown = inconclusive.get(key[:2])
-        if unknown and not (ordered and item["事实状态"] == "成立" and len(item["quote"]) < len(unknown)
-                            and _distinct_events(item["quote"], unknown)):
+        source, start = key[:2]
+        known = item["quote"]
+        for (line, offset), unknown in inconclusive.items():
+            if source != line or start + len(known) <= offset or offset + len(unknown) <= start:
+                continue
+            # A separate unknown clause may repeat the known prefix, never the reverse.
+            if (ordered and item["事实状态"] == "成立" and start == offset
+                    and len(known) < len(unknown) and _distinct_events(known, unknown)):
+                continue
             raise ValueError("Duplicate story fact")
         # A separate answer to "who?" can shift the channel into the speaker slot.
         # Keep its question position, but never attribute the same delivery to its channel.

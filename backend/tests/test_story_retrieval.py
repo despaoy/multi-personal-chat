@@ -515,9 +515,9 @@ def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
     known = "东厅七点开"
     full = known + "，票价二十元那一栏阿言没看清"
     pool = [{"quote": full + "。"}]
-    fact = ["目睹", "成立", 1, known]
 
-    def select(span):
+    def select(span, answer=known):
+        fact = ["目睹", "成立", 1, answer]
         unknown = ["目睹", "不明", 1, span]
         facts = [fact, unknown]
         return _selected([scope, *(facts[::-1] if reverse else facts)], pool, "阿言")
@@ -529,6 +529,12 @@ def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
     assert item["未知项"] == ([1] if reverse else [2])
     with pytest.raises(ValueError, match="Invalid story excerpt"):
         select(full.replace("二十元", "三十元"))
+
+    # The unknown clause can begin inside the known excerpt, or contain it.
+    assert select("，票价二十元")[0]["quote"] == known
+    for answer in (known + "，票价二十元", "二十元"):
+        with pytest.raises(ValueError, match="Duplicate story fact"):
+            select("票价二十元那一栏阿言没看清", answer)
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
