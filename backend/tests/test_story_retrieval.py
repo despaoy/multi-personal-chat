@@ -319,6 +319,7 @@ async def test_repeated_timeline_excerpts_only_mark_proven_distinct_turns(case):
         decision = ["沿革", [len(lines), phrase], [1, phrase]]
         if case == "unknown":
             decision.append(["不明", 3])
+            return json.dumps({"未获悉": [], "依据": decision})
         return json.dumps(decision)
 
     evidence = await select_story("最初和最后各多少？", hits, generate, 8192, False, character="夜子")
@@ -2618,7 +2619,7 @@ async def test_withheld_opponent_stops_generation_before_answer(story_session):
 
     async def generate(*, stream=True, **kwargs):
         calls.append(stream)
-        return json.dumps(["沿革", [1, public], [2, private], ["不明", 2, "这就能确定正式对阵了吗"]])
+        return json.dumps({"未获悉": [], "依据": ["沿革", [1, public], [2, private], ["不明", 2, "这就能确定正式对阵了吗"]]})
 
     with pytest.raises(StorySelectionError):
         await generate_character_response(request, generate)
@@ -2931,6 +2932,43 @@ def test_three_facts_may_share_one_verified_delivery(scope):
         select(notice, [*records[:2], ["转述", "成立", [3, 5], "东门", "白鹭", "短信"]])
     with pytest.raises(ValueError, match="Relay references"):
         select(notice, [*records[:2], ["转述", "成立", [4, 4], "东门", "青竹", "电话"]])
+
+
+@pytest.mark.asyncio
+async def test_visibility_check_blocks_private_updates_and_implicit_relay_sources():
+    from services.character_chat_selection import StorySelectionError, select_evidence
+
+    pool = [{"quote": "周二站长当面告诉乔宁，浮桥换到五号，背后又改了班次。"},
+            {"quote": "值班员把船期改回七点十分。"}, {"quote": "乔宁没有登录，也没人联系她。"}]
+    known = [1, "浮桥换到五号"]
+    gap = ["不明", 2, "最终几点开船"]
+
+    async def review(decision, rows=pool):
+        async def generate(*, messages, **kwargs):
+            assert "未获悉" in messages[0]["content"]
+            return json.dumps(decision)
+        return await select_evidence("我该去哪座浮桥？最终几点开船？", rows, generate, 8192, character="乔宁")
+
+    partial = ["沿革", known, gap]
+    evidence, = await review({"未获悉": [2, 3], "依据": partial})
+    assert evidence["quote"] == "浮桥换到五号" and evidence["未知项"] == [2]
+    assert "七点十分" not in str(evidence) and "班次" not in str(evidence)
+    for ids in ([True], [0], [4], [2, 2], "2"):
+        with pytest.raises(StorySelectionError):
+            await review({"未获悉": ids, "依据": partial})
+    for decision in (partial, {"未获悉": [2], "依据": ["续写"]}, {"未获悉": [], "依据": []},
+                     {"未获悉": [], "依据": partial, "接收": []},
+                     {"未获悉": [2], "依据": ["沿革", known, [2, "七点十分"], gap]},
+                     {"未获悉": [2], "依据": ["仅结果", ["目睹", "成立", 2, "七点十分"]]}):
+        with pytest.raises(StorySelectionError):
+            await review(decision)
+
+    relay = ["含来源", ["转述", "成立", 2, "南门", "青竹", "电话"]]
+    for rows in ([{"quote": "青竹听说改到南门。"}, {"quote": "青竹打电话通知乔宁集合地点。"}],
+                 [{"quote": "青竹打电话通知乔宁。"}, {"quote": "改到南门。", "同条上句": 1}]):
+        assert (await review({"未获悉": [], "依据": relay}, rows))[0]["quote"] == "南门"
+        with pytest.raises(StorySelectionError):
+            await review({"未获悉": [1], "依据": relay}, rows)
 
 
 @pytest.mark.asyncio
@@ -3951,7 +3989,7 @@ async def test_roleplay_timeline_keeps_original_value_and_change(story_session, 
     update = "木偶剧推迟到晚上七点半，皮影戏照旧"
 
     def decision(ids):
-        return ["沿革", [ids[late], update], ["不明", 3], [ids[early], original]]
+        return {"未获悉": [], "依据": ["沿革", [ids[late], update], ["不明", 3], [ids[early], original]]}
 
     evidence, text = await _review_exchange(
         story_session, early, late, "夜子，皮影戏和木偶剧分别几点开场？相声呢？", trimmed, decision, premise,

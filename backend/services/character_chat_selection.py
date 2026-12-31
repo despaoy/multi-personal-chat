@@ -53,9 +53,13 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 优先保留能直接回答问题的依据，需要前后文时一并选取。
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
-_ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。只输出一个 JSON 数组，首项是字符串，普通格式最多 {MAX_RECOVERED_QUOTES} 条事实，沿革按需最多 {_TIMELINE_LIMIT} 段。
+_ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。依据用 JSON 数组，首项是字符串，普通格式最多 {MAX_RECOVERED_QUOTES} 条事实，沿革按需最多 {_TIMELINE_LIMIT} 段。
 先分清每项问的是本人认知还是客观结果。问记忆、收到的安排或接下来怎么做，按最后获悉的内容逐项更新，保留仍适用的原值。未送达的变更既不替换已知值，也不让它变成未知。明确追问客观结果时，本人无法确认的那一项填["不明"]。不透露未获悉的变更。
 只摘证据，不作答。"""
+
+_VISIBILITY = """
+先分清角色与作者视角。先列 candidates 中本人完全未获悉的编号，再仅用其余编号按原格式选证据。部分知情或后来转达的原话只摘已知部分。最终只返回 {"未获悉":[编号,...],"依据":[原格式]}。未读、未送达等原因也不作为答案证据。
+"""
 
 _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
@@ -812,7 +816,8 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     return bool(re.search(received, notice))
 
 
-def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None):
+def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None,
+                 withheld=()):
     names = names or {}
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
@@ -915,6 +920,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
                 if expected and i < delivery:
                     linked.add(expected)
+        # A single citation can resolve to another sentence for the fact or the delivery.
+        if i in withheld or delivery in withheld:
+            raise ValueError("Unreceived story evidence")
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = (_report_offset(candidate["quote"], span, relay, character, names.get(i, ()))
@@ -1166,7 +1174,7 @@ def _question_fragments(records, question, scope):
 
 
 def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None,
-              located_gaps=frozenset(), original=None):
+              located_gaps=frozenset(), original=None, withheld=()):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -1190,7 +1198,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         if not isinstance(record, list) or len(record) != 2:
             raise ValueError("Invalid story record")
         source, span = record
-        if type(source) is not int or not 1 <= source <= len(candidates):
+        if type(source) is not int or not 1 <= source <= len(candidates) or source in withheld:
             raise ValueError("Invalid story source")
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
@@ -1295,7 +1303,8 @@ def _received_report(items, original, visible, parts, character, names):
     return [{**result, "quote": heard, "知情范围": "部分"}]
 
 
-def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, other_names=None):
+def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, other_names=None,
+              withheld=()):
     names = {i: other_names[source] for i, source in enumerate(sources or (), 1)
              if other_names and source in other_names}
     parts = _report_parts(candidates) if character else {}
@@ -1323,10 +1332,10 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
                                  sources=sources, character=character, names=names,
-                                 located_gaps=located, original=original)
+                                 located_gaps=located, original=original, withheld=withheld)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
-                                              original=original, character=character, names=names)
+                                              original=original, character=character, names=names, withheld=withheld)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
         return selected
@@ -1380,6 +1389,26 @@ def _restore_sources(decision, aliases):
     return decision
 
 
+def _visibility_decision(result, count):
+    if isinstance(result, list):
+        # Legacy timeline citations lack per-fact provenance. An unknown
+        # outcome must not be quoted as its own explanation.
+        if result[:1] == ["沿革"] and any(
+            isinstance(row, list) and row and row[0] in ("不明", "不知") for row in result[1:]
+        ):
+            raise ValueError("Missing visibility decision for partial timeline")
+        return result, ()
+    if not isinstance(result, dict) or set(result) != {"未获悉", "依据"}:
+        raise ValueError("Invalid visibility decision")
+    ids, decision = result["未获悉"], result["依据"]
+    if (not isinstance(ids, list) or any(type(i) is not int or not 1 <= i <= count for i in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("Invalid unreceived candidate IDs")
+    if not isinstance(decision, list) or not decision or (ids and decision == ["续写"]):
+        raise ValueError("Missing or contradictory story evidence")
+    return decision, ids
+
+
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
                           scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None,
                           contexts=None):
@@ -1397,8 +1426,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         size = len(candidates) + len(openings or ()) + int(timed is not None)
         numbered = size <= STORY_READER_LIMIT and (timed is not None or (bool(openings) and len(stages) > 1))
     references_only = references and not (candidates or openings or numbered)
+    visibility = character and len(candidates) > 1 and not receipts and not numbered
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
+        if not visibility:
+            instruction += "只输出一个 JSON 数组。"
         if not references_only:
             instruction += _DIALOGUE
         if scene:
@@ -1519,6 +1551,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             )
         if numbered:
             aliases = _numbered_settings(body, openings, timed)
+        if visibility:
+            instruction += _VISIBILITY
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},
@@ -1533,13 +1567,17 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        decision = _restore_sources(json.loads(result), aliases)
+        decision = json.loads(result)
+        withheld = ()
+        if visibility:
+            decision, withheld = _visibility_decision(decision, len(candidates))
+        decision = _restore_sources(decision, aliases)
         # Local receipt context can invalidate a citation but is never itself selectable.
         if contexts:
             candidates = [{**item, "_receipt_context": contexts[i]} if i in contexts else item
                           for i, item in enumerate(candidates)]
         return _selected(decision, candidates, character, openings=openings, references=references,
-                         question=question, sources=sources, other_names=other_names)
+                         question=question, sources=sources, other_names=other_names, withheld=withheld)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:
