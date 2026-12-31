@@ -326,6 +326,10 @@ def test_repeated_turns_do_not_settle_an_unknown_outcome(gap, marked):
     if marked:
         assert evidence[0]["未知问句"] == {2: "最终排班能确定吗"}
         assert "未知的第2项" in boundary and "不推断期间经过或事件次数" in boundary
+    else:
+        assert "未知问句" not in evidence[0]
+        if len(gap) > 1:
+            assert evidence[0]["未知项"] == [2]
 
 
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
