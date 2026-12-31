@@ -1827,6 +1827,27 @@ def test_independent_speeches_cannot_borrow_the_previous_speaker(space):
         _selected(["含来源", ["转述", "成立", [2, 1], "九点", "阿晴", "电话"]], pool, "夜子")
 
 
+@pytest.mark.parametrize("intro", ["周衡私下对夏青说", "周衡告诉夏青，", "周衡也给阿言发了短信，"])
+def test_unpunctuated_direct_addresses_do_not_share_relay_details(intro):
+    from services.character_chat_selection import _selected
+
+    first = "林岚在电话里告诉阿言“渡船六点开。”"
+
+    def verify(second, time, sender, channel):
+        report = ["转述", "成立", [1, 1], time, sender, channel]
+        return _selected(["含来源", report], [{"quote": first + second}], "阿言")
+
+    second = intro + "“改到八点了。”"
+    assert verify(second, "六点", "林岚", "电话")
+    with pytest.raises(ValueError, match="Invalid relay excerpt"):
+        verify(second, "八点", "林岚", "电话")
+    with pytest.raises(ValueError, match="Invalid relay excerpt"):
+        verify(second, "六点", "周衡", "电话")
+    assert verify("周衡也给阿言发了短信，“改到八点了。”", "八点", "周衡", "短信")
+    for continuation in ("又补了一句", "她又对阿言说", "又告诉阿言"):
+        assert verify(continuation + "“在三号码头等。”", "三号码头", "林岚", "电话")
+
+
 @pytest.mark.parametrize("part", [
     "25元", "车费12", "２５元", "75米", ".75米", "红布3", "红布3.", "５斤",
     "押金1", "押金1,", "250元", ",250元", "345,678.90元",

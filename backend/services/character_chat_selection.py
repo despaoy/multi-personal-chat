@@ -3,8 +3,9 @@
 import asyncio
 import json
 import re
-from itertools import permutations
+from itertools import pairwise, permutations
 
+from character.quoted_erasure_authority import masked_quotes
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -229,6 +230,28 @@ def _find_excerpt(text, span, start=0):
     return -1
 
 
+def _check_quoted_relay(text, span, relay):
+    """Keep conditions intact, but don't borrow a sender from a different direct address."""
+    _, quotes = masked_quotes(text)
+    cuts = [0]
+    for (opening, end, words), (left, _, _) in pairwise(quotes):
+        if not words.rstrip().endswith(("。", "！", "？", ".", "!", "?")):
+            continue
+        intro = text[end:left].strip().rstrip("，,：:")
+        address = re.fullmatch(r"\w+(?:对(\w+)说|告诉(\w+))", intro)
+        # Repeated addresses may continue the same conversation with an implicit
+        # speaker. Only a new addressee or a separate dispatch establishes a cut.
+        if re.fullmatch(r"\w+给\w+发\w+", intro) or (
+            address and (address[1] or address[2]) not in text[cuts[-1]:opening]
+        ):
+            cuts.append(end)
+    if len(cuts) == 1:
+        return
+    parts = (text[a:b] for a, b in pairwise([*cuts, len(text)]))
+    if not any(all(_find_excerpt(part, v) >= 0 for v in (span, *relay.values())) for part in parts):
+        raise ValueError("Invalid relay excerpt")
+
+
 def _relay_sources(candidates, source, span, relay):
     """Return the fact and delivery IDs, validating each against its own sentence."""
     item = candidates[source - 1]
@@ -241,6 +264,7 @@ def _relay_sources(candidates, source, span, relay):
         raise ValueError("Invalid relay excerpt")
     # Never redirect a truncated value in the delivery to a different, earlier fact.
     if span in item["quote"]:
+        _check_quoted_relay(item["quote"], span, relay)
         return source, source
     matches = [i for i, item in enumerate(candidates[:source - 1], 1) if _find_excerpt(item["quote"], span) >= 0]
     if len(matches) != 1:
