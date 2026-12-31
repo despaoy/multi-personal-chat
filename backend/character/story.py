@@ -29,13 +29,25 @@ def plot_line(turn, role):
 
 _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
 _MEASURE = r"(?:[元块角斤米度克升]|公[斤里]|[毫厘千]米|[毫千]克|毫升)"
-_HAN_VALUE = re.compile(rf"[零〇一二三四五六七八九两十百千万亿]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
+_HAN_DIGITS = "零〇一二三四五六七八九两十百千万亿"
+_HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
+_NEGATIVE_PREFIX = re.compile(rf"(?:零下|负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
 _ITEM_UNITS = "台只枚把架套箱辆瓶盏双袋页幅"
 _VALUE_UNIT = re.compile(rf"{_MEASURE}|[{_ITEM_UNITS}件张根份本位人个次年月日号点时分秒]")
+_RANGE_LEFT = re.compile(rf"(?:[a-zA-Zａ-ｚＡ-Ｚ℃℉%％]|[\d{_HAN_DIGITS}](?:{_VALUE_UNIT.pattern})?)\Z")
 
 
-def _han_number_cuts(text):
+def _number_cuts(text):
     """Protect measured values, not arbitrary adjacent numerals in names or prose."""
+    for sign in _NEGATIVE_PREFIX.finditer(text):
+        if text[sign.start()] in "-－−":
+            # Dates, identifiers and range endpoints can contain binary dashes.
+            left = sign.start()
+            while left and text[left - 1].isspace() and text[left - 1] not in "\r\n":
+                left -= 1
+            if _RANGE_LEFT.search(text, max(0, left - 3), left):
+                continue
+        yield from range(sign.start() + 1, sign.end() + 1)
     for match in _HAN_VALUE.finditer(text):
         start, end = match.span()
         if end - start < 2:
@@ -74,7 +86,7 @@ def find_excerpt(text, span, start=0):
     while (offset := text.find(span, start)) >= 0:
         end = offset + len(span)
         if cuts is None:
-            cuts = set(_han_number_cuts(text))
+            cuts = set(_number_cuts(text))
         if offset not in cuts and end not in cuts and not _cuts_number(text, offset) and not _cuts_number(text, end):
             return offset
         start = offset + 1

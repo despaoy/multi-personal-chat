@@ -4283,6 +4283,7 @@ def test_unpunctuated_direct_addresses_do_not_share_relay_details(intro):
     "五元", "十五元", "原价二十", "一点开", "五日", "七件", "十二号门", "六年",
     "五台", "五公斤", "五千克", "五厘米", "五毫升", "五度", "体温三十七", "七点五度",
     "十只", "三枚", "一把", "四套", "六箱", "八架", "七页",
+    "5度", "7度", "８度", "八度", "九度", "3.5度",
 ])
 def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     from services.character_chat_selection import _selected
@@ -4290,7 +4291,8 @@ def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     text = ("小兰当面告诉夜子车费125元，餐费１２５元，红布3.75米，茶叶２．５斤，押金1,250元，总额12,345,678.90元。"
             "原价二十五元，十一点开，二零二六年四月二十五日发货，共三百零七件，第三十二号门。"
             "签收十五台，货重一百二十五公斤，限重二十五千克，长十五厘米，药液十二点五毫升，体温三十七点五度。"
-            "瓷杯三十只，银币二十三枚，钥匙一百零一把，桌椅十四套，饮料二十六箱，飞机十八架，记录十七页。")
+            "瓷杯三十只，银币二十三枚，钥匙一百零一把，桌椅十四套，饮料二十六箱，飞机十八架，记录十七页。"
+            "冷库记录为-5度、−7度、－８度、零下八度、负九度和负3.5度。")
     candidates = [{"quote": text}, {"quote": "减免5元。"}]
     for review in (
         ["仅结果", ["目睹", "成立", 1, part]],
@@ -4310,6 +4312,9 @@ def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     ("三点五分开门", "五分"), ("体温三十七点五度", "三十七点五度"), ("长十五千米", "十五千米"),
     ("三千一公斤", "三千"), ("二十万一台", "一台"), ("三千零一公斤", "三千零一"),
     ("四千一把", "一把"), ("瓷杯三十只", "三十只"), ("钥匙一百零一把", "一百零一把"),
+    ("气温-5度", "-5度"), ("读数负三点五度", "负三点五度"), ("最低零下八度", "零下八度"),
+    ("温度10-15度", "15度"), ("日期2026-05-01", "01"), ("标识A-5", "5"),
+    ("价格5元 - 10元", "10元"), ("3月2日-3月5日", "3月5日"), ("尺寸五厘米-八厘米", "八厘米"),
 ])
 def test_complete_numeric_excerpt_keeps_date_and_name_boundaries(text, span):
     from services.character_chat_selection import _selected
