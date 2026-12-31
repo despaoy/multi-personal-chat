@@ -3,6 +3,8 @@
 import re
 from unicodedata import normalize
 
+from character.quoted_erasure_authority import masked_quotes
+
 
 def name_key(text):
     """Ignore pasted zero-width spaces and BOMs only in identity comparisons."""
@@ -109,7 +111,9 @@ def individual_recipient(header, titles):
     from jieba.posseg import cut
 
     tail = header[len(title):].strip()
-    word, tag = next(cut(tail))
+    # The card already fixes the name boundary. Guessing new words here can
+    # merge a verb and adjective (“带新” in “带新的道具”) into a modifier.
+    word, tag = next(cut(tail, HMM=False))
     # “带木桌” requests an action. “带领的队伍” identifies a group.
     modifier = tail[len(word):].startswith("的")
     if (tag == "v" and not modifier) or (tag == "a" and modifier):
@@ -202,9 +206,34 @@ def contradicts_knowledge(quote, character, method):
     return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
 
 
+def _other_recipient(text, actor, names, start, end):
+    """Check the original address, independent of how the reader abbreviated the channel."""
+    try:
+        outside, _ = masked_quotes(text)
+    except ValueError:
+        return False
+    match = notice_recipient(outside)
+    if not match or not (recipient := individual_recipient(name_key(match[1]), names)):
+        return False
+    # The actor may have witnessed the dispatch or received a separate report.
+    if actor in name_key(outside).replace(recipient, "") or re.search("[我你]", outside):
+        return False
+    right = match.end()
+    if name_key(match[1]) == recipient:
+        # “通知白鹭，道具换成木桌。” includes the message in the following clause.
+        body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:])
+        if body:
+            right += body.end()
+    return start < right and end > match.start()
+
+
 def check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
-    if not character or name_key(character) not in name_key(text):
+    if not character:
+        return
+    if longer and offset is not None and _other_recipient(text, name_key(character), longer, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
+    if name_key(character) not in name_key(text):
         return
     # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
     anchored = offset is not None

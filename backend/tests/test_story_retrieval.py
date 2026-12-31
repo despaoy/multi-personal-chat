@@ -2687,6 +2687,28 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
         assert calls == [False, True]
 
 
+@pytest.mark.parametrize("scope,record", [
+    ("含来源", ["转述", "成立", [1, 1], "木桌", "青竹", "短信"]),
+    ("仅结果", ["转述", "成立", 1, "木桌"]),
+    ("仅结果", ["目睹", "成立", 1, "木桌"]),
+    ("沿革", [1, "木桌"]),
+])
+def test_other_recipient_does_not_depend_on_the_model_repeating_the_channel(scope, record):
+    from services.character_chat_selection import _selected
+
+    def select(line):
+        source = (0, "user", line)
+        return _selected([scope, record], [dict(role="user", quote=line)], "夜子",
+                         sources=[source], other_names={source: {"白鹭"}})
+
+    for text in ("昨晚青竹通过手机短信通知白鹭带木桌。", "青竹通过手机短信通知白鹭，道具是木桌。",
+                 "昨晚青竹通过手机短信通知白鹭：“你带木桌。”"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(text)
+    assert select("夜子亲眼看到青竹通过手机短信通知白鹭带木桌。")
+    assert select("我亲眼看到青竹通过手机短信通知白鹭带木桌。")
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_other_recipient_uses_the_source_card_and_exact_sentence(story_session, enabled):
     from services.character_chat import _historical_identity
@@ -2697,7 +2719,7 @@ def test_other_recipient_uses_the_source_card_and_exact_sentence(story_session, 
     config = session["state"]["creative"]
     card = dict(id="other", kind="character", title="白鹭", content="旧卡正文", enabled=enabled, locked=False)
     session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
-    lines = ["青竹打电话通知白鹭带木桌。", "青竹打电话通知白鹭村全体居民带木桌。",
+    lines = ["青竹打电话通知白鹭带新的木桌。", "青竹打电话通知白鹭村全体居民带木桌。",
              "青竹打电话通知白鹭和夜子带木桌。", "青竹打电话通知白鹭带领的全体队员带木桌。"]
     repo.commit_turn(session, "notice", "".join(lines), "嗯。", "test")
     repo.update_creative("1", sid, repo.current_revision("1", sid), config)
