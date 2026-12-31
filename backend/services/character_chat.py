@@ -18,8 +18,8 @@ from character.memory_clock import DEFAULT_MEMORY_TIMEZONE, observation_clock, p
 from character.memory_extractor import memory_write_allowed, memory_write_restriction
 from character.models import CompiledCharacterContext
 from character.story import (
-    cast_titles,
     has_actor_card,
+    historical_titles,
     individual_recipient,
     inherited_recipient,
     name_key,
@@ -302,9 +302,7 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
     settings = session["character"]["settings"]
     name = name_key(settings["name"])
     history = session["baseline"]["history"]
-    local = {}
-    if cache is None:
-        cache = {}
+    local = []
     origins = {}
     recipients = {}
     namesakes = []
@@ -338,15 +336,11 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
                 continue
             turn = turns[position - len(history)]
             key = (turn["id"], role)
-            if key not in cache:
-                local[turn["id"]] = turn
+            local.append((turn, role))
             origins.setdefault(key, []).append(index)
-    if local and start_states:
-        for key, state in start_states(session, local.values()).items():
-            cards = state.get("creative", {}).get("settings", ())
-            cache[key] = cast_titles(cards)
+    titles = historical_titles(session, local, start_states, cache)
     for key, indices in origins.items():
-        names = cache.get(key, set())
+        names = titles.get(key, set())
         others = {t for t in names if t != name and (t.startswith(name) or t.endswith(name))}
         for index in indices:
             source = sources[index - 1]
@@ -409,7 +403,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     adjustment_positions = {i for i, t in enumerate(inherited) if t.get("session_id") == branch}
     # Historical card names stay local to this request, never in either model's evidence.
     other_names = {}
-    identity_for = partial(_historical_identity, session, turns, story_start_states, cache={},
+    title_cache = {}
+    identity_for = partial(_historical_identity, session, turns, story_start_states, cache=title_cache,
                            other_names=other_names) if review_role else None
     if review_role:
         review_parts = _branch_openings(session, turns, session["hypothesis"], {})
@@ -819,7 +814,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                      opening_texts=tuple(text for text, _ in review.values()),
                                      identity_for=identity_for, restriction=restriction,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision,
-                                                           session=session, start_states=story_start_states))
+                                                           session=session, start_states=story_start_states,
+                                                           title_cache=title_cache))
             if mixed_scene:
                 return facts, scene_hits(path, review_dates, character), review
             if not story_vectors:

@@ -17,10 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from character.story import (
-    cast_titles,
     contradicts_knowledge,
     find_excerpt,
     has_actor_card,
+    historical_titles,
     inherited_recipient,
     name_key,
     notice_recipient,
@@ -247,7 +247,7 @@ def _verified_knowledge(summaries, turns, revision):
                     yield marker, turn, quote, segment
 
 
-def _visible_knowledge(summaries, turns, revision, session, start_states):
+def _visible_knowledge(summaries, turns, revision, session, start_states, title_cache=None):
     """Drop contradictory actor clues only when the identity at writing is unambiguous."""
     name = (session or {}).get("character", {}).get("settings", {}).get("name")
     actor = name_key(name) if name else ""
@@ -275,16 +275,12 @@ def _visible_knowledge(summaries, turns, revision, session, start_states):
             yield item
     if not pending:
         return
-    # Revisions can change the card roster independently for input and reply.
-    local = list({turn["id"]: turn for (_, turn, *_), _ in pending}.values())
-    starts = {}
-    for i in range(0, len(local), 100):
-        starts.update(start_states(session, local[i:i + 100]))
+    local = ((turn, marker["role"]) for (marker, turn, *_), _ in pending)
+    starts = historical_titles(session, local, start_states, title_cache)
     for item, denial in pending:
         marker, turn, quote, _ = item
-        state = starts.get((turn["id"], marker["role"]))
-        if state is not None:
-            titles = cast_titles(state["creative"]["settings"])
+        titles = starts.get((turn["id"], marker["role"]))
+        if titles is not None:
             if denial and actor not in titles:
                 continue
             if titles and other_recipient(quote, actor, titles):
@@ -292,12 +288,12 @@ def _visible_knowledge(summaries, turns, revision, session, start_states):
         yield item
 
 
-def knowledge_hints(summaries, path, character_id, revision, *, session=None, start_states=None):
+def knowledge_hints(summaries, path, character_id, revision, *, session=None, start_states=None, title_cache=None):
     if not character_id or not any(s.get("knowledge") for s in summaries):
         return set()
     turns = {turn["id"]: turn for turn, *_ in path}
     return {(turn["position"], marker["role"], quote)
-            for marker, turn, quote, _ in _visible_knowledge(summaries, turns, revision, session, start_states)
+            for marker, turn, quote, _ in _visible_knowledge(summaries, turns, revision, session, start_states, title_cache)
             if marker.get("character_id") == character_id}
 
 

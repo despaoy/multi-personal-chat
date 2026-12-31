@@ -1777,6 +1777,38 @@ async def test_removed_namesake_only_disambiguates_eligible_lines(story_session,
 
 
 @pytest.mark.asyncio
+async def test_summary_and_shortlist_share_card_titles_only_within_one_request(story_session):
+    from db.character_chat_history import fingerprint
+
+    repo, session = story_session
+    line = "青竹通知白鹭带木桌。"
+    turn = repo.commit_turn(session, "one", line, "嗯。", "test")
+    session, turns = repo.snapshot("1", session["id"], include_active_states=False)
+    session["state"]["summaries"] = [dict(
+        source_session_id=session["id"], summary="布置场地。",
+        sources=[dict(turn_id=turn["id"], fingerprint=fingerprint(turn))],
+        knowledge=[dict(turn_id=turn["id"], role="user", start=0, end=len(line),
+                        character_id=session["character_id"], method="转述")],
+    )]
+    reads = []
+
+    def read(current, batch):
+        reads.extend(item["id"] for item in batch)
+        return repo.story_start_states(current, batch)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "不清楚。"
+        assert line in str(messages)
+        return '["不明"]'
+
+    for count in (1, 2):
+        request = prepare_request(session, turns, "夜子，青竹让带什么？", complete_path=True, story_start_states=read)
+        await generate_character_response(request, generate)
+        assert reads == [turn["id"]] * count
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fork", [False, True])
 @pytest.mark.parametrize("enabled_at", [0, -1, 8], ids=["first", "last", "middle"])
 @pytest.mark.parametrize("count,question", [

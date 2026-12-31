@@ -103,6 +103,19 @@ def cast_titles(cards):
     return {name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character"}
 
 
+def historical_titles(session, sources, start_states, cache=None):
+    """Share only titles within a request. Revisions can give input and reply different casts."""
+    titles = {} if cache is None else cache
+    if not start_states:
+        return titles
+    missing = {turn["id"]: turn for turn, role in sources if (turn["id"], role) not in titles}
+    turns = list(missing.values())
+    for i in range(0, len(turns), 100):
+        for key, state in start_states(session, turns[i:i + 100]).items():
+            titles[key] = cast_titles(state.get("creative", {}).get("settings", ()))
+    return titles
+
+
 def individual_recipient(header, titles):
     """Match a card followed by a message, not a team or a list of recipients."""
     title = max((t for t in titles if t and header.startswith(t)), key=len, default="")
