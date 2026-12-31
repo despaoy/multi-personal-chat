@@ -17,6 +17,7 @@ from character.story import (
     missed_notice,
     missed_receipt,
     name_key,
+    notice_headers,
     receipt_clause,
     unique_excerpt_offset,
 )
@@ -68,8 +69,9 @@ _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
 普通格式：亲身见闻与转述并存、多次转述或问施事、传话人、途径时用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。传话人填直接告诉本人的人，转述中明确提到的上游说法随事实逐字保留。用真实来源纠正问句中的猜测，不另列否定。状态只指事实本身，选“成立”或“否定”。未知在原位填 ["不明"]，易混时用 ["不明",问句片段]，片段从问题中逐字摘取，最多24字，不写序号。比较题不另列结论。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
-别人告知用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。第一编号逐字包含答案，第二编号逐字包含传话人和方式。同句才重复编号，且同句未写方式时省略最后一项，不把“说”或“告诉”推断为“当面”。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。逐项更新，保留未改的值，对应不明填不明。
-例：1「小安看见路牌指向东门」2「店员用电话告诉小安，店主说改到北门」。问路牌指哪、谁通知改去哪，返回 ["含来源",["目睹","成立",1,"路牌指向东门"],["转述","成立",[2,2],"店主说改到北门","店员","电话"]]。
+同一句转述用 ["转述",状态,[编号,编号],答案原文,传话人]。传话人只填直接告诉本人的人。引语里的来源与联络经过属于答案原文，从说明来历的原话开始摘，不填入传递方式。只有句中明写了传播途径时，才在末尾追加途径原文。
+跨句转述用 ["转述",状态,[内容编号,送达编号],答案原文,传话人,传递方式]，第一句逐字包含答案，第二句逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。
+例：1「小安看见路牌指向东门」2「店员对小安说：我听店主说改到北门」。问路牌指哪、谁通知改去哪，返回 ["含来源",["目睹","成立",1,"路牌指向东门"],["转述","成立",[2,2],"我听店主说改到北门","店员"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。"""
 
@@ -850,15 +852,21 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
 
 def _bind_speaker(item, source, offset, method, character):
     """Preserve a trimmed first-person heading using only identities already visible to the writer."""
-    if not item["quote"].startswith("我"):
-        return
     heading, body = report_heading(source)
-    if not heading or offset != len(source) - len(body):
+    if not heading:
         return
     sender = item.get("传话人")
+    # A speaker can describe a separate call inside their own statement.
+    # Only the address establishes who spoke to the actor and how.
+    address = re.fullmatch(rf"(\w+)[对跟向]{re.escape(character)}说", heading)
+    if (sender and address and not report_heading(body)[0] and not notice_headers(body)
+            and (sender not in address[1] or item.get("传递方式", "") not in heading)):
+        raise ValueError("Relay attribution outside direct address")
+    if not item["quote"].startswith("我") or offset != len(source) - len(body):
+        return
     if heading == character and method in ("亲历", "目睹"):
         item["说话人"] = character
-    elif sender and heading in (sender, f"{sender}对{character}说"):
+    elif sender and (heading == sender or (address and address[1] == sender)):
         item["说话人"] = sender
 
 

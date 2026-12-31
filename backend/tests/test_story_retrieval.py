@@ -3012,6 +3012,24 @@ def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():
         assert "说话人" not in _selected(["含来源", facts[0]], rows, "青竹")[0]
 
 
+@pytest.mark.parametrize("verb", ["对", "跟", "向"])
+def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
+    from services.character_chat_selection import _selected
+
+    statement = "我打电话问过老师了，下午两点集合"
+    rows = [dict(role="user", quote=f"青竹{verb}小满说：{statement}。")]
+
+    def select(text, *attribution):
+        return _selected(["含来源", ["转述", "成立", [1, 1], text, *attribution]], rows, "小满")
+
+    item, = select(statement, "青竹")
+    assert item["说话人"] == item["传话人"] == "青竹" and "传递方式" not in item
+    assert select("两点", "青竹", f"{verb}小满说")[0]["quote"] == "两点"
+    for relay in (["老师"], ["青竹", "电话"]):
+        with pytest.raises(ValueError, match="outside direct address"):
+            select("两点", *relay)
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 
