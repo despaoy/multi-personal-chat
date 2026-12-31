@@ -16,6 +16,7 @@ from services.character_chat_recall import (
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     attributed_speech,
+    report_clauses,
     report_key,
     requested_day_leaders,
     requests_original_words,
@@ -661,8 +662,9 @@ def _received_candidates(candidates, parts, decisions):
     reports = {(candidates[i - 1].get("阶段"), halves) for i, halves in parts.items()}
     visible = [{**item, "quote": ""} if item["role"] == "user" and (item.get("阶段"), report_key(item["quote"])) in reports
                else item for item in candidates]
-    for (source, (front, back)), decision in zip(parts.items(), decisions, strict=True):
+    for source, decision in zip(parts, decisions, strict=True):
         item = candidates[source - 1]
+        front, back = report_clauses(item["quote"])
         allowed = {"前": front, "后": back, "全": item["quote"], "无": ""}
         if not isinstance(decision, str) or decision not in allowed:
             raise ValueError("Invalid report reception")

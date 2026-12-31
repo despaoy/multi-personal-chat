@@ -434,6 +434,28 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
         select(["前", "无"], "沿革", [1, "三号栈桥"])
 
 
+@pytest.mark.parametrize("ending", ["", "！", "!", "."])
+def test_repeated_report_punctuation_does_not_change_what_was_heard(ending):
+    from services.character_chat_selection import _selected
+
+    text = "广播通知：余票1,200张，请到三号栈桥"
+    pool = [dict(role="user", quote=text + "。"),
+            {"role": "assistant", "quote": "只听清了前半句。", "同轮输入": [1]},
+            dict(role="user", quote=text + "。"),
+            {"role": "assistant", "quote": "这次听清了后半句。", "同轮输入": [3]},
+            dict(role="user", quote=text + ending)]
+
+    def select(heard, fact):
+        return _selected({"接收": ["前", heard], "依据": ["仅结果", fact]}, pool, "夜子")
+
+    with pytest.raises(ValueError):
+        select("无", ["转述", "成立", 5, "三号栈桥"])
+    pool[2]["quote"] = text + ending
+    report, = select("后", ["转述", "成立", [3, 3], text + ending, "广播", "广播"])
+    assert report["quote"] == "请到三号栈桥" + ending
+    assert "1,200" not in str(report)
+
+
 @pytest.mark.parametrize("scope", ["沿革", "仅结果", "含来源"])
 def test_unknown_question_can_only_quote_the_question(scope):
     from services.character_chat_selection import _selected

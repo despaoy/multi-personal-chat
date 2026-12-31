@@ -384,12 +384,17 @@ def story_question_text(question, *, perspective, mixed_scene=False):
     return outside
 
 
-def report_key(quote):
-    """Compare two-part notices by their clauses, keeping numeric commas intact."""
+def report_clauses(quote):
+    """Split a two-part notice without altering numbers or sentence endings."""
     halves = re.split(r"[，；;]|(?<!\d),|,(?!\d)", quote)
     if len(halves) == 2 and all(part.strip() for part in halves):
         return tuple(part.strip() for part in halves)
-    return quote
+    return None
+
+
+def report_key(quote):
+    """Group equivalent notices without using normalized text as evidence."""
+    return report_clauses(quote.rstrip("。！!.")) or quote
 
 
 def grams(text):
