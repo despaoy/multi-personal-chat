@@ -59,6 +59,11 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
     ("白鹭是夜子的姐姐。青竹打电话通知白鹭七点开船。", False),
     ("夜子离场后，青竹打电话通知白鹭七点开船。", False),
     ("夜子看见北门，夜子离开后，青竹打电话通知白鹭七点开船。", False),
+    ("青竹对白鹭说：我问过站长了，七点开船。", False),
+    ("青竹跟白鹭说：“我问过站长了，七点开船。”", False),
+    ("青竹向白鹭说：七点开船。", False),
+    ("青竹对白鹭和夜子说：七点开船。", True),
+    ("夜子亲耳听到青竹对白鹭说：七点开船。", True),
     ("夜子看见北门，夜子离开后，青竹打电话通知白鹭和夜子七点开船。", True),
     ("夜子看见北门，夜子离开后，青竹打电话通知白鹭七点开船，夜子后来收到同一通知。", True),
     ("夜子离场后，青竹打电话通知白鹭和夜子七点开船。", True),
@@ -116,6 +121,8 @@ async def test_first_question_checks_the_recipient_in_a_character_card(tmp_path,
     "青竹打电话通知白鹭带木桌，夜子亲眼看到门口有蓝伞。",
     "青竹打电话通知白鹭，带木桌，夜子亲眼看到门口有蓝伞。",
     "夜子看见蓝伞，夜子离场之后，青竹打电话通知白鹭带木桌。",
+    "青竹对白鹭说：我问过老师了，带木桌，夜子亲眼看到门口有蓝伞。",
+    "青竹跟白鹭说：我问过老师了，带木桌，随后青竹通知夜子带蓝伞。",
 ])
 def test_separate_notices_in_one_sentence_only_disclose_the_actors_message(source, line):
     if source == "history":

@@ -90,11 +90,16 @@ def unique_excerpt_offset(text, span):
 _NOTIFY = r"(?:通知|告诉|告知|转告)了?"
 ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
 _RECIPIENT = re.compile(_NOTIFY + r"[^\S\n]*([^，,。；;：:！？!?\n]+)")
+_SPOKEN_TO = re.compile(r"[对跟向][^\S\n]*([\w·]+?)说(?=[：:])")
 
 
 def notice_headers(text):
     """Resolve independently addressed clauses, leaving nested instructions ambiguous."""
-    return [m for m in _RECIPIENT.finditer(text) if not re.search(_NOTIFY, m[1])]
+    headers = [m for m in _RECIPIENT.finditer(text) if not re.search(_NOTIFY, m[1])]
+    if "说：" in text or "说:" in text:
+        headers.extend(_SPOKEN_TO.finditer(text))
+        headers.sort(key=lambda match: match.start())
+    return headers
 
 
 def cast_titles(cards):
@@ -293,7 +298,13 @@ def _private_notice(outside, left, stop, match, actor, names, start, end):
     if not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     right = match.end()
-    if name_key(match[1]) == recipient:
+    quoted = outside.startswith(("：", ":"), right)
+    if quoted:
+        # First-person speech belongs to the sender. Its commas do not
+        # terminate the message, but a new action by the actor can.
+        next_actor = re.search(rf"[，,；;]\s*{re.escape(actor)}", outside[right:stop])
+        right = right + next_actor.start() if next_actor else stop
+    elif name_key(match[1]) == recipient:
         # “通知白鹭，道具换成木桌。” includes the message in the following clause.
         body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:stop])
         if body:
@@ -303,7 +314,7 @@ def _private_notice(outside, left, stop, match, actor, names, start, end):
     subject = re.escape(actor)
     # A departure closes the previous observation even midway through a sentence.
     departure = rf"(?:^|[，,；;])\s*{subject}(?:走|离开|离场)(?:之)?后[，,]"
-    context = re.split(departure, name_key(outside[left:right]))[-1]
+    context = re.split(departure, name_key(outside[left:match.end() if quoted else right]))[-1]
     if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     # A trailing acknowledgement can describe hearing the dispatch itself.
