@@ -632,6 +632,44 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
     return addressed
 
 
+def _missed_words(visible, character):
+    """Locate words the responding character explicitly says they missed."""
+    subject = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(name_key(character))}"
+    denial = rf"(?:{subject}|^我)(?:没(?:有)?|未)听(?:见|到|清楚?)"
+    if not re.search(denial, name_key(visible)):
+        return
+    masked, quotes = masked_quotes(visible)
+    # Masking preserves offsets and lets a denial cover a list of quoted words
+    # without carrying it across a new clause or a change of speaker.
+    for start, end, words in quotes:
+        if not re.search(denial + r"[\s、和及与]*$", name_key(masked[:start])):
+            continue
+        words = words.strip().rstrip(REPORT_ENDINGS)
+        if words:
+            yield start + 1, end - 1, words
+
+
+def _missed_ranges(candidates, source, visible, character):
+    item = candidates[source - 1]
+    if item.get("role") == "assistant" and item.get("同轮输入"):
+        for start, end, words in _missed_words(visible, character):
+            if any(find_excerpt(candidates[i - 1]["quote"], words) >= 0 for i in item["同轮输入"]):
+                yield start, end
+    elif item.get("role") == "user":
+        headers = notice_headers(visible)
+        if len(headers) != 1 or not name_key(headers[0][1]).startswith(name_key(character)):
+            return
+        # Check the notice too. Selecting its ID must not bypass the reply's denial.
+        for reply in candidates:
+            if reply.get("同轮输入") != [source] or reply.get("阶段") != item.get("阶段"):
+                continue
+            for _, _, words in _missed_words(reply["quote"], character):
+                start = unique_excerpt_offset(visible, words)
+                # Do not apply the denial to a separate observation after this clause.
+                if headers[0].start(1) <= start and start + len(words) <= headers[0].end(1):
+                    yield start, start + len(words)
+
+
 def _disclosure_context(candidates, original, source, character, *spans):
     """Validate excerpts against both sides of a partially received report."""
     item = candidates[source - 1]
@@ -641,32 +679,11 @@ def _disclosure_context(candidates, original, source, character, *spans):
     if original and visible and original[source - 1]["quote"] != visible:
         full = original[source - 1]["quote"].lstrip()
         if full.startswith(visible):
-            return full
-    # A reaction may quote the very words the listener missed. Only reject
-    # overlapping excerpts of the denied quote, not a later observation.
-    inputs = item.get("同轮输入", ())
-    if not inputs:
-        return visible
-    subject = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(name_key(character))}"
-    if item["role"] == "assistant":
-        subject = rf"(?:{subject}|^我)"
-    denial = subject + r"(?:没(?:有)?|未)听(?:见|到|清楚?)"
-    if not re.search(denial, name_key(visible)):
-        return visible
-    masked, quotes = masked_quotes(visible)
-    # Masking preserves offsets and lets a denial cover a list of quoted words
-    # without carrying it across a new clause or a change of speaker.
-    for start, end, words in quotes:
-        if not re.search(denial + r"[\s、和及与]*$", name_key(masked[:start])):
-            continue
-        words = words.strip().rstrip(REPORT_ENDINGS)
-        # A single notice has no separate reception mask. Its denial is still
-        # not evidence that the speaker heard the quoted words.
-        if not words or not any(find_excerpt((original or candidates)[i - 1]["quote"], words) >= 0 for i in inputs):
-            continue
+            visible = full
+    for start, end in _missed_ranges(original or candidates, source, visible, character):
         for span in spans:
             offset = find_excerpt(visible, span)
-            if 0 <= offset < end - 1 and offset + len(span) > start + 1:
+            if 0 <= offset < end and offset + len(span) > start:
                 raise ValueError("Evidence explicitly withheld from character")
     return visible
 

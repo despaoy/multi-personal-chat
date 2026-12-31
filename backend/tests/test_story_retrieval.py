@@ -1269,6 +1269,27 @@ def test_missed_report_cannot_be_quoted_from_its_denial(evidence, denial):
     assert select(evidence)[0]["quote"] == "三号栈桥"
 
 
+@pytest.mark.parametrize("evidence", [
+    ["沿革", [1, "三楼"]],
+    ["仅结果", ["转述", "成立", [1, 1], "三楼", "老师"]],
+    ["含来源", ["目睹", "成立", 1, "图书馆三楼"]],
+])
+def test_notice_cannot_supply_the_words_denied_by_its_listener(evidence):
+    from services.character_chat_selection import _selected
+
+    notice = dict(role="user", quote="老师通知小安明天在图书馆三楼集合。")
+    reply = {"role": "assistant", "quote": "我没听清‘三楼’，后来亲眼看见‘四楼’。", "同轮输入": [1]}
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(evidence, [notice, reply], "小安")
+    timeline = ["沿革", [1, "明天"], [2, "四楼"]]
+    assert [item["quote"] for item in _selected(timeline, [notice, reply], "小安")] == ["明天", "四楼"]
+    observation = dict(role="user", quote="老师通知小安明天集合，小安亲眼看到图书馆三楼的标牌。")
+    assert _selected(["沿革", [1, "三楼"]], [observation, reply], "小安")
+    for counter in ({"quote": "小安没听清‘明天’。"}, {"quote": "青竹说：“我没听清‘三楼’。”"},
+                    {"同轮输入": [1, 2]}, {"阶段": "另一阶段"}):
+        assert _selected(evidence, [notice, {**reply, **counter}], "小安")
+
+
 @pytest.mark.parametrize("ending", ["", "！", "!", "."])
 @pytest.mark.parametrize("separator", ["：", ":", " ： ", ":　"])
 def test_repeated_report_punctuation_does_not_change_what_was_heard(ending, separator):
