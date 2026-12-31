@@ -2930,6 +2930,25 @@ async def test_adjacent_denial_only_qualifies_the_preceding_fact(denial, blocked
         assert (await select("黄旗"))[0]["quote"] == "黄旗"
 
 
+@pytest.mark.parametrize("separator,blocked", [
+    ("！", True), ("；", True), (".", True), ("。 \r\n", True), ("\n", True),
+    ("？\n", False), ("。\n\n", False),
+])
+def test_denial_boundary_preserves_later_evidence_offsets(separator, blocked):
+    from character.story import check_disclosure, disclosure_context
+
+    line = "裁判改成黄旗" + separator.rstrip()
+    text = "裁判改成黄旗" + separator + "这件事没告诉夜子\n夜子后来看到绿旗。"
+    context = disclosure_context(text, 0, len(line), "夜子")
+    for source in (context, text):
+        if blocked:
+            with pytest.raises(ValueError, match="withheld"):
+                check_disclosure(source, "黄旗", "夜子", source.index("黄旗"))
+        else:
+            check_disclosure(source, "黄旗", "夜子", source.index("黄旗"))
+    check_disclosure(text, "绿旗", "夜子", text.index("绿旗"))
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 

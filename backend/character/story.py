@@ -192,7 +192,16 @@ def _denial_suffix(character):
     """Match only an explicit reference back to the immediately preceding assertion."""
     actor = re.escape(name_key(character))
     denial = rf"(?:这件事(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}|{actor}对此(?:并|还|仍)?不知情)"
-    return re.compile(rf"。([^\S\n]*{denial}[^\S\n]*)(?=[。，,；;！!]|\Z)", re.I)
+    # A single line break may wrap the next clause. Never join paragraphs or questions.
+    boundary = r"(?:[。！!.；;][ \t]*(?:\r?\n)?|(?<![？?\r\n])\r?\n)[ \t]*"
+    return re.compile(rf"({boundary})({denial})(?=[ \t]*(?:[。，,；;！!.\r\n]|\Z))", re.I)
+
+
+def _link_denials(text, character):
+    """Use clause checks for linked sentences without moving any source offsets."""
+    if "这件事" in text or "对此" in text:
+        return _denial_suffix(character).sub(lambda m: "，".ljust(len(m[1])) + m[2], text)
+    return text
 
 
 def _explicitly_unknown(text, actor, start, end, *, whole=False):
@@ -238,18 +247,19 @@ def contradicts_knowledge(quote, character, method, titles=()):
         return True
     if text.count(name) != 1:
         return False
+    text = _link_denials(text, name)
     actor = re.escape(name)
     if _explicitly_unknown(text, actor, 0, len(text), whole=True):
         return True
     if method != "转述":
         return False
-    return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
+    return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:这件事)?(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
 
 
 def contains_knowledge_denial(text, actor, titles=()):
     """Check the same complete sentences as summary clues, including undelivered reports."""
     return bool(actor and actor in name_key(text)) and any(
-        contradicts_knowledge(receipt_context(text, start, end, actor), actor, "转述", titles)
+        contradicts_knowledge(disclosure_context(text, start, end, actor), actor, "转述", titles)
         for start, end in quote_spans(text, dialogue=True)
     )
 
@@ -322,21 +332,18 @@ def missed_receipt(clause, character, channel):
     ))
 
 
-def receipt_context(text, start, end, character):
-    """A failed receipt is local validation context, never part of the saved quotation."""
+def disclosure_context(text, start, end, character):
+    """Local validation can see a linked denial, never extend the saved quotation."""
+    if end > start and ("这件事" in text or "对此" in text):
+        boundary = end - 1 if text[end - 1] in "。！!.；;" else end
+        if match := _denial_suffix(character).match(text, boundary):
+            return text[start:match.end()].strip()
     line = text[start:end].strip()
     if "电话" in line or "短信" in line:
         following = receipt_clause(text[end:])
         if following and any(missed_receipt(following, character, channel) for channel in ("电话", "短信")):
             return line + "\n" + following
     return line
-
-
-def disclosure_context(text, start, end, character):
-    """Only extend local validation to a clause explicitly referring back to this line."""
-    if end > start and text[end - 1] == "。" and (match := _denial_suffix(character).match(text, end - 1)):
-        return text[start:match.end()].strip()
-    return receipt_context(text, start, end, character)
 
 
 def addressed_messages(text, character, longer, *, whole=False):
@@ -390,9 +397,7 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
                 raise ValueError("Evidence explicitly withheld from character")
     if name_key(character) not in name_key(text):
         return
-    if "这件事" in text or "对此" in text:
-        # Reuse the same clause checks without changing the offsets of any evidence.
-        text = _denial_suffix(character).sub(r"，\1", text)
+    text = _link_denials(text, character)
     # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
     anchored = offset is not None
     if not anchored:

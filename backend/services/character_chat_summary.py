@@ -18,6 +18,7 @@ from character.memory_extractor import memory_evidence_allowed, memory_write_all
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from character.story import (
     contradicts_knowledge,
+    disclosure_context,
     find_excerpt,
     has_actor_card,
     historical_titles,
@@ -26,7 +27,6 @@ from character.story import (
     notice_headers,
     other_recipient,
     plot_line,
-    receipt_context,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines
@@ -266,7 +266,7 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
             yield item
             continue
         field = "message" if marker["role"] == "user" else "reply"
-        context = receipt_context(turn[field], marker["start"], marker["end"], name)
+        context = disclosure_context(turn[field], marker["start"], marker["end"], name)
         # The actor's name can be part of another recipient's title.
         notice = marker["method"] == "转述" and notice_headers(quote)
         if not notice and not contradicts_knowledge(context, name, marker["method"]):
