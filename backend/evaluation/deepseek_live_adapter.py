@@ -63,11 +63,12 @@ class DeepSeekEvaluationClient:
         finally:
             call['seconds'] = time.monotonic() - start
 
-    async def generate(self, **kwargs):
+    async def generate(self, *, purpose='answer', **kwargs):
         if kwargs.get('lora_name'):
             raise ValueError('No LoRA allowed in cloud evaluation')
-        return await self.complete(kwargs['messages'], purpose='answer',
-            **{k: kwargs[k] for k in ('max_tokens', 'temperature', 'top_p', 'frequency_penalty')})
+        return await self.complete(kwargs['messages'], purpose=purpose,
+            max_tokens=kwargs['max_tokens'], temperature=kwargs['temperature'],
+            **{k: kwargs[k] for k in ('top_p', 'frequency_penalty') if k in kwargs})
 
     async def close(self):
         await self._client.aclose()
