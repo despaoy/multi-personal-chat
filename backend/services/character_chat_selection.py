@@ -256,7 +256,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
     if persona and not identity:
         background = (*background, dict(kind="角色设定", content=persona))
     # First questions can be answered from an opening or a verified character reference alone.
-    if not candidates and not (openings or references or (character and not mixed_scene and background)):
+    if not candidates and not (openings or references or (character and background)):
         return None
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,

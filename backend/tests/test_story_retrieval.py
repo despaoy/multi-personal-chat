@@ -2563,7 +2563,8 @@ async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("profile", [True, False])
-async def test_first_fact_question_requires_a_citable_source(story_session, profile):
+@pytest.mark.parametrize("question", ["夜子，你看到了什么旗子？", "夜子，你在哪里？你看到了什么旗子？"])
+async def test_first_fact_question_requires_a_citable_source(story_session, profile, question):
     _, session = story_session
     settings = session["character"]["settings"]
     settings["persona"] = "夜子亲眼看到蓝旗。馆长私下换成黄旗。" if profile else ""
@@ -2581,7 +2582,7 @@ async def test_first_fact_question_requires_a_citable_source(story_session, prof
         assert not body["candidates"] and "黄旗" in body["references"][0]["content"]
         return '["仅结果",["资料",1,"蓝旗"]]'
 
-    request = prepare_request(session, [], "夜子，你看到了什么旗子？", complete_path=True)
+    request = prepare_request(session, [], question, complete_path=True)
     result = await generate_character_response(request, generate)
     assert calls == ([False, True] if profile else [True])
     if not profile:

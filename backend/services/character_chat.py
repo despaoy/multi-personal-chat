@@ -699,8 +699,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if any(source["turn_id"] in non_restorable for source in segment["sources"])}
 
     # Mixed fact reviews cannot resume narration. Budget the full profile only in the reader.
-    scoped_scene = mixed_scene and bool(dialogue_turns or opening or parent_opening or review_notes)
-    if scoped_scene:
+    if mixed_scene:
         persona = reviewed_persona
     else:
         persona = profile + "".join(f"\n{note['kind']}：{note['content']}" for note in background) + persona
@@ -828,7 +827,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if choose_story:
                 hits, scenes, review = await asyncio.to_thread(review_candidates, primary, folded)
                 # An opt-out that emptied the pool must not trigger a background-only review.
-                if character and not mixed_scene and not hits and (recall_start or sensitive):
+                if (character and not hits and (recall_start or sensitive)
+                        and not (mixed_scene and (scenes or review or review_notes))):
                     return StoryView([{"知情范围": "不明", "事实状态": "未知"}], reference_context([], reviewed=True))
                 # Only raw openings can be cited. Manual relationship text belongs to references.
                 parts = [voice + (f"【剧情阶段{i}】" if numbered else "") + text
@@ -853,8 +853,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             persona=settings["persona"] if character else None, adjustment=adjustment,
                                             adjustment_positions=adjustment_positions)
                 # An empty pool after filtering must not invite the writer to invent a scene.
-                if (character and quotes is None and (not mixed_scene or recall_start or sensitive)
-                        or scoped_scene and not quotes):
+                if character and (quotes is None or (mixed_scene and not quotes)):
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full and not character else quotes
@@ -874,7 +873,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         review_before_budget=review_role and not mixed_scene,
         branch_openings=() if mixed_scene or non_restorable or edits or (openings and not openings[0][0]) else openings,
         character_context=CompiledCharacterContext(profile_context=persona, dynamic_context="", reference_context=""),
-        creator_examples=examples, creator_reference="" if scoped_scene else settings["reference_text"],
+        creator_examples=examples, creator_reference="" if mixed_scene else settings["reference_text"],
         focus_long_dialogue=not inherited and not excluded and not session.get("source_corpus_id"),
         dialogue_focus=tuple(
             (plot_line(t, "user"), dates.get(t["id"])) for t in retained if t["id"] not in non_restorable
