@@ -258,7 +258,8 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
             yield item
             continue
         denial = contradicts_knowledge(quote, name, marker["method"])
-        notice = marker["method"] == "转述" and actor not in name_key(quote) and notice_recipient(quote)
+        # The actor's name can be part of another recipient's title.
+        notice = marker["method"] == "转述" and notice_recipient(quote)
         if not denial and not notice:
             yield item
         elif turn["session_id"] != session["id"]:

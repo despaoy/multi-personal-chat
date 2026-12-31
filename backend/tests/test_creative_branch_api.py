@@ -190,14 +190,15 @@ def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creati
     assert "knowledge_clues" not in author_story_state(current, turns)["summaries"][0]
 
 
-def test_misdirected_summary_keeps_the_cast_clue_but_not_the_actor_hint(creative_api):
+@pytest.mark.parametrize("recipient", ["白鹭", "旅人甲", "小旅人"])
+def test_misdirected_summary_keeps_the_cast_clue_but_not_the_actor_hint(creative_api, recipient):
     from db.character_chat_history import fingerprint
     from services.character_chat_summary import knowledge_hints
 
     client, repo, character = creative_api
-    card = {**WORLD, "kind": "character", "title": "白鹭", "track_knowledge": True}
+    card = {**WORLD, "kind": "character", "title": recipient, "track_knowledge": True}
     parent = repo.create("1", character["id"], "启航", creative={**CONFIG, "settings": [card]})
-    line = "青竹打电话通知白鹭带木桌。"
+    line = f"青竹打电话通知{recipient}带木桌。"
     turn = repo.commit_turn(parent, "one", line, "嗯。", "test")
     parent = repo.get("1", parent["id"])
     marker = dict(turn_id=turn["id"], method="转述", role="user", start=0, end=len(line))
