@@ -427,6 +427,26 @@ def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monk
     assert "knowledge_hint" not in str(selected)
 
 
+@pytest.mark.parametrize("boundary", ["session", "stage", "role"])
+def test_late_archive_match_cannot_displace_a_different_story_series(boundary):
+    from services.character_chat_recall import story_candidates
+
+    archive = ["码头的白板写着北岸渡船的时间。", "前一天北岸渡船的时间定在十一点。",
+               "夜子在码头看见北岸渡船的时间表仍未换。", "夜子问过北岸渡船的出发时间。"]
+    notices = [f"夜子收到了北岸渡船的时间，{i}点。" for i in range(5, 19)]
+    path = []
+    for i, line in enumerate(archive + notices):
+        earlier = i < len(archive)
+        other = earlier and boundary == "role"
+        turn = dict(id=str(i), position=i, session_id="p" if earlier and boundary == "session" else "s",
+                    plot_stage="父" if earlier and boundary == "stage" else "子",
+                    message="嗯。" if other else line, reply=line if other else "嗯。")
+        path.append((turn, True, False, i))
+    hits = story_candidates("夜子，分叉后北岸渡船的时间记录过几次？", path, len(path), len(path), {},
+                            limit=16, semantic=True, perspective=True, actor="夜子")
+    assert set(notices) <= {item["quote"] for _, item in hits}
+
+
 @pytest.mark.parametrize("vectors", [False, True])
 def test_crowded_story_keeps_each_change_and_its_shared_notice(monkeypatch, vectors):
     import numpy as np

@@ -57,15 +57,23 @@ def cover_distinct_hits(question, hits, indices, direct, protected, pairs):
 
     # Prefer a crowded group over the middle of a three-step correction.
     slots.sort(key=lambda slot: middle[window[slot]])
+
+    def available(i):
+        # A late lexical hit can reclaim repetition only on its own story path.
+        return [slot for slot in reversed(slots)
+                if not limit <= i < direct or scope(window[slot]) == scope(i)]
+
     covered = set(groups)
     for i in range(limit // 2, direct if shared else limit):
         key = signature(i)
         if not key[1] or key in covered:
             continue
         missing = [j for j in linked.get(i, (i,)) if j not in window]
-        if len(missing) <= len(slots):
-            for j in missing:
-                window[slots.pop()] = j
+        choices = available(i)
+        if len(missing) <= len(choices):
+            for j, slot in zip(missing, choices, strict=False):
+                slots.remove(slot)
+                window[slot] = j
                 covered.add(signature(j))
     if slots:
         selected = {(scope(i), hits[i][0]["position"]) for i in window if i < direct}
@@ -76,7 +84,7 @@ def cover_distinct_hits(question, hits, indices, direct, protected, pairs):
             position = hits[i][0]["position"]
             neighbors = {position - 1, position + 1}
             if all((scope(i), p) in selected for p in neighbors):
-                slot = next((s for s in reversed(slots) if hits[window[s]][0]["position"] not in neighbors), None)
+                slot = next((s for s in available(i) if hits[window[s]][0]["position"] not in neighbors), None)
                 if slot is not None:
                     window[slot] = i
                     break
