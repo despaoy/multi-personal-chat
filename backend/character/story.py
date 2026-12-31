@@ -31,7 +31,8 @@ _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
 _MEASURE = r"(?:[元块角斤米度克升]|公[斤里]|[毫厘千]米|[毫千]克|毫升)"
 _HAN_DIGITS = "零〇一二三四五六七八九两十百千万亿"
 _HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
-_NEGATIVE_PREFIX = re.compile(rf"(?:零下|负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
+# A compound verb can end immediately before a count, e.g. 背负一只行囊.
+_NEGATIVE_PREFIX = re.compile(rf"(?:零下|(?<![背身肩担辜])负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
 _ITEM_UNITS = "台只枚把架套箱辆瓶盏双袋页幅"
 _VALUE_UNIT = re.compile(rf"{_MEASURE}|[{_ITEM_UNITS}件张根份本位人个次年月日号点时分秒]")
 _RANGE_LEFT = re.compile(rf"(?:[a-zA-Zａ-ｚＡ-Ｚ℃℉%％]|[\d{_HAN_DIGITS}](?:{_VALUE_UNIT.pattern})?)\Z")
