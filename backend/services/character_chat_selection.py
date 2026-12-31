@@ -852,6 +852,22 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     return bool(re.search(received, notice))
 
 
+def _first_person_start(body, start, span):
+    if start == 0 and span.startswith("我"):
+        return True
+    try:
+        _, quotes = masked_quotes(body)
+    except ValueError:
+        return False
+    if not quotes or quotes[0][0] != 0:
+        return False
+    _, end, inner = quotes[0]
+    words = inner.lstrip()
+    # The excerpt may preserve the quote marks or start at the first word.
+    return (words.startswith("我") and start in (0, end - 1 - len(words))
+            and start + len(span) <= end and "我" in span)
+
+
 def _bind_speaker(item, source, offset, method, character):
     """Preserve a trimmed first-person heading using only identities already visible to the writer."""
     heading, body = report_heading(source)
@@ -865,7 +881,7 @@ def _bind_speaker(item, source, offset, method, character):
     if (sender and direct
             and (sender not in speaker or item.get("传递方式", "") not in heading)):
         raise ValueError("Relay attribution outside direct address")
-    if not item["quote"].startswith("我") or offset != len(source) - len(body):
+    if not _first_person_start(body, offset - (len(source) - len(body)), item["quote"]):
         return
     if heading == character and method in ("亲历", "目睹"):
         item["说话人"] = character

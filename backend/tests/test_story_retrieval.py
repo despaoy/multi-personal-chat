@@ -3221,6 +3221,31 @@ def test_direct_speech_preserves_viewpoint_without_exposing_a_hidden_sender(meth
         assert ("收到的说法" in CreativeTask.answer_boundary([item])) == (method == "转述")
 
 
+@pytest.mark.parametrize(("left", "right"), [("“", "”"), ("「", "」"), ("『", "』"), ('"', '"'), ("“ ", " ”")])
+def test_first_person_quotation_keeps_its_speaker_with_or_without_delimiters(left, right):
+    from services.character_chat_selection import _selected
+
+    words = "我把新海报贴到食堂了"
+    body = f"{left}{words}。{right}"
+    rows = [dict(role="user", quote=f"苏荷对林屿说：{body}")]
+    for span in (words, body):
+        fact = ["转述", "成立", [1, 1], span, "苏荷"]
+        named, = _selected(["含来源", fact], rows, "林屿")
+        assert named["说话人"] == "苏荷" and named["quote"] == span
+        anonymous, = _selected(["仅结果", fact], rows, "林屿")
+        assert "苏荷" not in str(anonymous) and "role" not in anonymous
+        assert "说话人" not in _selected(["含来源", fact], rows, "林屿", namesakes=[1])[0]
+
+
+@pytest.mark.parametrize("body", ["“她说：『我搬了琴。』”", "“先等等。”阿南说：“我搬了琴。”", "“你听我说，我搬了琴。”"])
+def test_only_the_direct_speech_opening_binds_first_person(body):
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote=f"苏荷对林屿说：{body}")]
+    item, = _selected(["含来源", ["目睹", "成立", 1, "我搬了琴"]], rows, "林屿")
+    assert "说话人" not in item and item["role"] == "user"
+
+
 @pytest.mark.parametrize("verb", ["对", "跟", "向", " 对 ", "跟　"])
 def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
     from services.character_chat_selection import _selected
