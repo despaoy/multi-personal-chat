@@ -1171,10 +1171,16 @@ async def test_manual_address_order_uses_the_summary_change_not_the_last_save(st
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("ancestor", [False, True])
 @pytest.mark.parametrize("premise", ["", "夜子叫玩家紫衣。"])
-async def test_parent_adjustment_precedes_child_opening_without_visible_parent_lines(story_session, premise):
+async def test_parent_adjustment_precedes_child_opening_without_visible_parent_lines(story_session, premise, ancestor):
     repo, root = story_session
-    parent = repo.create("1", root["character_id"], "起点", hypothesis=premise, creative=root["state"]["creative"])
+    if ancestor:
+        first = repo.commit_turn(root, "first", "夜子叫玩家星星。", "嗯。", "test")
+        parent = repo.create("1", root["character_id"], "中途", hypothesis=premise, source_session_id=root["id"],
+                             source_revision=root["revision"] + 1, source_turn_id=first["id"])
+    else:
+        parent = repo.create("1", root["character_id"], "起点", hypothesis=premise, creative=root["state"]["creative"])
     for i in range(2):
         pivot = repo.commit_turn(parent, str(i), "讨论大纲", "好。", "test", input_kind="discussion")
         parent = repo.get("1", parent["id"])
@@ -1187,12 +1193,15 @@ async def test_parent_adjustment_precedes_child_opening_without_visible_parent_l
         if stream:
             return "好。"
         assert "讨论大纲" not in str(messages)
+        if ancestor:
+            return '["沿革",["开场","青竹"],["资料",1,"小鹿"],[1,"星星"]]'
         return '["沿革",["开场","青竹"],["资料",1,"小鹿"],[1,"阿言"]]'
 
     session, turns = repo.snapshot("1", child["id"])
     request = prepare_request(session, turns, "夜子，我先后叫什么名字？", complete_path=True)
     evidence = _answer_evidence(await generate_character_response(request, generate))
-    assert [item["quote"] for item in evidence] == ["小鹿", "青竹", "阿言"]
+    expected = ["星星", "小鹿", "青竹"] if ancestor else ["小鹿", "青竹", "阿言"]
+    assert [item["quote"] for item in evidence] == expected
 
 
 @pytest.mark.asyncio

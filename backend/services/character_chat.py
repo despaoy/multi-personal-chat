@@ -5,6 +5,7 @@ import copy
 import json
 import os
 import time
+from bisect import bisect_right
 from contextlib import nullcontext
 from dataclasses import replace
 from functools import cache, lru_cache, partial
@@ -345,6 +346,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     premise, edits = _branch_premise_for_prompt(session, branch_edits)
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
+    review_starts = ()
     updated_at = None
     opening = parent_opening = ""
     # Reuse exact-text classifications only within this request. Access and revision checks stay separate.
@@ -359,6 +361,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
         review_parts = _branch_openings(session, turns, session["hypothesis"], {})
+        if len(review_parts) > 1 and not (recall_start or sensitive):
+            review_starts = tuple(len(inherited) + len(turns) - back for back, _ in review_parts)
         opening, parent_opening = _review_openings(session, turns, review_parts, recall_start)
         if adjustment is not None and summary_after is None and opening:
             updated_at = "父分支开场后" if parent_opening else "当前分支开场前"
@@ -560,6 +564,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         starts = {back: f"剧情阶段{i}" for i, (back, _) in enumerate(openings, 1)}
         openings = tuple((back, f"【{starts[back]}】{text}") for back, text in openings)
         persona += "\n按剧情阶段编号从小到大核对。每阶段先应用该阶段的开场改写，再按本阶段实际发生的事件更新。"
+    if starts or review_starts:
         reviewed_persona += "\n按剧情阶段编号从小到大核对已知事实。"
     stage = "剧情阶段0" if before_opening else None
     for index, turn in enumerate(retained):
@@ -576,7 +581,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         if stage:
             stages[turn["id"]] = stage
             label = f"【{stage}】" + label
-            turn = {**turn, "plot_stage": stage}
+        # A whole stage may vanish from visible dialogue when it contained only discussion.
+        evidence_stage = f"剧情阶段{bisect_right(review_starts, turn['position'])}" if review_starts else stage
+        if evidence_stage:
+            turn = {**turn, "plot_stage": evidence_stage}
         if turn["id"] in revised_turns:
             prefix += "【历史原话，用户后来已手动更新其中的记忆项，该项现以手动记录为准】"
         date_prefix = f"【对话日期 {dates[turn['id']]}】" if turn["id"] in dates else ""
@@ -622,7 +630,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_notes = ()
     identity = None
     reviewed_reference = {}
-    numbered = bool(starts) and len(openings) == len(review_parts)
+    numbered = bool(review_starts) or (bool(starts) and len(openings) == len(review_parts))
     if review_role:
         if has_actor_card(creative["settings"], settings["name"]):
             identity = settings["persona"]
@@ -741,11 +749,15 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         def review_candidates(primary, folded):
             if not character:
                 return candidates(primary, folded), (), {}
-            review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
+            current_stage = f"剧情阶段{len(review_starts)}" if review_starts else starts.get(len(turns))
+            review = {"开场": (opening, current_stage)} if opening else {}
             path = allowed_scene_path(scoped, restriction) if mixed_scene or parent_opening else ()
             if parent_opening and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
-                parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
+                if review_starts:
+                    parent_stage = f"剧情阶段{len(review_starts) - bool(opening)}"
+                else:
+                    parent_stage = starts.get(len(path)) if start < len(inherited) or not opening else None
                 review["父开场"] = (parent_opening, parent_stage)
             # Check later disclosures as well as earlier events, even when the transcript fits.
             # Scene continuity stops at sensitive turns. Ordinary facts skip only those turns.
