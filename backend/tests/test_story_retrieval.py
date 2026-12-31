@@ -2550,6 +2550,28 @@ def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, rec
             select()
 
 
+@pytest.mark.parametrize("route,channel", [
+    ("昨晚小满打电话", "电话"), ("小满发手机短信", "短信"),
+    ("昨天小满用手机打电话", "打电话"), ("刚才小满通过手机发短信", "短信"),
+])
+def test_later_delivery_allows_device_and_past_time_but_not_intent(route, channel):
+    from services.character_chat_selection import _selected
+
+    def select(header):
+        lines = ["青竹打电话通知白鹭带木桌。", header + "告诉夜子道具的安排。"]
+        pool = [dict(quote=line, role="user") for line in lines]
+        sources = [(i, "user", line) for i, line in enumerate(lines)]
+        decision = ["含来源", ["转述", "成立", [1, 2], "木桌", "小满", channel]]
+        return _selected(decision, pool, "夜子", sources=sources, other_names={sources[0]: {"白鹭"}})
+
+    assert select(route)[0]["传递方式"] == channel
+    for phrase in ("准备", "没", "请别人", "明天"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(route.replace("小满", "小满" + phrase))
+    with pytest.raises(ValueError, match="withheld"):
+        select("如果" + route)
+
+
 @pytest.mark.parametrize("reference", [1, [1, 1]])
 def test_same_line_fact_cannot_prove_a_failed_delivery(reference):
     from services.character_chat_selection import _selected

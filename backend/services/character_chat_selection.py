@@ -398,11 +398,26 @@ def _field_offset(fields, span, start=0, *, character="", longer=()):
     return first
 
 
+_DISPATCH_PREFIX = r"(?:随后|接着|然后|刚才|昨晚|昨天|前天)?"
+
+
+def _dispatch_channel(channel):
+    # A short channel excerpt can omit the device, but never an intermediary
+    # or an intention between the sender and the dispatch.
+    if not channel:
+        return ""
+    medium = r"(?:打了?|通过|用|发了?)?"
+    if channel in ("电话", "短信"):
+        medium = rf"(?:{medium}(?:手机)?|(?:用|通过)手机(?:打了?|发了?))"
+    elif re.fullmatch(r"(?:打了?电话|发了?短信)", channel):
+        medium = r"(?:(?:用|通过)手机)?"
+    return medium + re.escape(channel)
+
+
 def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
     sender = re.escape(relay["传话人"])
-    channel = re.escape(relay.get("传递方式", ""))
-    route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
-    direct = re.match(rf"(?:随后|接着|然后)?{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
+    route = sender + _dispatch_channel(relay.get("传递方式"))
+    direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
     if not direct or not longer:
         return bool(direct and addresses_actor(direct, character, longer))
     recipient = name_key(direct.string[direct.end():])
@@ -452,7 +467,7 @@ def _failed_dispatch(dispatch, relay, character, addressed):
         return False
     denied = r"(?:没(?:有)?|未|无法)"
     sender = re.escape(relay["传话人"])
-    if re.match(rf"{sender}(?:还|尚|并)?{denied}(?:打|发|用|通过)?{re.escape(channel)}", notice):
+    if re.match(rf"{_DISPATCH_PREFIX}{sender}(?:还|尚|并)?{denied}{_dispatch_channel(channel)}", notice):
         return True
     if not addressed or not tail.startswith(("，", ",")):
         return False
