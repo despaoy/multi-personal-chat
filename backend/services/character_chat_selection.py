@@ -603,7 +603,7 @@ def _ordered_spans(text, spans):
     return valid.pop()
 
 
-def _question_fragments(records, question):
+def _question_fragments(records, question, scope):
     """Keep labels separate from evidence. Each reader validates the numbered gaps."""
     fragments = {}
     for index, record in enumerate(records):
@@ -615,6 +615,14 @@ def _question_fragments(records, question):
             raise ValueError("Expected a unique question excerpt")
         fragments[position] = fragment
         records[index] = record[:2]
+        # A reader can append a labelled gap after the answers. Restore its slot
+        # only when the question itself independently confirms the ordinal.
+        if (scope in ("含来源", "仅结果") and index == len(records) - 1 and 1 <= position <= index
+                and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:index])):
+            outside, _ = masked_quotes(question)
+            parts = re.split(r"[？?]+", outside)
+            if position < len(parts) and fragment in parts[position - 1] and any(p.strip() for p in parts[position:]):
+                records.insert(position - 1, records.pop())
     return fragments
 
 
@@ -753,7 +761,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         return []
     if character:
         scope, *records = items
-        fragments = _question_fragments(records, question)
+        fragments = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, timeline_limit, references, full_reports)
         else:

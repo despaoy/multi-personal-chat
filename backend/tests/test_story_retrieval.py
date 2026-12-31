@@ -489,6 +489,35 @@ def test_unknown_question_can_only_quote_the_question(scope):
             review(invalid)
 
 
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_trailing_unknown_requires_an_independently_located_question(scope):
+    from services.character_chat_selection import _selected
+
+    question = "东厅票价也是十二元吧？东厅几点开，西厅多少钱？"
+    pool = [{"quote": "阿言读到西厅通知，入场费十二元。"}, {"quote": "阿言收到东厅通知，八点开门。"},
+            {"quote": "馆长私下定了东厅入场费二十元，没告诉阿言。"}]
+    opening = ["转述", "否定", [2, 2], "八点开门", "东厅通知", "通知"]
+    price = ["转述", "成立", [1, 1], "入场费十二元", "西厅通知", "通知"]
+    gap = ["不明", 1, "东厅票价也是十二元吧"]
+
+    def select(*records, query=question):
+        return _selected([scope, *records], pool, "阿言", question=query)
+
+    result = select(opening, price, gap)
+    assert result == select(gap, opening, price)
+    assert result[0]["未知项"] == [1] and "二十元" not in str(result)
+    assert [(e["提问顺序"], e["quote"]) for e in result] == [(3, "入场费十二元"), (2, "八点开门")]
+    for invalid in (gap[:2], ["不明", 1, "东厅几点开"], ["不明", 2, gap[2]], ["不明", True, gap[2]]):
+        with pytest.raises(ValueError):
+            select(opening, price, invalid)
+    with pytest.raises(ValueError):
+        select(opening, price, gap, query=f"她问“{gap[2]}？”东厅几点开？西厅多少钱？")
+    with pytest.raises(ValueError):
+        select(["不明"], price, gap)
+    with pytest.raises(ValueError):
+        select(opening, [*price[:3], "二十元", *price[4:]], gap)
+
+
 @pytest.mark.parametrize("barrier", [None, "uncertain", "stage", "session", "gap", "discussion"])
 def test_sparse_relay_recovers_only_a_unique_correction_on_one_path(barrier):
     from services.character_chat_recall import story_candidates
