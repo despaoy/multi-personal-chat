@@ -925,8 +925,9 @@ async def test_always_on_original_sources_cannot_bypass_character_knowledge(bran
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("decision", ["known", "persona", "unknown", "no_candidates"])
-async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branch, decision):
+@pytest.mark.parametrize("decision", ["known", "persona", "unknown"])
+@pytest.mark.parametrize("first", [False, True])
+async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branch, decision, first):
     repo, template = branch
     setting = dict(id="cards", kind="outline", title="车站", enabled=True, locked=True,
                    content="站长私下藏起紫卡。")
@@ -934,7 +935,7 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
                           creative=dict(mode="roleplay", sources="explicit", temperature=0.8, settings=[setting]))
     session = repo.manage_memory("1", session["id"], session["revision"], content="妃拿到了蓝卡。有人藏着黑卡。")
     session = repo.update_relationship("1", session["id"], session["revision"], "familiar", "我和店长私下约好用橙卡。")
-    if decision != "no_candidates":
+    if not first:
         repo.commit_turn(session, "first", "妃在车站拿到通行卡。", "嗯。", "fixture", input_kind="story")
     session, turns = repo.snapshot("1", session["id"])
     session["character"]["settings"].update(
@@ -950,6 +951,7 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
             return "好的。"
         body = json.loads(messages[-1]["content"])
         assert "银卡" in body["branch_hypothesis"]
+        assert bool(body["candidates"]) != first
         refs = body["references"]
         assert all(word in str(refs) for word in ("紫卡", "黑卡", "橙卡", "青卡", "绿卡", "金卡"))
         if decision == "unknown":
@@ -959,26 +961,23 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
         return json.dumps(["仅结果", ["资料", index, color]])
 
     result = await generate_character_response(request, generate)
-    if decision == "no_candidates":
-        assert calls == [True]
-    else:
-        assert calls == [False, True]
-        answer = str(result.plan.messages)
-        assert "妃" in answer and "说话简练。" not in answer and "金卡" not in answer
-        assert ("黄卡" in answer) == (decision == "persona")
-        assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡", "青卡", "绿卡", "白卡"))
-        assert ("蓝卡" in answer) == (decision == "known")
-        if decision == "unknown":
-            session["state"]["memories"] = []
-            session["state"]["relationship"]["summary"] = ""
-            session["character"]["settings"]["reference_text"] = ""
+    assert calls == [False, True]
+    answer = str(result.plan.messages)
+    assert "妃" in answer and "说话简练。" not in answer and "金卡" not in answer
+    assert ("黄卡" in answer) == (decision == "persona")
+    assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡", "青卡", "绿卡", "白卡"))
+    assert ("蓝卡" in answer) == (decision == "known")
+    if decision == "unknown":
+        session["state"]["memories"] = []
+        session["state"]["relationship"]["summary"] = ""
+        session["character"]["settings"]["reference_text"] = ""
 
-            async def without_background(*, stream=True, **kwargs):
-                return "好的。" if stream else '["不明"]'
+        async def without_background(*, stream=True, **kwargs):
+            return "好的。" if stream else '["不明"]'
 
-            clean = prepare_request(session, turns, "妃，你拿到的通行卡是什么颜色？", complete_path=True)
-            comparison = await generate_character_response(clean, without_background)
-            assert comparison.plan.messages == result.plan.messages
+        clean = prepare_request(session, turns, "妃，你拿到的通行卡是什么颜色？", complete_path=True)
+        comparison = await generate_character_response(clean, without_background)
+        assert comparison.plan.messages == result.plan.messages
 
 
 @pytest.mark.asyncio

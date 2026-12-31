@@ -1767,6 +1767,33 @@ async def test_mixed_review_can_quote_only_the_authorized_direct_parent_opening(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("profile", [True, False])
+async def test_first_fact_question_requires_a_citable_source(story_session, profile):
+    _, session = story_session
+    settings = session["character"]["settings"]
+    settings["persona"] = "夜子亲眼看到蓝旗。馆长私下换成黄旗。" if profile else ""
+    settings["reference_text"] = "备用旗是紫旗。"
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "紫旗" not in str(messages)
+        if stream:
+            assert "黄旗" not in str(messages)
+            assert ("蓝旗" in str(messages)) == profile
+            return "嗯。"
+        body = json.loads(messages[-1]["content"])
+        assert not body["candidates"] and "黄旗" in body["references"][0]["content"]
+        return '["仅结果",["资料",1,"蓝旗"]]'
+
+    request = prepare_request(session, [], "夜子，你看到了什么旗子？", complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert calls == ([False, True] if profile else [True])
+    if not profile:
+        assert _answer_evidence(result) == [{"知情范围": "不明", "事实状态": "未知"}]
+
+
+@pytest.mark.asyncio
 async def test_mixed_first_question_reviews_only_enabled_references_before_answering(story_session):
     from character.chat_relationship import RelationshipDimensions
 

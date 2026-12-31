@@ -722,6 +722,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 return None
             if choose_story:
                 hits, scenes, review = await asyncio.to_thread(review_candidates, primary, folded)
+                # An opt-out that emptied the pool must not trigger a background-only review.
+                if character and not mixed_scene and not hits and (recall_start or sensitive):
+                    return StoryView([{"知情范围": "不明", "事实状态": "未知"}], reference_context([], reviewed=True))
                 # Only raw openings can be cited. Manual relationship text belongs to references.
                 numbered = starts and len(openings) == len(review_parts)
                 parts = [voice + (f"【剧情阶段{i}】" if numbered else "") + text
@@ -746,7 +749,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             persona=settings["persona"] if character else None)
                 # An empty pool after filtering must not invite the writer to invent a scene.
                 scoped_scene = mixed_scene and (indexed or review or review_notes)
-                if (character and quotes is None and (recall_start or sensitive)) or (scoped_scene and not quotes):
+                if (character and quotes is None and (not mixed_scene or recall_start or sensitive)
+                        or scoped_scene and not quotes):
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes

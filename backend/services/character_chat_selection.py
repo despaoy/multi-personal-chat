@@ -196,17 +196,17 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                 identity = identity or historical
         except Exception as exc:
             raise StorySelectionError() from exc
-    # Even a single matching line may contain information the character never learned.
-    if not candidates and not (character and mixed_scene and (openings or references)):
-        return None
     if not character:
         if len(candidates) <= MAX_RECOVERED_QUOTES:
-            return candidates if vectors else None
+            return candidates if candidates and vectors else None
         if len({(q["role"], q["quote"], q.get("阶段")) for q in candidates}) <= MAX_RECOVERED_QUOTES:
             return None
     # When names collide the profile is already supplied for disambiguation only.
     if persona and not identity:
         background = (*background, dict(kind="角色设定", content=persona))
+    # First questions can be answered from an opening or a verified character reference alone.
+    if not candidates and not (openings or references or (character and not mixed_scene and background)):
+        return None
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
                                  openings=openings, references=(*references, *background), today=today)
@@ -900,6 +900,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             )
         elif not scene:
             instruction += '\n仅当本轮是无需核对任何事实的自由续写时，返回 ["续写"]。事实问题缺少依据时返回 ["不明"]。'
+        if not candidates and references:
+            instruction += (
+                '\n没有对话原话时仍逐项核对 references。问本人见闻，摘取本人当时获悉的事实，'
+                '同一资料里另有秘密不影响这段见闻。格式如 ["仅结果",["资料",1,"已知原文"]]。'
+            )
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},
