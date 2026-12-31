@@ -16,6 +16,27 @@ PROBE = StoryProbe(
 )
 
 
+@pytest.mark.parametrize("known", [True, False])
+async def test_trace_separates_candidates_from_approved_quotes_and_ignores_question(known):
+    probe = replace(
+        PROBE, turns=(("小安看见电车开往南站，票价125元，编号A&B。", "嗯。"),),
+        question="电车开往西站吗？票价25元吗？", trace_quotes=("南站", "125元", "25元", "西站", "A&B"),
+    )
+
+    async def generate(*, stream, **kwargs):
+        if stream:
+            return "我不确定。"
+        return json.dumps(["含来源", ["目睹", "成立", 1, "票价125元，编号A&B"]] if known else ["不明"])
+
+    row = await replay(probe, generate, **RUN)
+    assert row["status"] == "generated"
+    assert row["quote_trace"] == {
+        "review": [True, True, False, False, True],
+        "answer": [False, known, False, False, known],
+    }
+    assert score([probe], [row], {}, **RUN)["variants"] == {"unreviewed": 1}
+
+
 @pytest.mark.parametrize("leak", [False, True])
 async def test_story_replay_checks_actual_writer_input(leak):
     probe = replace(PROBE, secrets=("南站",)) if leak else PROBE

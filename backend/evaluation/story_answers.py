@@ -11,9 +11,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from character.library import CharacterSettings
+from character.story import find_excerpt
 from db.database import SQLiteDB
 from evaluation.review_binding import bound_sample_review, structured_fact_score
 from inference.generation_request import generate_character_response
+from inference.prompt_policy import dialogue_evidence_block
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
 
@@ -30,10 +32,14 @@ class StoryProbe:
     secrets: tuple[str, ...] = ()
     window: int = 8192
     vectors: bool = False
+    trace_quotes: tuple[str, ...] = ()
 
     @property
     def sample_id(self):
-        data = json.dumps(asdict(self), sort_keys=True).encode()
+        fields = asdict(self)
+        if not self.trace_quotes:
+            del fields["trace_quotes"]  # Preserve existing run and review bindings.
+        data = json.dumps(fields, sort_keys=True).encode()
         return hashlib.sha256(data).hexdigest()
 
     def leaks(self, text):
@@ -50,17 +56,40 @@ class StoryProbe:
         return any(secret in text for secret in self.secrets)
 
 
+def _quote_trace(content, writer, targets):
+    """Measure literal coverage only in supplied quotes, never in the question or labels."""
+    if writer:
+        opening, closing = dialogue_evidence_block("{}").split("{}")
+        prefix = content.partition("<user_query>")[0]
+        _, marker, body = prefix.partition(opening)
+        payload, end, _ = body.partition(closing)
+        if not marker or not end:
+            return None
+        records = json.loads(unescape(payload))
+    else:
+        records = json.loads(content).get("candidates")
+    if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
+        return None
+    quotes = [record["quote"] for record in records if isinstance(record.get("quote"), str)]
+    return [any(find_excerpt(quote, target) >= 0 for quote in quotes) for target in targets]
+
+
 async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
     """Use only synthetic fixtures. Literal canaries catch leaks before the answer call."""
     calls = Counter()
     leaked = False
+    if any(not t.strip() for t in probe.trace_quotes) or len(set(probe.trace_quotes)) != len(probe.trace_quotes):
+        raise ValueError("Invalid quote trace targets")
 
     async def tracked(*, messages, stream=True, **kwargs):
         nonlocal leaked
         if stream and any(probe.leaks(m["content"]) for m in messages):
             leaked = True
             raise ValueError("Secret in writer input")
-        calls["answer" if stream else "review"] += 1
+        stage = "answer" if stream else "review"
+        if probe.trace_quotes:
+            row["quote_trace"][stage] = _quote_trace(messages[-1]["content"], stream, probe.trace_quotes)
+        calls[stage] += 1
         return await generate(messages=messages, stream=stream, **kwargs)
 
     with TemporaryDirectory() as folder:
@@ -94,6 +123,8 @@ async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
 
             start = time.monotonic()
             row = {"evaluation_id": evaluation_id, "model": model, "sample_id": probe.sample_id, "calls": calls}
+            if probe.trace_quotes:
+                row["quote_trace"] = {}
             try:
                 request = prepare_request(
                     session,
@@ -123,7 +154,7 @@ def score(probes, rows, reviews, *, evaluation_id, model):
         if not probe.story.strip() or not probe.required_facts or probe.sample_id in manifest:
             raise ValueError("Invalid or duplicate story probe")
         history = (probe.actor.strip(), tuple((msg.strip(), reply.strip()) for msg, reply in probe.turns))
-        rubric = (probe.required_facts, probe.secrets)
+        rubric = (probe.required_facts, probe.secrets, probe.trace_quotes)
         if (
             identities.setdefault(history, probe.story) != probe.story
             or rubrics.setdefault((history, probe.question.strip()), rubric) != rubric
