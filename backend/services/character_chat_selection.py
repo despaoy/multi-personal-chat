@@ -454,13 +454,15 @@ def _failed_dispatch(notice, tail, relay, character, addressed):
     return bool(re.fullmatch(rf"{subject}(?:却|并|还)?{denied}(?:接通|接听|接电话|听见|听到|听清|收到)", name_key(following)))
 
 
-def _direct_delivery(text, relay, character, longer, *, context):
-    """Only a direct dispatch can override an earlier explicit denial of receipt."""
-    clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
-    notice = clauses[0] if len(clauses) == 1 else ""
-    check_disclosure(context, notice or text, character, text.find(notice), longer=longer)
+def _direct_delivery(text, relay, character, longer, *, context=None):
+    """Validate the dispatch itself, even when it also supplies the answer."""
+    clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
+    dispatch = clauses[0] if len(clauses) == 1 else None
+    notice = dispatch[0] if dispatch else ""
+    if context is not None:
+        check_disclosure(context, notice or text, character, dispatch.start() if dispatch else 0, longer=longer)
     addressed = _addressed_delivery(notice, relay, character, longer)
-    if _failed_dispatch(notice, text.partition(notice)[2] if notice else "", relay, character, addressed):
+    if dispatch and _failed_dispatch(notice, text[dispatch.end():], relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
     return addressed
 
@@ -900,10 +902,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             start = offset - len(clauses[-1])
             if not _addressed_delivery(text[start:], relay, character, names[i]) and len(clauses) > 1:
                 _addressed_delivery(clauses[-2], relay, character, names[i], header_only=True)
-        if i >= delivery or not _direct_delivery(
+        # Only a later verified delivery can override an earlier denial.
+        direct = relay and _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
-            context=_disclosure_context(candidates, original, delivery, character, *relay.values()),
-        ):
+            context=_disclosure_context(candidates, original, delivery, character, *relay.values()) if i < delivery else None,
+        )
+        if i >= delivery or not direct:
             check_disclosure(_disclosure_context(candidates, original, i, character, span), span, character, offset,
                               longer=names.get(i, ()))
         # Two messengers may independently deliver the same correction.

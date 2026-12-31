@@ -2457,6 +2457,21 @@ def test_explicit_ignorance_does_not_cross_independent_clauses(line):
             select(excerpt)
 
 
+@pytest.mark.parametrize("reference", [1, [1, 1]])
+def test_same_line_fact_cannot_prove_a_failed_delivery(reference):
+    from services.character_chat_selection import _selected
+
+    record = ["转述", "成立", reference, "木桌", "青竹", "电话"]
+
+    def select(line):
+        return _selected(["含来源", record], [dict(role="user", quote=line)], "夜子")
+
+    for line in ("青竹还没打电话通知夜子带木桌。", "青竹打电话通知夜子带木桌，电话却没接通。"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(line)
+    assert select("青竹打电话通知夜子带木桌，夜子没听见隔壁的关门声。")
+
+
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 @pytest.mark.parametrize("count", [1, 2, 3])
 def test_dispatch_failure_and_joint_recipients_do_not_depend_on_fact_count(scope, count):
