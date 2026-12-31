@@ -168,7 +168,8 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
 
 
 @pytest.mark.parametrize("change", ["none", "folded", "excluded", "missing", "source", "repeat", "scene", "single", "weak"])
-def test_complete_exchanges_need_independent_support_but_not_mutual_similarity(monkeypatch, change):
+@pytest.mark.parametrize("context_at", [None, 0, 1, 2])
+def test_complete_exchanges_need_independent_support_but_not_mutual_similarity(monkeypatch, change, context_at):
     import numpy as np
 
     from knowledge.retrieval_core import embedding
@@ -178,23 +179,30 @@ def test_complete_exchanges_need_independent_support_but_not_mutual_similarity(m
     lines = ["小安挑的围巾标价一百六十元。", "收银员给小安按八五折结了账。"]
     if change == "repeat":
         lines[1] = lines[0].rstrip("。") + "呢。"
+    price, discount = lines
+    if context_at is not None:
+        lines.insert(context_at, "她当场把订单取消了。")
     history, hits = [], []
     for i, text in enumerate(lines):
         turn = dict(session_id=str(i), position=i, message=text, reply="嗯。")
-        history.append((turn, i != 0 or change != "excluded", i == 0 and change == "folded", i))
+        history.append((turn, i != 0 or change != "excluded", i == (context_at or 0) and change == "folded", i))
         loc = dict(session_id=str(i), position=i, sequence=0, semantic_only=True)
         hits.append((loc, dict(role="user", quote=text)))
     if change == "missing":
-        hits.pop()
+        hits.pop(context_at if context_at is not None else -1)
     if change == "source":
         hits[0][0]["session_id"] = "other"
 
     class Vectors:
         def embed_texts(self, texts):
-            return np.array([[1, 0, 0], [0.35, 0.94, 0], [0 if change == "weak" else 0.3, 0, 0.95]][:len(texts)])
+            vectors = {question: [1, 0, 0], price: [0.35, 0.94, 0], discount: [0.3, 0, 0.95]}
+            if change == "weak":
+                vectors[discount] = [0.01, 0, 1]
+            return np.array([vectors.get(text, [0.09, 0, -0.99]) for text in texts])
 
     monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
-    result = _shortlist(question, hits, True, roleplay=True, actor="小安", history=history, mixed_scene=change == "scene")
+    result = _shortlist(question, hits[::-1], True, roleplay=True, actor="小安", history=history,
+                        mixed_scene=change == "scene")
     assert [item["quote"] for item in result] == (lines if change == "none" else [])
 
 

@@ -220,15 +220,17 @@ def _statement(text):
     return "".join(token.word for token in tokens)
 
 
-def _complete_exchange(actor, hits, history):
-    """One distinct actor-linked excerpt per authorized, unfolded turn."""
+def _complete_exchange(actor, hits, history, supported):
+    """Keep a complete short exchange when two actor mentions support the question."""
     if len(hits) != len(history):
+        return False
+    mentions = {i for i, (_, item) in enumerate(hits) if actor in item["quote"]}
+    if len(mentions) < 2 or not mentions <= supported:
         return False
     turns = {(turn["session_id"], turn["position"]) for turn, allowed, folded, _ in history if allowed and not folded}
     return (
         len(turns) == len(history)
         and {(loc["session_id"], loc["position"]) for loc, _ in hits} == turns
-        and all(actor in item["quote"] for _, item in hits)
         and len({item["role"] for _, item in hits}) == 1
         and len({_statement(item["quote"]) for _, item in hits}) == len(hits)
     )
@@ -243,10 +245,10 @@ def _paired_matches(question, actor, hits, query, documents, scores, history=())
     parts = story_subquestions(question)
     if not parts:
         return
-    # If the whole exchange independently matches, let the reader resolve
-    # implicit references without requiring the two answers to resemble each other.
+    # An unnamed follow-up can undo both earlier facts ("she cancelled it").
+    # Let the reader check it together with the independently supported mentions.
     supported = {i for i, score in enumerate(scores) if score >= 0.15}
-    if len(supported) == len(hits) and _complete_exchange(actor, hits, history):
+    if _complete_exchange(actor, hits, history, supported):
         yield from range(len(hits))
         return
     words = cut(" ".join(parts).replace(actor, " "), HMM=False)
