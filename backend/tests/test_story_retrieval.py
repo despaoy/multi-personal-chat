@@ -2044,6 +2044,21 @@ def test_fork_preserves_only_verified_recipient_offsets_for_each_speaker(story_s
             assert not names
 
 
+def test_repeated_dispatch_uses_the_recorded_recipient_occurrence():
+    from character.story import inherited_recipient, recipient_spans
+
+    line = "青竹打电话通知白鹭带木桌。"
+    text = "青竹打电话通知青鸟带伞." + line * 2
+    spans = recipient_spans(text, {"青鸟", "白鹭"}, "夜子")
+    assert [text[a:b] for a, b in spans] == ["青鸟", "白鹭", "白鹭"]
+    old = dict(message=text, recipient_spans={"user": spans[-1:]})
+    assert inherited_recipient(old, "user", line) == "白鹭"
+    assert not inherited_recipient(old, "user", line.replace("木桌", "花瓶"))
+    text = f"青竹告诉青鸟“{line}”。{line}"
+    turn = dict(message=text, recipient_spans={"user": recipient_spans(text, {"青鸟", "白鹭"}, "夜子")})
+    assert inherited_recipient(turn, "user", line) == "白鹭"
+
+
 @pytest.mark.parametrize("previous_card", [False, True])
 def test_fork_overrides_only_a_stale_namesake_checkpoint(story_session, previous_card):
     from services.character_chat import _historical_identity

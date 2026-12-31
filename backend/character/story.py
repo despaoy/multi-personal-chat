@@ -149,10 +149,12 @@ def recipient_spans(text, titles, actor):
     if not titles or titles == {actor}:
         return []
     spans = []
-    for match in _RECIPIENT.finditer(name_key(text)):
-        title = individual_recipient(match[1].strip(), titles)
-        if title and title != actor:
-            spans.append([match.start(1), match.start(1) + len(title)])
+    text = name_key(text)
+    for left, right in quote_spans(text, dialogue=True):
+        for match in _RECIPIENT.finditer(text, left, right):
+            title = individual_recipient(match[1].strip(), titles)
+            if title and title != actor:
+                spans.append([match.start(1), match.start(1) + len(title)])
     return spans
 
 
@@ -162,13 +164,14 @@ def inherited_recipient(turn, role, quote):
         return ""
     text = name_key(turn["message" if role == "user" else "reply"])
     quote = name_key(quote)
-    offset = text.find(quote)
     match = notice_recipient(quote)
-    if offset < 0 or not match:
+    if not match:
         return ""
-    start = offset + match.start(1)
+    # A legacy snapshot can have offsets for only one of several identical
+    # sentences. Anchor the excerpt at the verified address, not the first hit.
     for left, right in spans:
-        if left == start and left < right <= offset + match.end(1):
+        offset = left - match.start(1)
+        if offset >= 0 and left < right <= offset + match.end(1) and text.startswith(quote, offset):
             return individual_recipient(match[1].strip(), {text[left:right]})
     return ""
 
