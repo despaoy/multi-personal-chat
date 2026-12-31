@@ -613,23 +613,30 @@ def _repeated_exchanges(rows, ranked, omitted, dates, requested):
             continue
         # Ranking may put the requested day first. Use actual turn order for
         # the first and last occurrences of each distinct reaction instead.
-        selected_days = []
+        days = {}
+        reactions = {}
         if requested:
-            selected_days = [(text, i) for text, indices in group.items() for i in indices
-                             if _requested_day(rows[i][1].get("dialogue_date"), requested)]
+            # Cover each requested day, then distinct reactions within that day.
+            for text, indices in group.items():
+                pattern = re.sub(r"\d+", "#", text)
+                for i in indices:
+                    day = rows[i][1].get("dialogue_date")
+                    if _requested_day(day, requested):
+                        days.setdefault(day, (text, i))
+                        reactions.setdefault((day, pattern), (text, i))
         representatives = ((text, i) for text, indices in group.items()
-                           for i in (indices if selected_days else indices[:1]))
+                           for i in (indices if days else indices[:1]))
         ordered = sorted(representatives, key=lambda pair: story_position(rows[pair[1]]))
         latest = {}
         earliest = {}
         for text, i in reversed(ordered):
             pattern = re.sub(r"\d+", "#", text)
             latest.setdefault(pattern, (text, i))
-            if selected_days:
+            if days:
                 earliest[pattern] = (text, i)
-        priority = dict.fromkeys([ordered[-1], ordered[0], *selected_days, *latest.values(),
-                                  *earliest.values(), *reversed(ordered)])
-        if dates and not selected_days:
+        priority = dict.fromkeys([ordered[-1], ordered[0], *days.values(), *reactions.values(),
+                                  *latest.values(), *earliest.values(), *reversed(ordered)])
+        if dates and not days:
             for text, indices in group.items():
                 # Equal replies on different days can establish separate receipts.
                 first = min(indices, key=lambda i: story_position(rows[i]))

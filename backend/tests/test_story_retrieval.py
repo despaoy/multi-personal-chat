@@ -912,6 +912,30 @@ def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed, h
     assert [item["dialogue_date"] for item in result] == expected
 
 
+@pytest.mark.parametrize("repeats", [1, 10])
+def test_requested_dates_keep_distinct_reactions_to_repeated_broadcasts(repeats):
+    from datetime import datetime, timezone
+
+    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "夜子，按记录你1月2日和1月3日分别收到渡船通知了吗？"
+    notice = "广播通知：渡船六点离港，请到三号栈桥。"
+    replies = [["风声很大。"], ["我没听见。", "我听清了。"], ["我听清了。"] * repeats,
+               ["风很急。", "船已离港。", "风停了。", "天亮了。", "风声很大。"]]
+    rows, dates = [], {}
+    for day, group in enumerate(replies, 1):
+        for reply in group:
+            i = len(rows)
+            dates[str(i)] = f"2025-01-{day:02}"
+            rows.append((dict(id=str(i), session_id="s", position=i, message=notice, reply=reply), True, False, i))
+    hits = story_candidates(question, rows, len(rows), 0, dates, limit=16, semantic=True, perspective=True,
+                            actor="夜子", record_clock=datetime(2025, 1, 25, tzinfo=timezone.utc))
+    pool = _shortlist(question, matched_exchange(question, hits, "夜子"), False, roleplay=True)
+    paired = {(pool[i - 1]["dialogue_date"], item["quote"]) for item in pool for i in item.get("同轮输入", ())}
+    assert {("2025-01-02", "我没听见。"), ("2025-01-02", "我听清了。"), ("2025-01-03", "我听清了。")} <= paired
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("paired", [True, False])
 async def test_repeated_notice_distinguishes_same_turn_from_later_reply(paired):
