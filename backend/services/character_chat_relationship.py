@@ -61,7 +61,8 @@ initiative 取 wait（跟随用户话题）或 offer（适时提议）。只建�
 更新必须同时引用本轮双方的连续原文；把握不足时保持原状。"""
 
 
-async def enrich_relationship(message, reply, session, request_id, *, database=None, config=None, completion=None):
+async def enrich_relationship(message, reply, session, request_id, *, database=None, config=None, completion=None,
+                              still_active=None):
     state = copy.deepcopy(session["state"])
     writer = None
     try:
@@ -85,6 +86,8 @@ async def enrich_relationship(message, reply, session, request_id, *, database=N
         )
         max_tokens = 768
         messages = chat_task_messages(config, INSTRUCTION, payload, max_tokens=max_tokens)
+        if still_active and not await still_active():
+            return session["state"]
         writer = completion or OpenAICompatibleMemoryCompletion(config, max_tokens=max_tokens, local_only=is_local_only(session))
         from services.model_usage import account_usage
 

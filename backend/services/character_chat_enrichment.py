@@ -47,14 +47,16 @@ async def process_enrichment(turn_id, *, database, enrich, relationship, expecte
         return "superseded"
     state = session["state"]
     creative = "creative" in state
+    # Prompt preparation can outlive the snapshot. Recheck just before each dispatch.
     if not creative:
         with _stage("memory"):
-            state = await enrich(turn["message"], session, turn["request_id"])
+            state = await enrich(turn["message"], session, turn["request_id"], still_active=still_active)
         if not await still_active():
             return "superseded"
         _require_success(state, "memory")
         with _stage("relationship"):
-            state = await relationship(turn["message"], turn["reply"], {**session, "state": state}, turn["request_id"])
+            state = await relationship(turn["message"], turn["reply"], {**session, "state": state},
+                                       turn["request_id"], still_active=still_active)
         if not await still_active():
             return "superseded"
         _require_success(state, "relationship")
@@ -62,7 +64,7 @@ async def process_enrichment(turn_id, *, database, enrich, relationship, expecte
         with _stage("summary"):
             state = await summary(
                 {**session, "state": state}, [*session["baseline"]["history"], *history], turn["request_id"],
-                **({"still_active": still_active} if creative else {}),
+                still_active=still_active,
             )
         if not await still_active():
             return "superseded"

@@ -50,7 +50,7 @@ def memory_write_enabled(session, message):
     return _write_blocker(config, session, message) is None
 
 
-async def enrich_state(message, session, request_id, *, database=None, config=None, completion=None):
+async def enrich_state(message, session, request_id, *, database=None, config=None, completion=None, still_active=None):
     state = copy.deepcopy(session["state"])
     try:
         config = config or MemoryLlmConfig.from_env()
@@ -97,6 +97,8 @@ async def enrich_state(message, session, request_id, *, database=None, config=No
             unkeyed_as_read_only=True,
             session_instructions=_SESSION_INSTRUCTIONS,
         )
+        if still_active and not await still_active():
+            return session["state"]
         async with asyncio.timeout(config.timeout_seconds):
             if database is None:
                 output = await writer.complete(messages)

@@ -52,6 +52,36 @@ def summarizer(writer):
     return partial(enrich_summary, config=MemoryLlmConfig(True, "https://test.invalid", "test"), completion=writer)
 
 
+@pytest.mark.parametrize("stage", ["memory", "relationship", "summary"])
+def test_deletion_during_prompt_preparation_stops_background_dispatch(conversation, monkeypatch, stage):
+    from services import character_chat_memory, character_chat_relationship, character_chat_summary, temporal_chat
+
+    db, repo, session, turns = conversation
+    writer = Writer(turns[0])
+    monkeypatch.setenv("RELATIONSHIP_LLM_ENABLED", str(stage == "relationship").lower())
+    monkeypatch.setenv("CHARACTER_CHAT_VECTORS_ENABLED", "false")
+    modules = {
+        "memory": (character_chat_memory, "build_memory_llm_messages"),
+        "relationship": (character_chat_relationship, "chat_task_messages"),
+        "summary": (character_chat_summary, "chat_task_messages"),
+    }
+    module, builder = modules[stage]
+    build = getattr(module, builder)
+
+    def interrupt(*args, **kwargs):
+        messages = build(*args, **kwargs)
+        repo.delete_sessions("1", [{"id": session["id"], "revision": session["revision"]}])
+        return messages
+
+    monkeypatch.setattr(module, builder, interrupt)
+    for name, fn in (("memory", "enrich_state"), ("relationship", "enrich_relationship"), ("summary", "enrich_summary")):
+        config = MemoryLlmConfig(name == stage, "https://test.invalid", "test")
+        monkeypatch.setattr(temporal_chat, fn, partial(getattr(temporal_chat, fn), config=config, completion=writer))
+    job = {"turn_id": turns[-1]["id"], "expected_revision": session["revision"]}
+    assert asyncio.run(temporal_chat.ChatEnrichmentActivities(db).enrich(job)) == "superseded"
+    assert writer.calls == 0
+
+
 def test_calendar_dates_follow_visible_turns_across_midnight_and_branching(conversation, monkeypatch):
     _, repo, session, _ = conversation
     monkeypatch.setattr("repositories.character_chat.timestamp", lambda: "2026-05-01T15:59:00+00:00")
@@ -96,7 +126,7 @@ def test_summary_activity_compacts_context_and_rewind_removes_summary(conversati
     db, repo, session, turns = conversation
     writer = Writer(turns[0])
 
-    async def keep(*args):
+    async def keep(*args, still_active):
         return args[-2]["state"]
 
     result = asyncio.run(process_enrichment(turns[-1]["id"], database=db, enrich=keep, relationship=keep,
@@ -743,10 +773,10 @@ def test_truncated_price_rejects_entire_enrichment_until_corrected(conversation)
         session = repo.get("1", sid)
     first = repo.turns("1", sid)[0]
 
-    async def remember(message, current, request_id):
+    async def remember(message, current, request_id, *, still_active):
         return {**current["state"], "memories": [{"id": "trip", "content": "周末坐船"}], "memory_processing": "completed"}
 
-    async def relate(message, reply, current, request_id):
+    async def relate(message, reply, current, request_id, *, still_active):
         return {**current["state"], "relationship": {"stage": "familiar", "summary": "讨论出行"},
                 "relationship_processing": "completed"}
 
@@ -843,7 +873,7 @@ def test_two_summary_segments_restore_only_the_retained_checkpoint(conversation)
     session = repo.create("1", original["character_id"], "跨段回退")
     turns = []
 
-    async def keep(*args):
+    async def keep(*args, still_active):
         return args[-2]["state"]
 
     for index in range(19):

@@ -709,13 +709,13 @@ def test_background_enrichment_stops_before_next_stage_after_user_changes(setup,
             return {**current["state"], f"{name}_processing": "failed"}
         return current["state"]
 
-    async def memory(message, current, request_id):
+    async def memory(message, current, request_id, *, still_active):
         return await stage("memory", current)
 
-    async def relationship(message, reply, current, request_id):
+    async def relationship(message, reply, current, request_id, *, still_active):
         return await stage("relationship", current)
 
-    async def summary(current, history, request_id):
+    async def summary(current, history, request_id, *, still_active):
         assert [entry["id"] for entry in history] == [turn["id"]]
         return await stage("summary", current)
 

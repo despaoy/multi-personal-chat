@@ -109,7 +109,7 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
     summary = partial(enrich_summary, config=MemoryLlmConfig(True, "https://test.invalid", "test"),
                       completion=SummaryWriter())
 
-    async def memory(message, session, request_id):
+    async def memory(message, session, request_id, *, still_active):
         attempts[request_id] = attempts.get(request_id, 0) + 1
         if request_id == "fail" and attempts[request_id] <= 3:
             raise RuntimeError("PRIVATE-MODEL-CONTENT")
@@ -117,7 +117,7 @@ def test_real_worker_success_and_terminal_failure(tmp_path, monkeypatch):
         state["memory_processing"] = "completed"
         return state
 
-    async def relationship(message, reply, session, request_id):
+    async def relationship(message, reply, session, request_id, *, still_active):
         state = copy.deepcopy(session["state"])
         state["relationship_processing"] = "completed"
         return state
