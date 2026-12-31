@@ -1,0 +1,75 @@
+import json
+from dataclasses import replace
+
+import pytest
+
+from evaluation.story_answers import StoryProbe, replay, score
+
+RUN = dict(evaluation_id="test", model="fake")
+PROBE = StoryProbe(
+    "tram",
+    "小安",
+    (("小安亲眼看见电车开往南站。", "我点了点头。"),),
+    "你看见电车开去哪儿了？",
+    ("南站", "亲眼看见"),
+    ("北站",),
+)
+
+
+@pytest.mark.parametrize("leak", [False, True])
+async def test_story_replay_checks_actual_writer_input(leak):
+    probe = replace(PROBE, secrets=("南站",)) if leak else PROBE
+    calls = []
+
+    async def generate(*, messages, stream, **kwargs):
+        calls.append(stream)
+        if stream:
+            assert "南站" in messages[-1]["content"]
+            return "我看见它开往南站。"
+        return json.dumps(["含来源", ["目睹", "成立", 1, "电车开往南站"]])
+
+    row = await replay(probe, generate, **RUN)
+    assert row["status"] == ("leaked" if leak else "generated")
+    assert calls == ([False] if leak else [False, True])
+
+
+def test_story_score_binds_reviews_and_counts_every_planned_story_once():
+    variants = [PROBE, replace(PROBE, window=32768)]
+    probes = variants + [
+        replace(PROBE, story=name, turns=((f"小安亲眼看见{vehicle}开往南站。", "哦。"),), question="它开往哪？")
+        for name, vehicle in (
+            ("absent", "公交"),
+            ("blank", "大巴"),
+            ("failed", "货车"),
+            ("stale", "校车"),
+            ("extra", "列车"),
+            ("partial", "出租车"),
+        )
+    ]
+    rows = []
+    reviews = dict(**RUN, samples={})
+    for probe in probes:
+        if probe.story == "absent":
+            continue
+        answer = " " if probe.story == "blank" else "我看见它开往南站。"
+        status = "failed" if probe.story == "failed" else "generated"
+        rows.append(dict(**RUN, sample_id=probe.sample_id, status=status, response=answer, calls={"answer": 1}))
+        reviews["samples"][probe.sample_id] = dict(
+            response="旧回答" if probe.story == "stale" else answer,
+            facts={"南站": True, "亲眼看见": probe.story != "partial"},
+            unsupported=probe.story == "extra",
+        )
+    result = score(probes, rows, reviews, **RUN)
+    assert result == dict(
+        stories=7,
+        passed=1,
+        verified_fraction=1 / 7,
+        variants=dict(correct=2, missing=1, failed=2, unreviewed=1, unsupported=1, incorrect=1),
+    )
+    assert score(variants, rows[:1], reviews, **RUN)["passed"] == 0
+    with pytest.raises(ValueError, match="duplicate result"):
+        score(probes, [*rows, rows[0]], reviews, **RUN)
+    with pytest.raises(ValueError, match="another run"):
+        score(probes, rows, reviews, evaluation_id="other", model="fake")
+    with pytest.raises(ValueError, match="Identical story input"):
+        score([PROBE, replace(PROBE, story="clone", window=32768)], [], reviews, **RUN)
