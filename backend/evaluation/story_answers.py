@@ -2,10 +2,11 @@
 
 import hashlib
 import json
+import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, replace
-from html import escape
+from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +16,8 @@ from evaluation.review_binding import bound_sample_review, structured_fact_score
 from inference.generation_request import generate_character_response
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
+
+_JSON_ESCAPES = re.compile(r'(?:\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))+')
 
 
 @dataclass(frozen=True)
@@ -33,12 +36,18 @@ class StoryProbe:
         data = json.dumps(asdict(self), sort_keys=True).encode()
         return hashlib.sha256(data).hexdigest()
 
-    @property
-    def canaries(self):
-        """Evidence may be JSON-encoded before the prompt escapes HTML delimiters."""
-        forms = set(self.secrets)
-        forms.update(json.dumps(secret, ensure_ascii=False)[1:-1] for secret in self.secrets)
-        return forms | {escape(text, quote=False) for text in forms}
+    def leaks(self, text):
+        """Check the wire, the HTML-escaped JSON envelope and an encoded value inside it."""
+        if not self.secrets:
+            return False
+        for _ in range(2):
+            if any(secret in text for secret in self.secrets):
+                return True
+            decoded = _JSON_ESCAPES.sub(lambda m: json.loads(f'"{m[0]}"'), unescape(text))
+            if text == decoded:
+                return False
+            text = decoded
+        return any(secret in text for secret in self.secrets)
 
 
 async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
@@ -48,7 +57,7 @@ async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
 
     async def tracked(*, messages, stream=True, **kwargs):
         nonlocal leaked
-        if stream and any(secret in m["content"] for secret in probe.canaries for m in messages):
+        if stream and any(probe.leaks(m["content"]) for m in messages):
             leaked = True
             raise ValueError("Secret in writer input")
         calls["answer" if stream else "review"] += 1
@@ -113,11 +122,11 @@ def score(probes, rows, reviews, *, evaluation_id, model):
     for probe in probes:
         if not probe.story.strip() or not probe.required_facts or probe.sample_id in manifest:
             raise ValueError("Invalid or duplicate story probe")
-        history = (probe.actor, probe.turns)
+        history = (probe.actor.strip(), tuple((msg.strip(), reply.strip()) for msg, reply in probe.turns))
         rubric = (probe.required_facts, probe.secrets)
         if (
             identities.setdefault(history, probe.story) != probe.story
-            or rubrics.setdefault((history, probe.question), rubric) != rubric
+            or rubrics.setdefault((history, probe.question.strip()), rubric) != rubric
         ):
             raise ValueError("Identical story input has conflicting identity or rubric")
         manifest[probe.sample_id] = probe
@@ -136,18 +145,20 @@ def score(probes, rows, reviews, *, evaluation_id, model):
         row = observed.get(key)
         if row is None:
             return "missing"
-        if row["status"] == "leaked":
-            return "leaked"
         answer = row.get("response")
+        if row["status"] == "leaked" or (isinstance(answer, str) and probe.leaks(answer)):
+            return "leaked"
+        calls = row.get("calls")
         if (
             row["status"] != "generated"
-            or row["calls"].get("answer") != 1
+            or not isinstance(calls, dict)
+            or any(type(count) is not int for count in calls.values())
+            or calls.get("answer") != 1
+            or calls.get("review", 0) not in (0, 1)
             or not isinstance(answer, str)
             or not answer.strip()
         ):
             return "failed"
-        if any(secret in answer for secret in probe.canaries):
-            return "leaked"
         review, _ = bound_sample_review(
             reviews, evaluation_id=evaluation_id, model=model, sample_id=key, response=answer
         )
