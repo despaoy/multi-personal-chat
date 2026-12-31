@@ -24,9 +24,9 @@ from character.story import (
     historical_titles,
     inherited_recipients,
     name_key,
-    notice_headers,
     other_recipient,
     plot_line,
+    recipient_headers,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines
@@ -267,9 +267,8 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
             continue
         field = "message" if marker["role"] == "user" else "reply"
         context = disclosure_context(turn[field], marker["start"], marker["end"], name)
-        # The actor's name can be part of another recipient's title.
-        notice = marker["method"] == "转述" and notice_headers(quote)
-        if not notice and not contradicts_knowledge(context, name, marker["method"]):
+        # Resolve the actual recipient even if the writer mislabeled the notice as firsthand.
+        if not recipient_headers(quote) and not contradicts_knowledge(context, name, marker["method"]):
             yield item
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.

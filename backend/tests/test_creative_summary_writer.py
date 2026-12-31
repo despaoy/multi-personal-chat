@@ -578,6 +578,33 @@ def test_actor_clue_filter_uses_source_cards_and_preserves_summary(branch, line,
         assert bool(view["summaries"][0].get("knowledge_clues")) == bool(hints) == (keep or namesake)
 
 
+@pytest.mark.parametrize("method", ["亲历", "目睹"])
+@pytest.mark.parametrize("witness", [False, True])
+@pytest.mark.parametrize("message", ["密令是海燕", "阿明通知密令是海燕"])
+def test_notice_recipient_is_checked_even_if_the_writer_reports_firsthand_knowledge(branch, method, witness, message):
+    from services.character_chat_summary import author_story_state
+
+    repo, session = branch
+    card = dict(id="other", kind="character", title="白鹭", content="琴师", enabled=True, locked=False,
+                track_knowledge=True)
+    session = repo.update_creative("1", session["id"], session["revision"],
+                                   {**session["state"]["creative"], "settings": [card]})
+    line = ("司书亲耳听见" if witness else "") + f"青竹告诉白鹭“{message}”。"
+    turn = repo.commit_turn(session, "first", line, "嗯。", "test")
+    marker = dict(turn_id=turn["id"], role="user", start=0, end=len(line))
+    segment = dict(source_session_id=session["id"], sources=[dict(turn_id=turn["id"], fingerprint=fingerprint(turn))],
+                   knowledge=[dict(marker, character_id=session["character_id"], method=method),
+                              dict(marker, cast_id=session["state"]["cast_ids"]["other"], method="转述")])
+    session["state"]["summaries"] = [segment]
+    view = author_story_state(session, [turn], start_states=repo.story_start_states)
+    clues = view["summaries"][0]["knowledge_clues"]
+    expected = {"other": "转述", None: method} if witness else {"other": "转述"}
+    assert {c.get("setting_id"): c["method"] for c in clues} == expected
+    hints = knowledge_hints([segment], [(turn,)], session["character_id"], session["character_revision"],
+                            session=session, start_states=repo.story_start_states)
+    assert bool(hints) == witness
+
+
 @pytest.mark.parametrize("roles,keep", [(None, True), (["user"], True), (["assistant"], False), ([], False)])
 def test_inherited_unknown_clue_requires_a_definite_identity(branch, roles, keep):
     from services.character_chat_summary import author_story_state
