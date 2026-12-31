@@ -575,11 +575,13 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
     ["仅结果", ["转述", "成立", 4, "三号栈桥"]],
     ["含来源", ["目睹", "成立", 4, "三号栈桥"]],
 ])
-def test_missed_report_cannot_be_quoted_from_its_denial(evidence):
+@pytest.mark.parametrize("denial", ["夜子没听见‘三号栈桥’", "夜子捂住耳朵，夜子没听到‘请到三号栈桥！’",
+                                    "夜子没听清‘六点’和‘三号栈桥’"])
+def test_missed_report_cannot_be_quoted_from_its_denial(evidence, denial):
     from services.character_chat_selection import _selected
 
     notice = dict(role="user", quote="广播通知：渡船六点离港，请到三号栈桥。")
-    reaction = {"role": "assistant", "quote": "夜子没听见‘三号栈桥’，后来亲眼看见四号栈桥。", "同轮输入": [3]}
+    reaction = {"role": "assistant", "quote": f"{denial}，后来亲眼看见‘四号栈桥’。", "同轮输入": [3]}
     pool = [notice, {"role": "assistant", "quote": "只听清前半句。", "同轮输入": [1]}, notice, reaction]
 
     def select(facts):
@@ -588,7 +590,7 @@ def test_missed_report_cannot_be_quoted_from_its_denial(evidence):
     with pytest.raises(ValueError, match="withheld"):
         select(evidence)
     assert select(["沿革", [4, "四号栈桥"]])[0]["quote"] == "四号栈桥"
-    reaction["quote"] = "夜子亲眼看见‘三号栈桥’的路牌。"
+    reaction["quote"] = "夜子没听见‘六点’，后来亲眼看见‘三号栈桥’的路牌。"
     assert select(evidence)[0]["quote"] == "三号栈桥"
 
 

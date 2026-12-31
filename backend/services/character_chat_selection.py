@@ -350,15 +350,19 @@ def _disclosure_context(candidates, original, source, character, *spans):
     # A reaction may quote the very words the listener missed. Only reject
     # overlapping excerpts of the denied quote, not a later observation.
     inputs = item.get("同轮输入", ())
-    denial = inputs and re.match(rf"{re.escape(character)}(?:没(?:有)?|未)听(?:见|到|清)\s*", visible)
-    if not denial:
+    denial = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(character)}(?:没(?:有)?|未)听(?:见|到|清)"
+    if not inputs or not re.search(denial, visible):
         return visible
-    _, quotes = masked_quotes(visible)
-    if not quotes or quotes[0][0] != denial.end():
-        return visible
-    start, end, words = quotes[0]
-    if any(find_excerpt(original[i - 1]["quote"], words) >= 0
-           and find_excerpt(candidates[i - 1]["quote"], words) < 0 for i in inputs):
+    masked, quotes = masked_quotes(visible)
+    # Masking preserves offsets and lets a denial cover a list of quoted words
+    # without carrying it across a new clause or a change of speaker.
+    for start, end, words in quotes:
+        if not re.search(denial + r"[\s、和及与]*$", masked[:start]):
+            continue
+        words = words.strip().rstrip(REPORT_ENDINGS)
+        if not words or not any(find_excerpt(original[i - 1]["quote"], words) >= 0
+                                and find_excerpt(candidates[i - 1]["quote"], words) < 0 for i in inputs):
+            continue
         for span in spans:
             offset = find_excerpt(visible, span)
             if 0 <= offset < end - 1 and offset + len(span) > start + 1:
