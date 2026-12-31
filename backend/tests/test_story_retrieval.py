@@ -864,6 +864,34 @@ def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("paired", [True, False])
+async def test_repeated_notice_distinguishes_same_turn_from_later_reply(paired):
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import select_story
+
+    question = "排练通知你听到的是几点？"
+    notice = "广播通知夜子排练已改到七点。"
+    turns = []
+    for reply in ("排练通知我收到了。", "排练通知我没收到。"):
+        turns.extend([(notice, reply), ("哦。", "嗯。")] if paired else [(notice, "嗯。"), ("哦。", reply)])
+    path = [(dict(session_id="s", position=i, message=m, reply=r), True, False, i)
+            for i, (m, r) in enumerate(turns)]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48, perspective=True, semantic=True)
+    review = {}
+
+    async def generate(*, messages, **kwargs):
+        review.update(json.loads(messages[-1]["content"]))
+        return '["不明"]'
+
+    await select_story(question, hits, generate, 8192, False, character="夜子")
+    assert [item["quote"] for item in review["candidates"]] == [
+        notice, "排练通知我收到了。", notice, "排练通知我没收到。",
+    ]
+    assert review["同轮回应"] == ([[1, 2], [3, 4]] if paired else [[1], [3]])
+    assert "核对接收" not in review
+
+
+@pytest.mark.asyncio
 async def test_sparse_replay_keeps_first_receipt_and_intervening_correction(story_session):
     _, session = story_session
     notice = "农场广播：每人领六袋种子，到东库领取。"

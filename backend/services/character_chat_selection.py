@@ -1184,10 +1184,24 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         instruction += _TIMELINE
     body["candidates"] = [{**item, "id": i} for i, item in enumerate(candidates, 1)]
     if character:
+        # Repeated wording identifies where a link matters. Only the original
+        # turn supplies the link, even when a notice recurs across a fork.
+        inputs = {item["id"]: item["quote"].rstrip(REPORT_ENDINGS)
+                  for item in body["candidates"] if item.get("role") == "user"}
+        counts = Counter(inputs.values())
+        replies = {i: [i] for i, text in inputs.items() if counts[text] > 1 and i not in receipts}
         for item in body["candidates"]:
             for source in item.pop("同轮输入", ()):
                 if source in receipts:
                     receipts[source].append(item["id"])
+                elif source in replies:
+                    replies[source].append(item["id"])
+        if replies:
+            body["同轮回应"] = list(replies.values())
+            instruction += (
+                "\n同轮回应每行是[重复输入编号,同轮回应编号…]。只有输入编号表示候选中无同轮回应。"
+                "同轮不证明本人收到，按原文判断，不把相邻轮次当作同轮。"
+            )
         if receipts:
             body["核对接收"] = list(receipts.values())
             instruction = (
