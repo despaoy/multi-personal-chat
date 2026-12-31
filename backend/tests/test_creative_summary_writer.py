@@ -101,12 +101,13 @@ async def test_partial_batch_keeps_sources_and_never_sends_inherited_or_non_stor
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("field", "part"), [
     ("evidence", "25元"), ("evidence", "75米"), ("evidence", "五元"), ("scene", "75米处。"),
+    ("evidence", "五度"), ("evidence", "五公斤"),
 ])
 async def test_new_summary_rejects_truncated_values_without_changing_existing_segments(branch, field, part):
     repo, session = branch
     old = repo.commit_turn(session, "first", "继续。", "原价125元。", "test")
     session = repo.get("1", session["id"])
-    turn = repo.commit_turn(session, "next", "继续。", "票价125元，优惠二十五元。我们到了3.75米处。", "test")
+    turn = repo.commit_turn(session, "next", "继续。", "票价125元，优惠二十五元。气温十二点五度，货重十五公斤。我们到了3.75米处。", "test")
     prior = dict(summary="旧摘要", sources=[dict(turn_id=old["id"], fingerprint=fingerprint(old))],
                  evidence=[dict(turn_id=old["id"], role="assistant", quote="25元")])
     session["state"]["summaries"] = [prior]

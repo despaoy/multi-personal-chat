@@ -2458,12 +2458,14 @@ def test_unpunctuated_direct_addresses_do_not_share_relay_details(intro):
     "25元", "车费12", "２５元", "75米", ".75米", "红布3", "红布3.", "５斤",
     "押金1", "押金1,", "250元", ",250元", "345,678.90元",
     "五元", "十五元", "原价二十", "一点开", "五日", "七件", "十二号门", "六年",
+    "五台", "五公斤", "五千克", "五厘米", "五毫升", "五度", "体温三十七", "七点五度",
 ])
 def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     from services.character_chat_selection import _selected
 
     text = ("小兰当面告诉夜子车费125元，餐费１２５元，红布3.75米，茶叶２．５斤，押金1,250元，总额12,345,678.90元。"
-            "原价二十五元，十一点开，二零二六年四月二十五日发货，共三百零七件，第三十二号门。")
+            "原价二十五元，十一点开，二零二六年四月二十五日发货，共三百零七件，第三十二号门。"
+            "签收十五台，货重一百二十五公斤，限重二十五千克，长十五厘米，药液十二点五毫升，体温三十七点五度。")
     candidates = [{"quote": text}, {"quote": "减免5元。"}]
     for review in (
         ["仅结果", ["目睹", "成立", 1, part]],
@@ -2480,6 +2482,8 @@ def test_excerpt_cannot_cut_a_number_in_dialogue_or_background(part):
     ("周三十一点出发", "十一点"), ("星期二十一点出发", "星期二"), ("礼拜五十点出发", "十点"),
     ("张三十一点开门", "张三"), ("李四十五号来访", "十五号"), ("房租三万一套", "三万"),
     ("三点十五分集合", "三点"), ("二零二六年", "二零二六年"), ("门票二十五元", "二十五元"),
+    ("三点五分开门", "五分"), ("体温三十七点五度", "三十七点五度"), ("长十五千米", "十五千米"),
+    ("三千一公斤", "三千"), ("二十万一台", "一台"), ("三千零一公斤", "三千零一"),
 ])
 def test_complete_numeric_excerpt_keeps_date_and_name_boundaries(text, span):
     from services.character_chat_selection import _selected
@@ -2491,6 +2495,7 @@ def test_complete_numeric_excerpt_keeps_date_and_name_boundaries(text, span):
 @pytest.mark.parametrize(("text", "price", "other"), [
     ("总价1,025元，原价125元，优惠0.25元，折后50元，补贴后25元。", "25元", "50元"),
     ("原价二十五元，折后十元，补贴后五元。", "五元", "十元"),
+    ("早晨三十七点五度，中午十度，晚上五度。", "五度", "十度"),
 ])
 def test_verified_number_uses_its_actual_position_after_a_longer_number(text, price, other):
     from services.character_chat_selection import _selected

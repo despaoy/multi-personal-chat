@@ -25,19 +25,29 @@ def plot_line(turn, role):
 
 
 _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
-_HAN_VALUE = re.compile(r"[零〇一二三四五六七八九两十百千万亿]{2,}")
+_MEASURE = r"(?:[元块角斤米度克升]|公[斤里]|[毫厘千]米|[毫千]克|毫升)"
+_HAN_VALUE = re.compile(rf"[零〇一二三四五六七八九两十百千万亿]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
+_VALUE_UNIT = re.compile(rf"{_MEASURE}|[件张根份本位人个台次年月日号点时分秒]")
 
 
 def _han_number_cuts(text):
     """Protect measured values, not arbitrary adjacent numerals in names or prose."""
     for match in _HAN_VALUE.finditer(text):
         start, end = match.span()
-        if end == len(text) or text[end] not in "元块角斤米件张根份本位人个次年月日号点时分秒度":
+        if end - start < 2:
             continue
         value = match[0]
+        # 点 is decimal only before fractional digits and a measure, never in 三点五分.
+        if "点" in value:
+            yield from range(start + 1, end)
+            continue
+        if not _VALUE_UNIT.match(text, end):
+            continue
         unit = text[end]
         if unit != "年" and not re.search(r"[十百千零〇]|[万亿]$", value):
             continue
+        if unit in "台公毫厘克升" and value.endswith(("百一", "千一", "万一", "亿一")):
+            end -= 1  # 三千一公斤 can be a price followed by a quantity.
         if unit in "点时日号" and text.endswith(("周", "星期", "礼拜"), 0, start):
             start += 1
         elif unit in "点时" and re.match(r"[三四五六七八九]十", value):
