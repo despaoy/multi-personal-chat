@@ -392,7 +392,7 @@ def _direct_yes_no_question(clause):
     return all(word.flag in {"d", "t"} for word in cut(prefix))
 
 
-def _spoken_question(outside, *, mixed_scene=False):
+def _spoken_question(outside, *, mixed_scene=False, after_location=False):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
     clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…~～〜啊呀"))[-1].strip()
     if clause.endswith("吗") or _direct_yes_no_question(clause):
@@ -412,6 +412,19 @@ def _spoken_question(outside, *, mixed_scene=False):
         return False
     if clause.endswith("来着"):
         return bool(re.search(r"[几哪啥]|多少|多久", clause))
+    # Bare 几 can also mean “a few”. After a location question accept a
+    # possession or a completed action addressed to the listener, not a request.
+    if after_location and clause.count("几") == 1:
+        prefix, _, quantity = clause.removesuffix("呢").partition("几")
+        if (quantity and not re.search(r"^我|问|说", prefix)
+                and (prefix.endswith("有") or re.fullmatch(r"[你您].*[了剩]", prefix))):
+            from jieba.posseg import cut
+
+            # Jieba can merge a measure and noun (几本书) into a single noun.
+            if next(cut("几" + quantity[0])).flag == "m" and all(
+                w.flag.startswith(("n", "m", "q")) for w in cut("几" + quantity)
+            ):
+                return True
     # Require one focus. Bare 几 and repeated quantities also occur in narration.
     parts = re.split(r"多少|(?<![十百\d])几[点号]|多久|啥", clause)
     if len(parts) != 2 or re.search(r"[都就也\s]", parts[1]):

@@ -162,6 +162,7 @@ def asks_mixed_scene(message, character, *, has_plot=True):
     if not locations and not re.search(r"还在|位置|定位|地点|怎么走|几号|谁家|地方叫", outside) and not _LANDMARK.search(outside):
         return False
     subjects, implicit_location, other = set(), False, False
+    after_location = False
     # A particle can separate two location questions written without punctuation.
     if len(locations) > 1:
         outside = re.sub(r"(?<=[呢啊呀啦呗])(?=\w)", "，", outside)
@@ -189,8 +190,13 @@ def asks_mixed_scene(message, character, *, has_plot=True):
             subjects.add(check["person"])
         elif _LANDMARK.match(clause) or _seeks_person(clause):
             implicit_location = True
-        elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause, mixed_scene=True)):
-            other = True
+        else:
+            other = other or bool(_OTHER_QUESTION.search(part.rstrip())) or _spoken_question(
+                clause, mixed_scene=True, after_location=after_location,
+            )
+            after_location = False
+            continue
+        after_location = part.rstrip().endswith(("?", "？"))
     return len(subjects) > 1 or ((bool(subjects) or implicit_location) and other)
 
 

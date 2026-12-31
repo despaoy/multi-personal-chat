@@ -134,6 +134,20 @@ def test_combined_location_requests(message):
     assert asks_mixed_scene(message, "夜子")
 
 
+@pytest.mark.parametrize("followup", ["母亲有几个名字", "你买了几张票", "你带了几本书呢"])
+def test_bare_quantity_immediately_after_location_question(followup):
+    assert asks_mixed_scene("我们现在在哪？" + followup, "夜子", has_plot=False)
+    assert not asks_mixed_scene("我们现在在哪？雨停了。" + followup, "夜子", has_plot=False)
+
+
+@pytest.mark.parametrize("statement", [
+    "我买了几张票", "她问了几个人", "你先去买几张票", "你买了十几张票", "她说母亲有几个名字",
+    "你买了几张票要退", "母亲有好几个名字", "你手里有几何图形",
+])
+def test_location_followed_by_statement_stays_location_only(statement):
+    assert not asks_mixed_scene("我们现在在哪？" + statement, "夜子", has_plot=False)
+
+
 def test_named_location_subject_survives_a_clause_break():
     assert asks_mixed_scene("夜子今晚住哪儿，人现在在哪儿，船改到什么时候开？", "夜子")
     assert asks_mixed_scene("船什么时候开，夜子人在哪儿？", "夜子")
