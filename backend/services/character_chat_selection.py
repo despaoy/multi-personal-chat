@@ -309,8 +309,15 @@ def _story_order(records, openings):
     # A manual setting follows its own opening, without assigning a date to the event it describes.
     for source, items in list(backgrounds.items()):
         anchor = {"父分支开场后": -1, "当前分支开场后": 0}.get(items[0].get("调整于"))
-        if anchor in backgrounds:
-            backgrounds[anchor].extend(backgrounds.pop(source))
+        if anchor is None:
+            continue
+        # The reviewer can cite the adjustment without quoting its opening.
+        opening = (openings or {}).get("父开场" if anchor == -1 else "开场")
+        if opening and opening[1]:
+            for item in items:
+                item["阶段"] = opening[1]
+        if anchor in backgrounds or items[0].get("阶段"):
+            backgrounds.setdefault(anchor, []).extend(backgrounds.pop(source))
     for source, items in sorted(backgrounds.items(), reverse=True):
         pivot = 0
         if source in (0, -1):

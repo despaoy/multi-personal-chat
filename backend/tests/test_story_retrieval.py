@@ -1853,6 +1853,24 @@ def test_manual_address_follows_the_matching_opening(scope, after, expected):
     assert "秘密" not in str(result)
 
 
+@pytest.mark.parametrize("scope", ["沿革", "仅结果", "含来源"])
+@pytest.mark.parametrize("after,expected", [
+    ("父分支开场后", ["紫衣", "小兰", "青竹"]),
+    ("当前分支开场后", ["紫衣", "青竹", "小兰"]),
+])
+def test_manual_address_keeps_its_stage_without_quoting_the_opening(scope, after, expected):
+    from services.character_chat_selection import _selected
+
+    openings = {"父开场": ("旧开场", "剧情阶段1"), "开场": ("新开场", "剧情阶段2")}
+    notes = [{"kind": "相处背景", "调整于": after, "content": "称呼玩家小兰。"}]
+    pool = [{"quote": "称呼玩家紫衣。", "阶段": "剧情阶段0"}, {"quote": "称呼玩家青竹。", "阶段": "剧情阶段1"}]
+    prefix = [] if scope == "沿革" else ["目睹", "成立"]
+    facts = [scope, ["资料", 1, "小兰"], [*prefix, 1, "紫衣"], [*prefix, 2, "青竹"]]
+    result = _selected(facts, pool, "夜子", openings=openings, references=notes)
+    assert [item["quote"] for item in result] == expected
+    assert "旧开场" not in str(result) and "新开场" not in str(result)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pivot_kind", ["story", "discussion"])
 async def test_direct_answers_preserve_the_same_fork_order_as_timelines(story_session, pivot_kind):
