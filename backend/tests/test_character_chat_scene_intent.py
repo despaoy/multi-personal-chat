@@ -17,6 +17,7 @@ def test_scene_question_keeps_the_location_shortcut(message):
 @pytest.mark.parametrize("message", [
     "夜子，红布定了多少米，我们现在在哪儿？",
     "夜子，我们现在在哪儿，红布定了多少米",
+    "我们现在在哪儿，你还记不记得口令",
     "旧约定还算数？我们现在在哪儿？",
     "现在在哪里？消息是谁告诉你的",
     "我转晕了 我们现在在哪儿？包裹是谁签收的？",

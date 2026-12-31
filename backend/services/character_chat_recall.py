@@ -354,10 +354,28 @@ def _context_order(rows, question):
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
 
 
+def _direct_yes_no_question(clause):
+    """Recognize 你听没听到 before the statement guards match 不知 or 记得."""
+    match = re.match(r"[你您](.*?)(?:([\u3400-\u9fff])[不没]\2|有没)", clause)
+    if not match or match[2] in ("时", "动"):  # 时不时、动不动
+        return False
+    tail = clause[match.end():]
+    if match[2] is None and not _KNOWLEDGE.match(tail):
+        return False
+    if re.search(r"[都也](?:不重要|没关系|不要紧|无所谓|一样)", tail):
+        return False
+    # Allow time and emphasis before the predicate, but not an embedded speaker or action.
+    if not match[1]:
+        return True
+    from jieba.posseg import cut
+
+    return all(word.flag in {"d", "t"} for word in cut(match[1]))
+
+
 def _spoken_question(outside, *, mixed_scene=False):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
     clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…~～〜啊呀"))[-1].strip()
-    if clause.endswith("吗"):
+    if clause.endswith("吗") or _direct_yes_no_question(clause):
         return True
     if re.search(r"不知|^别|(?<![你您])(?:知道|记[下得了])", clause):
         return False
