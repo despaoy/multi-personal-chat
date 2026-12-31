@@ -15,6 +15,7 @@ from character.story import (
     name_key,
     unique_excerpt_offset,
 )
+from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -24,9 +25,7 @@ from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     REPORT_ENDINGS,
-    STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
-    attributed_speech,
     grams,
     report_clauses,
     report_heading,

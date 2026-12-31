@@ -28,6 +28,7 @@ from character.story import (
     plot_line,
     unique_excerpt_offset,
 )
+from character.story_quotes import STORY_QUOTE_CHARS, quote_lines
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
@@ -39,7 +40,6 @@ from services.character_chat_policy import (
     is_local_only,
     local_endpoint_allowed,
 )
-from services.character_chat_recall import STORY_QUOTE_CHARS, quote_lines
 
 logger = logging.getLogger(__name__)
 SEGMENT_SIZE = 6

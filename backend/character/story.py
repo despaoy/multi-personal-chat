@@ -4,6 +4,7 @@ import re
 from unicodedata import normalize
 
 from character.quoted_erasure_authority import masked_quotes
+from character.story_quotes import quote_lines
 
 
 def name_key(text):
@@ -223,6 +224,13 @@ def contradicts_knowledge(quote, character, method):
     if method != "转述":
         return False
     return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
+
+
+def contains_knowledge_denial(text, actor):
+    """Check the same complete sentences as summary clues, including undelivered reports."""
+    return bool(actor and actor in name_key(text)) and any(
+        contradicts_knowledge(line, actor, "转述") for line in quote_lines(text, dialogue=True)
+    )
 
 
 def other_recipient(text, actor, names, start=None, end=None):

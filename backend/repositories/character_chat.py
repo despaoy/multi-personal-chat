@@ -12,7 +12,7 @@ from pydantic import ConfigDict, TypeAdapter, with_config
 from typing_extensions import TypedDict
 
 from character.chat_habits import HabitReplacementRequired, habit_replacements, shared_memory_needs_review
-from character.story import cast_titles, has_actor_card, name_key, plot_line, recipient_spans
+from character.story import cast_titles, contains_knowledge_denial, has_actor_card, name_key, plot_line, recipient_spans
 from db.character_chat_erasure import ERASURE_TABLE, SESSION_ROWS
 from db.character_chat_history import (
     HISTORY_NODES,
@@ -561,6 +561,10 @@ class CharacterChatRepository:
         previous = source["baseline"]["state"]
         for index, turn in enumerate(snapshots):
             roles = []
+            verified = not turns[index]["replaces_turn_id"] or all(
+                (turn["id"], role) in starts for role in ("user", "assistant")
+            )
+            denial = False
             for role, field in (("user", "message"), ("assistant", "reply")):
                 if not plot_line(turn, role):
                     continue
@@ -568,12 +572,15 @@ class CharacterChatRepository:
                 titles = cast_titles(start.get("creative", {}).get("settings", ()))
                 if name in titles:
                     roles.append(role)
+                elif verified and not roles and not denial:
+                    denial = contains_knowledge_denial(turn[field], name)
                 if spans := recipient_spans(turn[field], titles, name):
                     turn.setdefault("recipient_spans", {})[role] = spans
             # Missing roles on legacy snapshots mean "consult the previous checkpoint".
             # A rewritten line can instead have a verified empty scope.
             revised_line = (turn["id"], "assistant") in starts and plot_line(turn, "assistant")
-            if roles or (index and revised_line and namesake(previous)):
+            # An absent key cannot distinguish a legacy fork from a verified denial.
+            if roles or denial or (index and revised_line and namesake(previous)):
                 turn["namesake_roles"] = roles
             previous = turn["state_after"]
 

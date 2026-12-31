@@ -529,6 +529,23 @@ def test_actor_clue_filter_uses_source_cards_and_preserves_summary(branch, line,
     assert view["summaries"][0]["summary"] == "剧情仍保留。"
     assert segment["knowledge"] == [marker] and "knowledge_clues" not in segment
 
+    # Checkpoint the summary after the cast changed, then remove each parent.
+    last = repo.commit_turn(session, "next", "继续。", "雨停了。", "test")
+    parent = repo.get("1", sid)
+    for title in ("子分支", "孙分支"):
+        child = repo.create("1", parent["character_id"], title, source_session_id=parent["id"],
+                            source_revision=parent["revision"], source_turn_id=last["id"])
+        repo.delete_sessions("1", [parent])
+        parent = repo.get("1", child["id"])
+        source = parent["baseline"]["history"][0]
+        if not namesake and not keep:
+            assert source["namesake_roles"] == []
+        assert parent["state"]["summaries"] == [segment]
+        view = author_story_state(parent, [])
+        hints = knowledge_hints(parent["state"]["summaries"], [(dict(source, position=0),)],
+                                parent["character_id"], parent["character_revision"], session=parent)
+        assert bool(view["summaries"][0].get("knowledge_clues")) == bool(hints) == (keep or namesake)
+
 
 @pytest.mark.parametrize("roles,keep", [(None, True), (["user"], True), (["assistant"], False), ([], False)])
 def test_inherited_unknown_clue_requires_a_definite_identity(branch, roles, keep):
