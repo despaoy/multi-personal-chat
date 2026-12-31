@@ -54,7 +54,6 @@ from services.character_chat_policy import (
     require_local_provider,
 )
 from services.character_chat_recall import (
-    matched_exchange,
     paired_evidence,
     requests_original_words,
     split_word_match,
@@ -809,9 +808,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             # Check later disclosures as well as earlier events, even when the transcript fits.
             # Scene continuity stops at sensitive turns. Ordinary facts skip only those turns.
             hint_path = path if mixed_scene else (row for row in scoped if row[0]["id"] not in sensitive)
+            relay_path = None
+            if not story_vectors and not mixed_scene and complete_path and inherited and revision is not None:
+                relay_path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
             facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      review_dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
-                                     actor=character, record_clock=record_clock,
+                                     actor=character, record_clock=record_clock, relay_path=relay_path,
                                      opening_texts=tuple(text for text, _ in review.values()),
                                      identity_for=identity_for, restriction=restriction,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision,
@@ -819,11 +821,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                                            title_cache=title_cache))
             if mixed_scene:
                 return facts, scene_hits(path, review_dates, character), review
-            if not story_vectors:
-                relay_path = None
-                if complete_path and inherited and revision is not None:
-                    relay_path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
-                facts = matched_exchange(message, facts, character, relay_path)
             return facts, (), review
 
         def recover(primary, folded):

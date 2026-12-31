@@ -230,7 +230,7 @@ def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
 
 
 def test_sparse_roleplay_pairs_distinct_question_fragments_only_within_a_story_stage():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     question = "你亲眼见到放走了几只？站里还留着几只来着，这个数是谁说的？"
     first = "纪川亲眼看到救护站把两只雨燕放归了山谷。"
@@ -245,7 +245,7 @@ def test_sparse_roleplay_pairs_distinct_question_fragments_only_within_a_story_s
         path[0][0].update(changes)
         hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                                 perspective=True, actor="纪川")
-        return [item["quote"] for _, item in matched_exchange(question, hits, "纪川")]
+        return [item["quote"] for _, item in hits]
 
     selected = review()
     assert {first, second, distractor} <= set(selected)
@@ -283,7 +283,7 @@ def test_repeated_background_leaves_space_for_older_dialogue_without_direct_hits
 
 
 def test_older_delegation_keeps_the_linked_delivery_but_not_unrelated_followups():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     question = "封面和扉页都是你画的吧？你听谁说纸鸢是谁的？那扉页究竟是谁亲手画的，你能确定吗？"
     delivery = "林青把主编的这句话当面告诉了沈厘。"
@@ -297,7 +297,7 @@ def test_older_delegation_keeps_the_linked_delivery_but_not_unrelated_followups(
                 for i, line in enumerate(lines)]
         hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                                 perspective=True, actor="沈厘")
-        return [row["quote"] for _, row in matched_exchange(question, hits, "沈厘")]
+        return [row["quote"] for _, row in hits]
 
     assert delivery in selected(delivery)
     for other in ("林青当面告诉了小郑。", "阿远打电话告诉了沈厘。", "窗外起风了。" + delivery):
@@ -329,7 +329,7 @@ def test_vector_cut_keeps_only_same_utterance_delivery(monkeypatch, change):
 
 
 def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     first = "小纪告诉谢棠昨晚守到天亮。"
     weight = "谢棠给幼鸟称重，四十二克。"
@@ -341,7 +341,7 @@ def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
         path[0][0].update(changes)
         hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                                 perspective=True, actor="谢棠")
-        return [item["quote"] for _, item in matched_exchange(question, hits, "谢棠")]
+        return [item["quote"] for _, item in hits]
 
     question = "昨晚守到天亮的是谁？今天称出来多重？"
     selected = review(question, weight)
@@ -371,7 +371,7 @@ def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
 @pytest.mark.parametrize("actor", ["小画", "小云"])
 @pytest.mark.parametrize("boundary", [{}, {"session_id": "child"}, {"plot_stage": "分叉后"}])
 def test_fragment_ranking_excludes_actor_names_and_out_of_scope_matches(actor, boundary):
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     question = "昨晚守到天亮的是谁？画挂了几幅？"
     answer = f"{actor}在西墙上挂好三幅水彩画。"
@@ -385,14 +385,14 @@ def test_fragment_ranking_excludes_actor_names_and_out_of_scope_matches(actor, b
         for turn, *_ in path[-2:]:
             turn.update(boundary)
     hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor=actor)
-    selected = [item["quote"] for _, item in matched_exchange(question, hits, actor)]
+    selected = [item["quote"] for _, item in hits]
     assert answer in selected
     assert unrelated not in selected
     assert not any("东墙" in quote for quote in selected)
 
 
 def test_compound_questions_keep_an_addressed_report_with_its_correction():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     question = "灯一共几盏，是谁送到哪的？最初改到哪天，谁托谁告诉你的？后来你收到的最新安排呢？"
     count = "林夏到仓库核对了三盏摄影灯。"
@@ -404,7 +404,7 @@ def test_compound_questions_keep_an_addressed_report_with_its_correction():
                 for i, line in enumerate(lines)]
         hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                                 perspective=True, actor="林夏")
-        return {item["quote"] for _, item in matched_exchange(question, hits, "林夏")}
+        return {item["quote"] for _, item in hits}
 
     assert {count, report, update} <= review(count, report, update)
     assert report not in review(count, report, "夜幕降临。", update)
@@ -416,15 +416,44 @@ def test_compound_questions_keep_an_addressed_report_with_its_correction():
     assert elsewhere not in review(count, elsewhere, update)
 
 
+@pytest.mark.parametrize("padding", [12, 13, 14, 36])
+def test_lexical_review_checks_unique_evidence_before_truncation(padding):
+    from services.character_chat_recall import story_candidates
+
+    question = "戏装有几套，谁送到了哪里？谁托谁通知你几点试穿？后来改到几点？"
+    count = "林夏逐一核对标签，衣服共六套。"
+    report = "辛悦对林夏说：“我把衣裳拿到小厅，导演托我跟你说下午三点来。”"
+    update = "导演随后亲口告诉林夏，试穿改到下午五点。"
+    notes = [f"远方的白鸽飞过了第{i}座山。" for i in range(padding)]
+
+    def review(*extra, allowed=True, **changes):
+        lines = [count, report, update, *extra, *notes]
+        path = [(dict(session_id="s", position=i, message=line, reply="另有私事。" if i == 0 else "嗯。"),
+                 i > 0 or allowed, False, i) for i, line in enumerate(lines)]
+        path[0][0].update(changes)
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="林夏")
+        return {item["quote"] for _, item in hits}
+
+    selected = review()
+    assert {count, report, update} <= selected
+    assert "另有私事。" not in selected
+    for boundary in (dict(allowed=False), dict(session_id="parent"), dict(plot_stage="earlier"),
+                     dict(input_kind="discussion"), dict(input_kind="author")):
+        assert count not in review(**boundary)
+    other = "林夏买过两套桌椅。"
+    assert not {count, other}.intersection(review("雨停了。", other))
+
+
 def test_lexical_review_uses_spare_space_for_related_neighbors_only():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     def review(question, lines, *, allow_first=True):
         path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), i > 0 or allow_first, False, i)
                 for i, line in enumerate(lines)]
         hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                                 perspective=True, actor="夜子")
-        return [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+        return [item["quote"] for _, item in hits]
 
     question = "昨晚守夜的是你吗？明早谁做早饭，明晚谁值夜？周六早饭也归他吗？"
     schedule = "早餐一直由隔壁的林姨负责，一周七天都来。"
@@ -442,7 +471,7 @@ def test_lexical_review_uses_spare_space_for_related_neighbors_only():
 
 
 def test_numbered_pages_leave_room_for_the_item_among_its_accessories():
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     original = "夜子核对了货单，红木箱重十斤，樟木箱重七斤。"
     pages = [f"夜子在第{i}页写下，红木箱板重四斤，樟木箱板重三斤。" for i in range(1, 21)]
@@ -451,8 +480,8 @@ def test_numbered_pages_leave_room_for_the_item_among_its_accessories():
     def review(allowed):
         path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), i > 0 or allowed, False, i)
                 for i, line in enumerate([original, *pages])]
-        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True)
-        return [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor="夜子")
+        return [item["quote"] for _, item in hits]
 
     selected = review(True)
     assert len(selected) == 16
@@ -474,7 +503,7 @@ def test_numeric_series_requires_one_branch_and_a_change():
 
 @pytest.mark.parametrize("values", [[6, *range(1, 21)], [10, *range(1, 60), 10]])
 def test_numeric_series_keeps_both_occurrences_when_a_value_returns(values):
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
     from services.character_chat_selection import _shortlist
 
     question = "红木箱最初和现在各重几斤？"
@@ -484,7 +513,7 @@ def test_numeric_series_keeps_both_occurrences_when_a_value_returns(values):
     hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
                             perspective=True, actor="夜子")
     sources = []
-    _shortlist(question, matched_exchange(question, hits, "夜子"), False, roleplay=True, sources=sources)
+    _shortlist(question, hits, False, roleplay=True, sources=sources)
     assert len(sources) == 16
     assert sources[0][0] == 0 and sources[-1][0] == len(turns) - 1
 
@@ -1517,7 +1546,7 @@ def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed, h
 def test_requested_dates_keep_distinct_reactions_to_repeated_broadcasts(repeats):
     from datetime import datetime, timezone
 
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
     from services.character_chat_selection import _shortlist
 
     question = "夜子，按记录你1月2日和1月3日分别收到渡船通知了吗？"
@@ -1532,7 +1561,7 @@ def test_requested_dates_keep_distinct_reactions_to_repeated_broadcasts(repeats)
             rows.append((dict(id=str(i), session_id="s", position=i, message=notice, reply=reply), True, False, i))
     hits = story_candidates(question, rows, len(rows), 0, dates, limit=16, semantic=True, perspective=True,
                             actor="夜子", record_clock=datetime(2025, 1, 25, tzinfo=timezone.utc))
-    pool = _shortlist(question, matched_exchange(question, hits, "夜子"), False, roleplay=True)
+    pool = _shortlist(question, hits, False, roleplay=True)
     paired = {(pool[i - 1]["dialogue_date"], item["quote"]) for item in pool for i in item.get("同轮输入", ())}
     assert {("2025-01-02", "我没听见。"), ("2025-01-02", "我听清了。"), ("2025-01-03", "我听清了。")} <= paired
 
@@ -1691,7 +1720,7 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
 @pytest.mark.parametrize("noise", [0, 24])
 @pytest.mark.parametrize("boundary", ["none", "gap", "stage", "session", "revision", "author", "excluded"])
 def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     head = "夜子签收了六只装古籍的恒湿箱，暂存在北库。"
     next_line = "她陪修复师把其中两只送进了隔离室，其余的留在原处。"
@@ -1706,7 +1735,7 @@ def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
     path = [(turn, not (boundary == "excluded" and i == 1), False, i) for i, turn in enumerate(turns)]
     question = "夜子，那些恒湿箱刚到时放在哪个库，送走一部分后那儿还剩几只？"
     hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor="夜子")
-    pool = matched_exchange(question, hits, "夜子")
+    pool = hits
     quotes = [item["quote"] for _, item in pool]
     assert len(pool) <= 16
     assert (next_line in quotes) == (boundary == "none")
@@ -1748,7 +1777,7 @@ def test_full_vector_pool_reserves_one_local_continuation(boundary):
 
 @pytest.mark.parametrize("intro", ["", "小梅来到戏院，"])
 def test_repeated_broadcast_leaves_space_for_a_continuation_without_a_new_subject(intro):
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     notice = "广播提醒夜子，茶水在西边领取。"
     next_line = intro + "她陪修复师把其中两只送进了隔离室，其余的留在原处。"
@@ -1758,7 +1787,7 @@ def test_repeated_broadcast_leaves_space_for_a_continuation_without_a_new_subjec
             for i, (m, r) in enumerate(turns)]
     question = "夜子，那些恒湿箱刚到时放在哪个库，送走一部分后那儿还剩几只？"
     hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor="夜子")
-    quotes = [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+    quotes = [item["quote"] for _, item in hits]
     assert (next_line in quotes) == (not intro)
     assert quotes.count(notice) == 2 and {"我拿到茶了。", "我不想喝茶。"} <= set(quotes)
 
@@ -4848,7 +4877,7 @@ def test_marked_paraphrases_keep_returns_without_filling_the_embedding_batch(rep
     ("周二发货车够吗？", "发货", "开发货架的期限", 1, False),
 ])
 def test_split_query_relay_requires_a_shared_word_in_the_same_stage(question, original, update, stage, include):
-    from services.character_chat_recall import matched_exchange, story_candidates
+    from services.character_chat_recall import story_candidates
 
     first = f"剧院海报注明周二{original}。"
     change = f"队长托小齐转告林雨，{update}延至周五。"
@@ -4860,7 +4889,7 @@ def test_split_query_relay_requires_a_shared_word_in_the_same_stage(question, or
                for i, line in enumerate(lines)]
     hits = story_candidates(question, indexed, len(lines), 0, {}, limit=16,
                             semantic=True, perspective=True, actor="林雨")
-    selected = matched_exchange(question, hits, "林雨")
+    selected = hits
     assert [item["quote"] for _, item in selected] == ([first, change, notice] if include else [first])
 
 

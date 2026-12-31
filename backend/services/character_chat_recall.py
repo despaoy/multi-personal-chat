@@ -667,7 +667,7 @@ def _category_words(text, heads):
 
 def story_candidates(question, indexed, primary, folded, dates, *, limit, semantic=False,
                      perspective=False, mixed_scene=False, hints=(), actor=None, identity_for=None, record_clock=None,
-                     restriction=memory_write_restriction, opening_texts=()):
+                     restriction=memory_write_restriction, opening_texts=(), relay_path=None):
     """Fuse word matches and character bigrams on the active, recallable story path."""
     from knowledge.retrieval_core.tokenization import segment
 
@@ -1216,6 +1216,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         continuation = _continuation(anchors[:1], omitted, dates, question, actor, include_reply=True)
         if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
             hits.insert(1, continuation)
+    if lexical and actor:
+        return _matched_exchange(question, hits, actor, relay_path)
     return hits[:limit]
 
 
@@ -1374,8 +1376,9 @@ def _count_candidate(question, hits, actor):
     return match
 
 
-def matched_exchange(question, hits, actor, relay_path=None):
-    """Filter the existing shortlist for roleplay review without a vector ranker."""
+def _matched_exchange(question, candidates, actor, relay_path):
+    """Use the full local pool only for unique supplements, never for turn expansion."""
+    hits = candidates[:STORY_READER_LIMIT]
     direct = [hit for hit in hits if not hit[0].get("semantic_only")]
     if not direct or len(direct) == len(hits):
         return hits
@@ -1389,11 +1392,15 @@ def matched_exchange(question, hits, actor, relay_path=None):
     scoped = [(loc, item) for loc, item in hits if (loc["session_id"], item.get("阶段")) in scopes]
     parts = story_subquestions(question)
     supplements = [hit for part in parts for hit in _fragment_matches(part, scoped, actor)]
-    if parts and len(scopes) == 1 and len(hits) < STORY_READER_LIMIT:
-        supplements.extend((_linked_speech(scoped, actor), _count_candidate(question, scoped, actor)))
-    return [hit for hit in hits if hit is relay or hit in supplements
-            or hit[0].get("continuation") or hit[0]["position"] in anchors
-            or any(term in hit[1]["quote"].casefold() for term in terms)]
+    selected = [hit for hit in hits if hit is relay or hit in supplements
+                or hit[0].get("continuation") or hit[0]["position"] in anchors
+                or any(term in hit[1]["quote"].casefold() for term in terms)]
+    if parts and len(scopes) == 1 and len(selected) < STORY_READER_LIMIT:
+        scoped.extend((loc, item) for loc, item in candidates[STORY_READER_LIMIT:STORY_CANDIDATE_LIMIT]
+                      if loc.get("semantic_only") and (loc["session_id"], item.get("阶段")) in scopes)
+        supplements = (_linked_speech(scoped, actor), _count_candidate(question, scoped, actor))
+        selected.extend(hit for hit in supplements if hit and hit not in selected)
+    return selected[:STORY_READER_LIMIT]
 
 
 def _fork_relay_candidate(hits, path, actor):
