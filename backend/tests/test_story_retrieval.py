@@ -1126,7 +1126,9 @@ async def test_nested_relationship_has_one_citable_source(story_session, edited_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("timing,count", [("before", 0), ("after", 1), ("tone", None)])
+@pytest.mark.parametrize("timing,count", [
+    ("before", 0), ("after", 1), ("tone", None), ("fork_first", None), ("fork_second", 1),
+])
 async def test_manual_address_order_uses_the_summary_change_not_the_last_save(story_session, timing, count):
     from services.character_chat import CharacterChatService
 
@@ -1136,11 +1138,18 @@ async def test_manual_address_order_uses_the_summary_change_not_the_last_save(st
     def save(stage):
         return repo.update_relationship("1", sid, repo.current_revision("1", sid), stage, "夜子称呼玩家小鹿。")
 
-    if timing != "after":
+    if timing in ("before", "tone"):
         session = save("familiar")
-    repo.commit_turn(session, "first", "我当面跟夜子说：“叫我麦子吧。”", "好。", "test")
+    if timing == "fork_second":
+        repo.commit_turn(session, "planning", "换个场景。", "好。", "test", input_kind="discussion")
+        session = repo.get("1", sid)
+    pivot = repo.commit_turn(session, "first", "我当面跟夜子说：“叫我麦子吧。”", "好。", "test")
     if timing != "before":
         save("close")
+    if timing.startswith("fork"):
+        child = repo.create("1", session["character_id"], "子分支", source_session_id=sid,
+                            source_revision=repo.current_revision("1", sid), source_turn_id=pivot["id"])
+        sid = child["id"]
 
     async def generate(*, messages, stream=True, **kwargs):
         if stream:

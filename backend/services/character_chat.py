@@ -197,6 +197,28 @@ def _review_recall_scope(session, turns, restriction):
     return 0, sensitive
 
 
+def _parent_summary_boundary(session, history, relationship):
+    """Only neighboring parent checkpoints can prove an inherited change after a turn."""
+    parent = session.get("source_session_id")
+    anchor = relationship.get("source_turn_id")
+    if not parent or not anchor or not history or history[-1]["id"] != session.get("source_turn_id"):
+        return None
+    boundary = None
+    for index in reversed(range(len(history))):
+        turn = history[index]
+        state = turn.get("state_after") or {}
+        if turn.get("session_id") != parent or not state.get("creative"):
+            return None
+        prior = state.get("relationship", {})
+        if boundary is not None:
+            return boundary if "summary" in prior and prior["summary"] != relationship.get("summary") else None
+        if prior != relationship:
+            return None
+        if turn["id"] == anchor:
+            boundary = index + 1
+    return None
+
+
 def _review_openings(session, turns, raw, recall_start):
     """Validate the fork against the original pivot, even when it was a discussion."""
     history = session["baseline"]["history"]
@@ -330,8 +352,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     recall_start, sensitive = _review_recall_scope(session, turns, restriction) if complete_path and prose else (0, set())
     # Compare against the complete path, before hiding discussion and source turns.
     adjustment = None
-    if review_role and summary_after is not None and not (recall_start or sensitive):
-        adjustment = len(inherited) + summary_after
+    if review_role and not (recall_start or sensitive) and relationship.get("origin") == "user":
+        adjustment = (len(inherited) + summary_after if summary_after is not None
+                      else _parent_summary_boundary(session, inherited, relationship))
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
