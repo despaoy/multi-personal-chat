@@ -394,6 +394,33 @@ def test_older_delegation_keeps_the_linked_delivery_but_not_unrelated_followups(
         assert other.split("。")[-2] + "。" not in selected(other)
 
 
+@pytest.mark.parametrize("size", [16, 17, 48])
+@pytest.mark.parametrize("change", ["none", "session", "stage", "turn"])
+def test_spare_reader_slots_keep_hearing_context_only_for_the_same_turn(monkeypatch, size, change):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "明天在图书馆几楼集合？"
+    notice = "老师通知小安明天在图书馆三楼集合。"
+    reaction = "她戴着耳机，什么都没听到。"
+    hits = [(dict(session_id="s", position=i, sequence=0, semantic_only=True),
+             dict(role="user", quote=text, 阶段="A"))
+            for i, text in enumerate([notice, *(f"第{i}天练舞。" for i in range(size - 2))])]
+    hits.append((dict(session_id="t" if change == "session" else "s", position=size if change == "turn" else 0,
+                      sequence=0, semantic_only=True),
+                 dict(role="assistant", quote=reaction, 阶段="B" if change == "stage" else "A")))
+
+    class Vectors:
+        def embed_texts(self, texts):
+            return np.array([[float(t in (question, notice))] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    pool = _shortlist(question, hits, True, roleplay=True, actor="小安")
+    assert [item["quote"] for item in pool] == ([notice, reaction] if change == "none" else [notice])
+
+
 @pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])
 def test_vector_cut_keeps_only_same_utterance_delivery(monkeypatch, change):
     import numpy as np

@@ -102,12 +102,17 @@ def _diverse_fact_order(order, scores, documents, budget):
     return chosen + remaining
 
 
+def _turn_key(hit):
+    loc, item = hit
+    return loc.get("session_id"), loc["position"], item.get("阶段")
+
+
 def _paired_order(hits, indices, budget, scores, documents):
     """Rank repeated notices with their reactions, which rarely resemble the question."""
     reports = {}
     replies = {}
-    for i, (loc, item) in enumerate(hits[:budget]):
-        turn = loc.get("session_id"), loc["position"], item.get("阶段")
+    for i, (_, item) in enumerate(hits[:budget]):
+        turn = _turn_key(hits[i])
         if item["role"] == "user":
             reports.setdefault((turn[0], turn[2], report_key(item["quote"])), {})[turn] = i
         else:
@@ -350,19 +355,31 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                     for i in marked:
                         if not spare:
                             break
-                        loc, item = hits[i]
+                        _, item = hits[i]
                         companions = [j for j in range(direct) if j not in indices[:limit]
-                                      and hits[j][0]["position"] == loc["position"]
+                                      and _turn_key(hits[j]) == _turn_key(hits[i])
                                       and hits[j][1]["role"] != item["role"]]
                         if len(companions) <= len(spare):
                             for j in companions:
                                 indices[spare.pop(0)] = j
         if actor and not scenes and len(indices) < limit < len(hits):
+            ranked = tuple(indices)
             _include_linked_notice(hits, indices, actor)
+            if roleplay and not mixed_scene and len(indices) < limit:
+                # A response can qualify what was actually heard. Restore it
+                # only from the authorized pool, without displacing ranked hits.
+                replies = {_turn_key(hit): i for i, hit in enumerate(hits)
+                           if hit[1]["role"] == "assistant" and hit[0]["sequence"] == 0}
+                for i in ranked:
+                    j = replies.get(_turn_key(hits[i]))
+                    if hits[i][1]["role"] == "user" and j is not None and j not in indices:
+                        indices.append(j)
+                        if len(indices) == limit:
+                            break
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
-            positions = {hits[i][0]["position"] for i in indices if i not in paired}
-            hits = [hit for i, hit in enumerate(hits) if i in paired or hit[0]["position"] in positions]
+            turns = {_turn_key(hits[i]) for i in indices if i not in paired}
+            hits = [hit for i, hit in enumerate(hits) if i in paired or _turn_key(hit) in turns]
         else:
             hits = [hits[i] for i in indices[:limit]]
 
