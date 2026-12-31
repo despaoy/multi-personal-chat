@@ -126,7 +126,7 @@ async def test_small_roleplay_pool_checks_knowledge_before_returning_quotes(vect
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "夜子"
         calls.append([item["quote"] for item in body["candidates"]])
-        return '["全部",["转述","成立",2]]' if informed else '["不知"]'
+        return json.dumps(["全部", ["转述", "成立", 2, report["quote"]]]) if informed else '["不知"]'
 
     result = await select_story(question, hits, generate, 8192, vectors, character="夜子")
     assert calls == [[line["quote"] for line in lines]]
@@ -2985,7 +2985,8 @@ async def test_visibility_check_blocks_private_updates_and_implicit_relay_source
     for ids in ([True], [0], [4], [2, 2], "2"):
         with pytest.raises(StorySelectionError):
             await review({"未获悉": ids, "依据": partial})
-    for decision in (partial, {"未获悉": [2], "依据": ["续写"]}, {"未获悉": [], "依据": []},
+    for decision in (partial, ["全部", ["亲历", "成立", 1]], ["全部", ["转述", "成立", 1]],
+                     {"未获悉": [2], "依据": ["续写"]}, {"未获悉": [], "依据": []},
                      {"未获悉": [], "依据": partial, "接收": []},
                      {"未获悉": [2], "依据": ["全部", ["亲历", "成立", 1]]},
                      '{"未获悉":[2],"依据":["沿革",[2,"七点十分"]],"未获悉":[]}',

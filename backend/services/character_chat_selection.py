@@ -834,7 +834,6 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             )}
     infer_scope = scope in ("仅结果", "含来源")
     ordered = bool(gaps) or (infer_scope and len(facts) > 1)
-    allow_full_line = scope == "全部"  # Legacy reader format.
     results_only = scope == "仅结果"
     if gaps and not infer_scope and scope != "部分":
         raise ValueError("Unexpected unknown answer")
@@ -872,7 +871,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             sources.add(source)
             selected[key] = {**item, "提问顺序": position}
             continue
-        if not isinstance(fact, list) or len(fact) not in (3, 4, 5, 6):
+        if not isinstance(fact, list) or len(fact) not in (4, 5, 6):
             raise ValueError("Invalid story fact")
         method, status, i, *excerpt = fact
         expected = None
@@ -896,9 +895,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             raise ValueError("Invalid fact status")
         if method not in ("亲历", "目睹", "转述") or type(i) is not int or not 1 <= i <= len(candidates):
             raise ValueError("Invalid fact source")
-        if not excerpt and (not allow_full_line or method == "目睹"):
-            raise ValueError("Explicit story excerpt required")
-        span = excerpt[0] if excerpt else candidates[i - 1]["quote"]
+        span = excerpt[0]
         if not isinstance(span, str) or not span.strip():
             raise ValueError("Invalid story excerpt")
         relay = {}

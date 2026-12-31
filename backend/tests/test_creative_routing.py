@@ -793,7 +793,7 @@ async def test_full_roleplay_projects_knowledge_before_answer(long_story, label)
             body = json.loads(messages[-1]["content"])
             assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
             assert '["续写"]' in messages[0]["content"]
-            return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1]]',
+            return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1,"星河剧院"]]',
                     "不知": '["不知"]', "续写": '["续写"]'}[label]
         text = "".join(m["content"] for m in messages)
         assert ("蓝伞" in text) == (label == "续写")
@@ -883,7 +883,7 @@ async def test_roleplay_keeps_the_disclosure_even_without_word_overlap(long_stor
         if not stream:
             items = json.loads(messages[-1]["content"])["candidates"]
             assert [q["quote"] for q in items] == [turns[0]["message"], turns[0]["reply"]]
-            return '["全部",["转述","成立",2]]'
+            return '["全部",["转述","成立",2,"妃收到我的短信，得知我选了红披风。"]]'
         text = "".join(m["content"] for m in messages)
         assert "红披风" in text and "道歉" not in text
         return "你发短信说选了红披风。"
@@ -910,7 +910,7 @@ async def test_roleplay_correction_across_history_cut(long_story, window, inform
         if not stream:
             pool = json.loads(messages[-1]["content"])["candidates"]
             assert [q["quote"] for q in pool] == [old, new]
-            return json.dumps(["全部", ["转述", "成立", 2 if informed else 1]])
+            return json.dumps(["全部", ["转述", "成立", 2 if informed else 1, "南门" if informed else "北门"]])
         content = "".join(m["content"] for m in messages)
         assert ("南门" in content) == informed
         assert ("北门" in content) != informed
@@ -939,7 +939,7 @@ async def test_root_opening_informs_perspective_before_history_is_filtered(branc
             data = json.loads(messages[-1]["content"])
             assert premise in data["branch_hypothesis"]
             assert "白鹭" in data["candidates"][0]["quote"]
-            return '["全部",["亲历","成立",1]]' if present else '["不知"]'
+            return '["全部",["亲历","成立",1,"钥匙交给白鹭"]]' if present else '["不知"]'
         assert ("白鹭" in str(messages)) == present
         return "好。"
 
@@ -1066,7 +1066,7 @@ async def test_sibling_branches_review_their_own_disclosure(branch, padding):
                 assert "【剧情阶段1】商行今天搬家。" in data["branch_hypothesis"]["父开场"]
                 assert data["candidates"][0]["阶段"] == "剧情阶段1"
                 assert data["candidates"][0]["quote"] == handoff
-                return '["全部",["转述","成立",1]]' if informed else '["不知"]'
+                return json.dumps(["全部", ["转述", "成立", 1, handoff]]) if informed else '["不知"]'
             assert (handoff in str(messages)) == bool(informed)
             return "好。"
 
@@ -1124,7 +1124,7 @@ async def test_roleplay_reader_keeps_knowledge_with_its_source(long_story):
         body = json.loads(messages[-1]["content"])
         assert body["character"] == "妃"
         assert [item["quote"] for item in body["candidates"]] == lines
-        return '["全部",["转述","成立",2]]'
+        return json.dumps(["全部", ["转述", "成立", 2, lines[1]]])
 
     result = await generate_character_response(replace(request, context_window_tokens=4800, max_tokens=512), generate)
     current = result.plan.messages[-1]["content"]
