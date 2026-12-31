@@ -62,6 +62,10 @@ function describeRelationshipDimensions(dimensions?: CharacterChatRelationshipDi
   return `交流语气：${tone}。聊天中的话题推进：${initiative}。`;
 }
 
+function editorText(text: string) {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 function hasTurn(snapshot: CharacterChatSnapshot, turnId: string) {
   return snapshot.turns.some(turn => turn.id === turnId)
     || snapshot.session.baseline.history.some(turn => turn.id === turnId);
@@ -523,7 +527,8 @@ function ChatWorkspace() {
   }, [session, snapshot, storySummaries, editing, run, applySnapshot, refreshAfterChange, resetDraft]);
 
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
-  const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
+  const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && ending
+    && editorText(replyDraft.text) !== editorText(ending.reply);
 
   async function saveCreativeDraft<T>(base: CharacterChatSession, save: Promise<T>): Promise<T> {
     try {

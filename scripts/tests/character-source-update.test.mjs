@@ -1028,7 +1028,7 @@ test('creative ending changes confirm only manual records anchored to this turn 
   const prompts = [], writes = [];
   globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} },
     confirm: message => { prompts.push(message); return false; } };
-  const turn = { id: 'last', message: '抬头', input_kind: 'story', reply: '月亮', replaces_turn_id: 'before', can_restore_reply: true };
+  const turn = { id: 'last', message: '抬头', input_kind: 'story', reply: '月亮\r\n星光\r海风', replaces_turn_id: 'before', can_restore_reply: true };
   const memory = { id: 'key', content: '共用一把铜钥匙', origin: 'user', status: 'confirmed',
     source_session_id: 'room', source_turn_id: turn.id };
   const session = { id: 'room', character_id: character.id, character, title: '海岛', revision: 4,
@@ -1057,6 +1057,12 @@ test('creative ending changes confirm only manual records anchored to this turn 
     await click(renderer, '恢复上一版回复');
     assert.match(prompts[1], /当前回复将保留/);
     await click(renderer, '编辑回复');
+    await change(field('creative-reply'), '月亮\n星光\n海风');
+    assert.equal(button(renderer, '保存回复').props.disabled, true);
+    await submit('保存回复');
+    assert.equal(prompts.length, 2);
+    await change(field('creative-reply'), '月亮\n星光\n海风\n');
+    assert.equal(button(renderer, '保存回复').props.disabled, false);
     await change(field('creative-reply'), '月亮。');
     await submit('保存回复');
     assert.equal(field('creative-reply').props.value, '月亮。');

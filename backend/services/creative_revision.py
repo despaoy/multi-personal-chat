@@ -39,6 +39,11 @@ def can_restore_reply(repo, session, current):
     return True
 
 
+def _editor_text(reply):
+    """Match textarea line endings only for the no-change check."""
+    return reply.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def revise_reply(repo, owner, session_id, turn_id, *, revision, request_id, reply=None, restore_turn_id=None):
     if (reply is None) == (restore_turn_id is None):
         raise ValueError("请选择编辑回复或恢复上一版")
@@ -70,7 +75,7 @@ def revise_reply(repo, owner, session_id, turn_id, *, revision, request_id, repl
     current = repo.require_latest_turn(owner, session_id, turn_id)
     if current["input_kind"] not in {"story", "author"}:
         raise ValueError("只能修改剧情输入或作者指令对应的回复")
-    if reply == current["reply"]:
+    if reply is not None and _editor_text(reply) == _editor_text(current["reply"]):
         raise ValueError("回复内容未变化，无需保存")
     session, _, state, _ = repo.before_turn(owner, session_id, turn_id, include_history=False)
     if session["revision"] != revision:
