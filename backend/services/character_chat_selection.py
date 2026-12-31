@@ -59,10 +59,10 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 
 _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
-普通格式：问施事、传话人、途径或多次转述用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次，来源和获知方式随对应事实填写，不另占项。未知填 ["不明"]，易混时用 ["不明",事实序号,问句片段]。比较题不另列结论。状态选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
+普通格式：问施事、传话人、途径或多次转述用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次，来源和获知方式随对应事实填写，不另占项。未知在原位填 ["不明"]，易混时用 ["不明",问句片段]，片段从问题中逐字摘取，最多24字，不写序号。比较题不另列结论。状态选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
 别人告知（包括当面）用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。第一编号必须逐字包含答案，第二编号必须逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。同句才重复编号。逐项更新，保留未改的值，对应不明填不明。
-例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
+例：1「小安看到甲班在南楼，乙班没定」。问甲班在哪、乙班呢，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明","乙班呢"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。"""
 
@@ -1098,7 +1098,17 @@ def _parallel_question_breaks(parts):
 
 def _question_fragments(records, question, scope):
     """Return question labels and the ordinals independently located in a compound question."""
-    labels = [(i, r) for i, r in enumerate(records) if isinstance(r, list) and len(r) == 3 and r[0] == "不明"]
+    numbered = scope in ("含来源", "仅结果")
+    labels = []
+    for i, record in enumerate(records):
+        if not isinstance(record, list) or not record or record[0] != "不明":
+            continue
+        # A fact and its provenance occupy one slot even when asked separately.
+        # Timeline excerpts can outnumber facts and still require explicit ordinals.
+        if numbered and len(record) == 2 and isinstance(record[1], str):
+            record = ["不明", i + 1, record[1]]
+        if len(record) == 3:
+            labels.append((i, record))
     if not labels:
         return {}, set()
     outside, _ = masked_quotes(question)
@@ -1106,7 +1116,6 @@ def _question_fragments(records, question, scope):
     outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
     parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
     breaks = _parallel_question_breaks(parts)
-    numbered = scope in ("含来源", "仅结果")
     fragments = {}
     located = set()
     for index, record in labels:

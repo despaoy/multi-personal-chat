@@ -862,6 +862,25 @@ def test_unknown_label_must_belong_to_its_parallel_question(scope, separator):
         assert result["未知项"] == [2] and "未知问句" not in result
 
 
+def test_source_followup_is_part_of_the_fact_before_an_unknown_answer():
+    from services.character_chat_selection import _selected
+
+    question = "肖棠叫你带什么？怎么通知你的？她让芸舟带的又是什么？"
+    pool = [dict(role="user", quote="肖棠发短信告诉江澄带白手套。")]
+    report = ["转述", "成立", [1, 1], "白手套", "肖棠", "短信"]
+    fragment = "她让芸舟带的又是什么"
+
+    def review(gap):
+        return _selected(["含来源", report, gap], pool, "江澄", question=question)
+
+    result, = review(["不明", fragment])
+    assert result["未知项"] == [2] and result["未知问句"] == {2: fragment}
+    assert (result["quote"], result["传递方式"]) == ("白手套", "短信")
+    for gap in (["不明", 3, fragment], ["不明", "没有问过的事"]):
+        with pytest.raises(ValueError):
+            review(gap)
+
+
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_parallel_unknown_before_a_shared_followup_keeps_its_question_number(scope):
     from services.character_chat_selection import _selected
