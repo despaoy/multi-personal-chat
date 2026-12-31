@@ -184,7 +184,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=(),
-                       persona=None, today=None, adjustment=None):
+                       persona=None, today=None, adjustment=None, adjustment_positions=None):
     candidates = []
     namesakes = ()
     if hits or scenes:
@@ -196,9 +196,14 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
             if sources:
                 historical, namesakes = await asyncio.to_thread(identity_for, sources)
                 identity = identity or historical
-                if adjustment is not None:
+                if adjustment is not None and (adjustment_positions is None or any(
+                    position in adjustment_positions for position, _, _ in sources
+                )):
                     before = sum(position < adjustment for position, _, _ in sources)
-                    references = tuple({**note, _BEFORE_EDIT: before}
+                    timing = {_BEFORE_EDIT: before}
+                    if adjustment_positions is not None and openings:
+                        timing["调整于"] = "父分支开场前" if "父开场" in openings else "当前分支开场前"
+                    references = tuple({**timing, **note}
                                        if note["kind"] == "相处背景" else note for note in references)
         except Exception as exc:
             raise StorySelectionError() from exc
@@ -349,9 +354,11 @@ def _story_order(records, openings):
             if source == -1 and "开场" in openings:
                 targets.add(openings["开场"][1])
             # Filtering out every parent discussion can leave both openings unnumbered.
-            pivot = next((i for i, stage in enumerate(stages) if stage in targets and not (
-                source == 0 and selected[i].get("调整于") in ("父分支开场后", "当前分支开场前")
-            )), len(selected))
+            earlier = {"父分支开场前"}
+            if source == 0:
+                earlier.update(("父分支开场后", "当前分支开场前"))
+            pivot = next((i for i, stage in enumerate(stages)
+                          if stage in targets and selected[i].get("调整于") not in earlier), len(selected))
         elif after := re.fullmatch(r"剧情阶段(\d+)开场后", items[0].get("调整于", "")):
             # Empty forks can leave a numbered adjustment with no quoted opening or same-stage event.
             target = int(after[1])

@@ -1208,6 +1208,41 @@ async def test_parent_adjustment_precedes_child_opening_without_visible_parent_l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["visible", "discussion", "excluded", "mixed", "first"])
+async def test_ancestor_setting_order_requires_visible_evidence_and_adjacent_snapshots(story_session, case):
+    repo, root = story_session
+    kind = "discussion" if case == "discussion" else "story"
+    if case != "first":
+        first = repo.commit_turn(root, "one", "夜子叫玩家安安。", "嗯。", "test", input_kind=kind)
+        root = repo.get("1", root["id"])
+    pivot = repo.commit_turn(root, "two", "夜子叫玩家星星。", "嗯。", "test", input_kind=kind)
+    root = repo.update_relationship("1", root["id"], root["revision"] + 1, "close", "夜子叫玩家小鹿。")
+    parent = repo.create("1", root["character_id"], "中途", hypothesis="夜子叫玩家紫衣。",
+                         source_session_id=root["id"], source_revision=root["revision"], source_turn_id=pivot["id"])
+    turn = repo.commit_turn(parent, "next", "夜子叫玩家小满。", "嗯。", "test")
+    child = repo.create("1", root["character_id"], "子分支", hypothesis="夜子叫玩家青竹。",
+                        source_session_id=parent["id"], source_revision=parent["revision"] + 1, source_turn_id=turn["id"])
+    if case == "excluded":
+        child["state"]["summary_excluded_turn_ids"] = [first["id"]]
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "好。"
+        data = json.loads(messages[-1]["content"])
+        if case != "visible":
+            assert "设置调整前的候选条数" not in str(data)
+            return '["不明"]'
+        assert data["references"][0]["设置调整前的候选条数"] == 2
+        return '["沿革",["资料",1,"小鹿"],["父开场","紫衣"],[2,"星星"]]'
+
+    question = "我们现在在哪里，我先后叫什么名字？" if case == "mixed" else "夜子，我先后叫什么名字？"
+    request = prepare_request(child, [], question, complete_path=True)
+    result = await generate_character_response(request, generate)
+    if case == "visible":
+        assert [item["quote"] for item in _answer_evidence(result)] == ["星星", "小鹿", "紫衣"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("restore", [False, True])
 async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, restore):
     repo, root = story_session

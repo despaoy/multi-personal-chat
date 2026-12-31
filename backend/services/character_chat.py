@@ -198,20 +198,24 @@ def _review_recall_scope(session, turns, restriction):
     return 0, sensitive
 
 
-def _parent_summary_boundary(session, history, relationship):
-    """Only neighboring parent checkpoints can prove an inherited change after a turn."""
+def _inherited_summary_boundary(session, history, relationship, *, direct_only):
+    """Follow an unchanged setting back to adjacent checkpoints on its original branch."""
     parent = session.get("source_session_id")
     anchor = relationship.get("source_turn_id")
-    if not parent or not anchor or not history or history[-1]["id"] != session.get("source_turn_id"):
+    if (not parent or not anchor or not history or history[-1].get("session_id") != parent
+            or history[-1]["id"] != session.get("source_turn_id")):
         return None
     boundary = None
     for index in reversed(range(len(history))):
         turn = history[index]
         state = turn.get("state_after") or {}
-        if turn.get("session_id") != parent or not state.get("creative"):
+        branch = turn.get("session_id")
+        if not branch or not state.get("creative") or (direct_only and branch != parent):
             return None
         prior = state.get("relationship", {})
         if boundary is not None:
+            if branch != history[boundary - 1]["session_id"]:
+                return None
             return boundary if "summary" in prior and prior["summary"] != relationship.get("summary") else None
         if prior != relationship:
             return None
@@ -354,9 +358,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     recall_start, sensitive = _review_recall_scope(session, turns, restriction) if complete_path and prose else (0, set())
     # Compare against the complete path, before hiding discussion and source turns.
     adjustment = None
+    adjustment_positions = None
     if review_role and not (recall_start or sensitive) and relationship.get("origin") == "user":
-        adjustment = (len(inherited) + summary_after if summary_after is not None
-                      else _parent_summary_boundary(session, inherited, relationship))
+        if summary_after is not None:
+            adjustment = len(inherited) + summary_after
+        else:
+            adjustment = _inherited_summary_boundary(session, inherited, relationship, direct_only=mixed_scene)
+            if adjustment is not None:
+                branch = inherited[adjustment - 1]["session_id"]
+                if branch != session["source_session_id"]:
+                    adjustment_positions = {i for i, t in enumerate(inherited) if t.get("session_id") == branch}
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
@@ -364,7 +375,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         if len(review_parts) > 1 and not (recall_start or sensitive):
             review_starts = tuple(len(inherited) + len(turns) - back for back, _ in review_parts)
         opening, parent_opening = _review_openings(session, turns, review_parts, recall_start)
-        if adjustment is not None and summary_after is None and opening:
+        if adjustment is not None and summary_after is None and adjustment_positions is None and opening:
             updated_at = "父分支开场后" if parent_opening else "当前分支开场前"
         elif "summary" in edits:
             offset = edits["summary"][0]
@@ -818,7 +829,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             identity_for=identity_for, today=today,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),
-                                            persona=settings["persona"] if character else None, adjustment=adjustment)
+                                            persona=settings["persona"] if character else None, adjustment=adjustment,
+                                            adjustment_positions=adjustment_positions)
                 # An empty pool after filtering must not invite the writer to invent a scene.
                 if (character and quotes is None and (not mixed_scene or recall_start or sensitive)
                         or scoped_scene and not quotes):
