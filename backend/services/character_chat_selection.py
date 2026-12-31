@@ -518,6 +518,26 @@ def _field_offset(fields, span, start=0, *, character="", longer=()):
 _DISPATCH_PREFIX = r"(?:随后|接着|然后|刚才|昨晚|昨天|前天)?"
 
 
+def _verified_route(notice, sender, channel):
+    """Parse the dispatch before comparing the reader's untrusted excerpts."""
+    from jieba.posseg import cut
+
+    heading = re.split(ADDRESS_PATTERN, notice.strip(), maxsplit=1)[0]
+    if not any(word in heading for word in ("电话", "短信")):
+        return True
+    route = re.match(
+        rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))",
+        heading,
+    )
+    if not route or route[1] != sender or not channel or channel not in route[2]:
+        return False
+    # A sender excerpt can itself swallow an intention or an intermediary.
+    words = list(cut(sender))
+    return not sender.endswith("计划") and (
+        len(words) == 1 or all(tag.startswith(("n", "eng")) for _, tag in words)
+    )
+
+
 def _dispatch_channel(channel):
     # A short channel excerpt can omit the device, but never an intermediary
     # or an intention between the sender and the dispatch.
@@ -604,7 +624,7 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
     addressed = _addressed_delivery(notice, relay, character, longer)
     if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
-    return addressed
+    return addressed and (context is None or _verified_route(notice, relay["传话人"], relay.get("传递方式")))
 
 
 def _setting_recipients(fields, references, character):
@@ -893,13 +913,15 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
         name_key(text).rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
     ):
         return False
-    if others and _addressed_delivery(clauses[index], {"传话人": sender, "传递方式": route}, character, others):
-        return True
+    if not _verified_route(clauses[index], sender, route):
+        return False
+    if re.search(ADDRESS_PATTERN, notice):
+        return _addressed_delivery(clauses[index], {"传话人": sender, "传递方式": route}, character, others)
     for other in sorted(others, key=len, reverse=True):
         notice = notice.replace(other, " ")
         following = following.replace(other, " ")
-    if address := re.search(rf"{ADDRESS_PATTERN}|交给\s*", notice):
-        return addresses_actor(address, actor, ())
+    if address := re.search(r"交给\s*", notice):
+        return name_key(notice[address.end():]) == actor
     if re.fullmatch(rf"{re.escape(name_key(sender))}(?:打了?|通过|用|发了?)?{re.escape(name_key(route))}", notice):
         return bool(no_reply or re.match(received, following))
     return bool(re.search(received, notice))

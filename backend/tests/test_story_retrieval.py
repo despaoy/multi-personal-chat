@@ -3459,6 +3459,24 @@ def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, rec
             select()
 
 
+@pytest.mark.parametrize("header,sender,channel", [
+    ("青竹准备打电话", "青竹准备", "电话"),
+    ("青竹准备打电话", "青竹准备打电", "话"),
+    ("青竹准备打电话", "青竹", "准备打电话"),
+    ("青竹打电话请阿文", "青竹", "打电话请阿文"),
+    ("青竹没发短信", "青竹没", "短信"),
+])
+def test_reader_cannot_turn_intent_into_delivery_by_moving_field_boundaries(header, sender, channel):
+    from services.character_chat_selection import _selected
+
+    for facts in (["木桌"], ["木桌", "蓝灯", "东门"]):
+        lines = ["馆长私下定了木桌，没告诉夜子。"] if len(facts) == 1 else facts
+        pool = [dict(role="user", quote=line) for line in [*lines, header + "通知夜子安排。"]]
+        records = [["转述", "成立", [i, len(pool)], word, sender, channel] for i, word in enumerate(facts, 1)]
+        with pytest.raises(ValueError, match="withheld|Too many story sources"):
+            _selected(["仅结果", *records], pool, "夜子")
+
+
 @pytest.mark.parametrize("route,channel", [
     ("昨晚小满打电话", "电话"), ("小满发手机短信", "短信"),
     ("昨天小满用手机打电话", "打电话"), ("刚才小满通过手机发短信", "短信"),
@@ -3948,6 +3966,7 @@ def test_three_facts_may_share_one_verified_delivery(scope):
     with pytest.raises(ValueError, match="Too many story sources"):
         select(notice, [[*record[:-1], notice] for record in records])
     for failed in (
+        "青竹准备打电话通知夜子。", "青竹打电话请阿文通知夜子。",
         "青竹打电话通知白鹭。", "青竹还没打电话通知夜子。", "青竹打电话通知夜子，夜子没听见。",
         "青竹打电话通知白鹭，随后小满短信通知夜子。", "白鹭打电话告诉夜子青竹要去买菜。",
         "青竹打电话告诉白鹭：“请通知夜子。”", "青竹打电话，小满通知夜子。",
