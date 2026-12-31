@@ -499,7 +499,7 @@ def _continues_subject(previous, line):
     return False
 
 
-def _continuation(hits, omitted, dates, question, actor):
+def _continuation(hits, omitted, dates, question, actor, *, include_reply=False):
     """Rank one pronominal follow-up on the authorized path, not as proof of receipt."""
     topic = {c for c in question if c.isalnum()} - set(actor + "你我的是了在有")
     # A pair must cover at least as much of the question as the strongest single line.
@@ -507,26 +507,31 @@ def _continuation(hits, omitted, dates, question, actor):
     best, score = None, 0
     for loc, item in hits[:STORY_READER_LIMIT // 2]:
         position, role = loc["position"], item["role"]
-        source, after = omitted[position], omitted.get(position + 1)
-        if not after or not plot_line(after, role) or any(
-            source.get(k) != after.get(k) for k in ("session_id", "plot_stage", "character_revision")
-        ):
-            continue
+        source = omitted[position]
         anchor = topic.intersection(item["quote"])
         if len(anchor) < 2 or actor not in item["quote"]:
             continue
-        field = "message" if role == "user" else "reply"
-        line = next(quote_lines(after[field], dialogue=True), "")
-        if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
-            continue
-        overlap = topic.intersection(line)
-        if not overlap or actor in line:
-            continue
-        relevance = len(anchor | overlap)
-        if relevance >= coverage and relevance > score and _continues_subject(item["quote"], line):
-            score = relevance
-            best = (dict(session_id=after["session_id"], position=position + 1, sequence=0, continuation=True),
-                    _quote(after, role, line, dates))
+        targets = [(position + 1, role)]
+        if include_reply:
+            targets.insert(0, (position, "assistant"))
+        for index, speaker in targets:
+            after = omitted.get(index)
+            if not after or not plot_line(after, speaker) or any(
+                source.get(k) != after.get(k) for k in ("session_id", "plot_stage", "character_revision")
+            ):
+                continue
+            field = "message" if speaker == "user" else "reply"
+            line = next(quote_lines(after[field], dialogue=True), "")
+            if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
+                continue
+            overlap = topic.intersection(line)
+            if not overlap or actor in line:
+                continue
+            relevance = len(anchor | overlap)
+            if relevance >= coverage and relevance > score and _continues_subject(item["quote"], line):
+                score = relevance
+                best = (dict(session_id=after["session_id"], position=index, sequence=0, continuation=True),
+                        _quote(after, speaker, line, dates))
     return best
 
 
@@ -1084,6 +1089,12 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 tail.sort(key=lambda key: median([frequency[w] for w in words[key]] or [1]))
             keys = [*leading, *tail]
         hits.extend(extra[key] for key in keys)
+    # Follow the leading input only. Linking two replies would skip an intervening user prompt.
+    if (diversify and actor and not mixed_scene and len(hits) >= limit and not exchanges
+            and anchors and anchors[0][1]["role"] == "user"):
+        continuation = _continuation(anchors[:1], omitted, dates, question, actor, include_reply=True)
+        if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
+            hits.insert(1, continuation)
     return hits[:limit]
 
 

@@ -856,6 +856,33 @@ def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
     assert other not in quotes
 
 
+@pytest.mark.parametrize("boundary", ["reply", "next", "gap", "stage", "revision", "session", "author", "denied", "topic"])
+def test_full_vector_pool_reserves_one_local_continuation(boundary):
+    from services.character_chat_recall import story_candidates
+
+    start = "夜子把三十六台同传接收器放进了主会场门口的发放箱。"
+    change = "她又从箱里拿出八台交给了楼上的圆桌会主持人。"
+    question = "夜子，主会场这箱接收器原来有多少台，现在还剩多少？"
+    lines = [(start, change)] if boundary == "reply" else [(start, "她抬起头。"), (change, "她记下了。")]
+    if boundary == "topic":
+        lines = [("继续。", start), ("换到小梅的展台。", change)]
+    lines.extend((f"夜子在走廊的第{i}个路口。", f"这批东西有{i}台。") for i in range(60))
+    turns = [dict(session_id="s", position=i, message=m, reply=r, character_revision=1)
+             for i, (m, r) in enumerate(lines)]
+    turns[1].update({"gap": {"position": 90}, "stage": {"plot_stage": "剧情阶段2"},
+                     "revision": {"character_revision": 2}, "session": {"session_id": "other"},
+                     "author": {"input_kind": "author"}}.get(boundary, {}))
+    path = [(turn, not (boundary == "denied" and i == 1), False, i) for i, turn in enumerate(turns)]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48, semantic=True, perspective=True, actor="夜子")
+    assert len(hits) == 48
+    quotes = [item["quote"] for _, item in hits]
+    if boundary in {"reply", "next"}:
+        assert {start, change} <= set(quotes[:8])
+        assert quotes.count(change) == 1
+    else:
+        assert change not in quotes
+
+
 @pytest.mark.parametrize("intro", ["", "小梅来到戏院，"])
 def test_repeated_broadcast_leaves_space_for_a_continuation_without_a_new_subject(intro):
     from services.character_chat_recall import matched_exchange, story_candidates
