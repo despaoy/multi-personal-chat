@@ -885,6 +885,25 @@ def test_timeline_gap_survives_parallel_questions_and_shared_evidence(spans, que
         assert [item["quote"] for item in evidence] == spans
 
 
+@pytest.mark.parametrize("question,position,expected", [
+    ("现在票价多少？谁负责售票？", 99, []),
+    ("现在票价多少？谁负责售票？", 2, [2]),
+    ("票价和售票人呢", 2, []),
+    ("《几点？》的票价和售票人呢", 2, []),
+    ("“票价和售票人呢", 2, []),
+])
+def test_timeline_unlocated_position_keeps_uncertainty(question, position, expected):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    pool = [dict(quote="江澄看到票价改到八元。")]
+    evidence = _selected(["沿革", [1, "八元"], ["不明", position]], pool, "江澄", question=question)
+    assert evidence[0]["未知项"] == expected
+    boundary = CreativeTask.answer_boundary(evidence)
+    assert "不拿旧值代答现状" in boundary
+    assert (f"第{position}项" in boundary) == bool(expected)
+
+
 def test_timeline_keeps_unresolved_gap_when_one_sentence_asks_for_multiple_details():
     from services.character_chat_selection import _selected
 

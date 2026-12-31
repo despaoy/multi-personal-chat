@@ -1160,9 +1160,10 @@ def _parallel_question_breaks(parts):
 
 
 def _question_fragments(records, question, scope):
-    """Return question labels and the ordinals independently located in a compound question."""
+    """Distinguish located questions from merely possible clause positions."""
     numbered = scope in ("含来源", "仅结果")
     labels = []
+    timeline_gap = False
     for i, record in enumerate(records):
         if not isinstance(record, list) or not record or record[0] != "不明":
             continue
@@ -1172,13 +1173,23 @@ def _question_fragments(records, question, scope):
             record = ["不明", i + 1, record[1]]
         if len(record) == 3:
             labels.append((i, record))
-    if not labels:
-        return {}, set()
-    outside, _ = masked_quotes(question)
+        elif scope == "沿革" and len(record) == 2:
+            timeline_gap = True
+    if not labels and not (timeline_gap and question):
+        return {}, set(), None
+    try:
+        outside, _ = masked_quotes(question)
+    except ValueError:
+        if labels:
+            raise
+        return {}, set(), 0
     # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
     outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
     parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
     separators, breaks = _parallel_question_breaks(parts)
+    possible = len(parts) + len(separators)
+    if not labels:
+        return {}, set(), possible
     fragments = {}
     located = set()
     for index, record in labels:
@@ -1226,7 +1237,7 @@ def _question_fragments(records, question, scope):
         del records[first:]
         for position in sorted(located):
             records.insert(position - 1, ["不明", position])
-    return fragments, located if len(parts) > 1 else set()
+    return fragments, located if len(parts) > 1 else set(), possible
 
 
 def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None,
@@ -1384,11 +1395,15 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         if items == ["续写"] and not parts:
             return []
         scope, *records = items or ["不明"]
-        fragments, located = _question_fragments(records, question, scope)
+        fragments, located, possible = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
                                  sources=sources, character=character, names=names,
                                  located_gaps=located, original=original, withheld=withheld)
+            # An unpunctuated question may ask for several things. Preserve
+            # uncertainty without presenting an unsupported ordinal as fact.
+            if possible is not None and "未知项" in selected[0]:
+                selected[0]["未知项"] = [i for i in selected[0]["未知项"] if i <= possible]
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character, names=names, withheld=withheld,
