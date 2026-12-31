@@ -831,6 +831,31 @@ def test_correction_via_intermediary_requires_a_continuous_exchange(boundary):
         assert end not in {item["quote"] for _, item in hits}
 
 
+@pytest.mark.parametrize("noise", [0, 24])
+@pytest.mark.parametrize("boundary", ["none", "gap", "stage", "session", "revision", "author", "excluded"])
+def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    head = "夜子签收了六只装古籍的恒湿箱，暂存在北库。"
+    next_line = "她陪修复师把其中两只送进了隔离室，其余的留在原处。"
+    lines = [head, next_line, *(f"夜子记下第{i}次巡视。" for i in range(noise))]
+    turns = [dict(session_id="s", character_revision=1, position=i, message=line, reply="嗯。")
+             for i, line in enumerate(lines)]
+    other = "门外响起了脚步声。"
+    turns[1]["reply"] = other
+    turns[1].update({"gap": {"position": 90}, "stage": {"plot_stage": "剧情阶段2"},
+                     "session": {"session_id": "other"}, "revision": {"character_revision": 2},
+                     "author": {"input_kind": "author"}}.get(boundary, {}))
+    path = [(turn, not (boundary == "excluded" and i == 1), False, i) for i, turn in enumerate(turns)]
+    question = "夜子，那些恒湿箱刚到时放在哪个库，送走一部分后那儿还剩几只？"
+    hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor="夜子")
+    pool = matched_exchange(question, hits, "夜子")
+    quotes = [item["quote"] for _, item in pool]
+    assert len(pool) <= 16
+    assert (next_line in quotes) == (boundary == "none")
+    assert other not in quotes
+
+
 def _answer_evidence(result):
     current = result.plan.messages[-1]["content"]
     block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]

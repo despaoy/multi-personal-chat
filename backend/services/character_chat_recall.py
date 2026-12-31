@@ -481,6 +481,37 @@ def requested_day_leaders(ranked):
     return list(dict.fromkeys([*days.values(), *clues.values()]))[:MAX_RECOVERED_QUOTES]
 
 
+def _continuation(hits, omitted, dates, question, actor):
+    """Rank one pronominal follow-up on the authorized path, not as proof of receipt."""
+    topic = {c for c in question if c.isalnum()} - set(actor + "你我的是了在有")
+    # A pair must cover at least as much of the question as the strongest single line.
+    coverage = max((len(topic.intersection(item["quote"])) for _, item in hits), default=0)
+    best, score = None, 0
+    for loc, item in hits[:STORY_READER_LIMIT // 2]:
+        position, role = loc["position"], item["role"]
+        source, after = omitted[position], omitted.get(position + 1)
+        if not after or not plot_line(after, role) or any(
+            source.get(k) != after.get(k) for k in ("session_id", "plot_stage", "character_revision")
+        ):
+            continue
+        anchor = topic.intersection(item["quote"])
+        if len(anchor) < 2 or actor not in item["quote"]:
+            continue
+        field = "message" if role == "user" else "reply"
+        line = next(quote_lines(after[field], dialogue=True), "")
+        if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
+            continue
+        overlap = topic.intersection(line)
+        if not overlap or actor in line or not re.search(r"[她它]|(?<!其)他|其中", line):
+            continue
+        relevance = len(anchor | overlap)
+        if relevance >= coverage and relevance > score:
+            score = relevance
+            best = (dict(session_id=after["session_id"], position=position + 1, sequence=0, continuation=True),
+                    _quote(after, role, line, dates))
+    return best
+
+
 def _between_matches(hits, omitted, dates, query):
     """Find a unique intervening line linked to each endpoint by a different cue."""
     (start, left), (end, right) = sorted(hits, key=story_position)
@@ -1005,6 +1036,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
     if perspective and semantic and len(hits) == 2 and (middle := _between_matches(hits, omitted, dates, query)):
         hits.append(middle)
+    if perspective and semantic and actor and limit == STORY_READER_LIMIT and not mixed_scene and not exchanges:
+        continuation = _continuation(hits, omitted, dates, question, actor)
+        if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
+            hits.insert(min(len(hits), limit - 1), continuation)
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
@@ -1040,12 +1075,13 @@ def matched_exchange(question, hits, actor, relay_path=None):
     direct = [hit for hit in hits if not hit[0].get("semantic_only")]
     if not direct or len(direct) == len(hits):
         return hits
-    if len(direct) > MAX_RECOVERED_QUOTES:
+    # A continuation is a single excerpt. It cannot authorize its turn's other speaker.
+    anchors = [loc["position"] for loc, _ in direct if not loc.get("continuation")]
+    if len(anchors) > MAX_RECOVERED_QUOTES:
         return direct
-    anchors = {loc["position"] for loc, _ in direct}
     terms = _parallel_terms(question)
     relay = _fork_relay_candidate(hits, relay_path, actor) if relay_path is not None else None
-    return [hit for hit in hits if hit is relay or hit[0]["position"] in anchors
+    return [hit for hit in hits if hit is relay or hit[0].get("continuation") or hit[0]["position"] in anchors
             or any(term in hit[1]["quote"].casefold() for term in terms)]
 
 
