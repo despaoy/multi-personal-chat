@@ -944,9 +944,11 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         for span in _ordered_spans(fields, spans, character):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
-    # Equal text alone cannot distinguish two turns from two excerpts of one utterance.
+    # Only compare intact sources. Masking an unrelated notice must not erase
+    # the order of two observations, or let hidden text establish equality.
     if (sources and not unnumbered and gaps == located_gaps and len(selected) == len(by_source) == 2
-            and selected[0]["quote"] == selected[1]["quote"]):
+            and selected[0]["quote"] == selected[1]["quote"]
+            and all(candidates[i - 1]["quote"] == sources[i - 1][2] for i in by_source)):
         earlier, later = (sources[i - 1] for i in sorted(by_source))
         if earlier[0] < later[0] and earlier[1:] == later[1:]:
             selected[0]["记录顺序"] = "较早一轮"
@@ -1054,7 +1056,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         fragments, located = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
-                                 sources=None if parts else sources, character=character, names=names,
+                                 sources=sources, character=character, names=names,
                                  located_gaps=located, original=original)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,

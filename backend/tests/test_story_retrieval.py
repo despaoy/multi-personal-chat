@@ -790,6 +790,23 @@ def test_sparse_relay_recovers_only_a_unique_correction_on_one_path(barrier):
     assert (correction in direct) == (barrier is None)
 
 
+def test_partial_broadcast_preserves_order_only_for_intact_observations():
+    from services.character_chat_selection import _selected
+
+    observation = dict(role="user", quote="夜子看到登记费是七元。")
+    notice = dict(role="user", quote="广播通知：票价七元，到南门集合。")
+    pool = [observation, notice, {"role": "assistant", "quote": "只听到前半句。", "同轮输入": [2]},
+            notice, {"role": "assistant", "quote": "还是只听清了前半句。", "同轮输入": [4]}, observation]
+    sources = [(pos, item["role"], item["quote"]) for pos, item in zip([0, 1, 1, 2, 2, 3], pool, strict=True)]
+
+    def review(first, last):
+        decision = {"接收": ["前", "前"], "依据": ["沿革", [last, "七元"], [first, "七元"]]}
+        return _selected(decision, pool, "夜子", sources=sources)
+
+    assert [item["记录顺序"] for item in review(1, 6)] == ["较早一轮", "较晚一轮"]
+    assert all("记录顺序" not in item for item in review(2, 4))
+
+
 def test_timeline_links_only_unambiguous_fully_heard_repetitions():
     from services.character_chat_selection import _selected
 
