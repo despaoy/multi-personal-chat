@@ -482,10 +482,11 @@ class CharacterChatRepository:
         return session, rows[0]["latest_id"]
 
     def branch_relationship_edits(self, session, turns):
-        """Walk only the checkpoints preceding manual edits on this active path."""
+        """Return edited fields and the local turn count at a proven summary change."""
         current = session["state"]["relationship"]
         anchor = current.get("source_turn_id")
         changed = set(session["state"].get("branch_relationship_edits", ()))
+        summary_after = 0 if not anchor and "summary" in changed else None
         for index in range(len(turns) - 1, -1, -1):
             if not anchor:
                 break
@@ -506,11 +507,14 @@ class CharacterChatRepository:
                     raise RevisionConflictError()
                 previous = json.loads(rows[0]["state_after_json"])["relationship"]
             changed.update(key for key in ("stage", "summary") if previous.get(key) != current.get(key))
+            # A later tone-only save also moves source_turn_id. It cannot date the summary.
+            if anchor == current.get("source_turn_id") and previous.get("summary") != current.get("summary"):
+                summary_after = index + 1
             # Keep the first revision check. Only missing fields need older checkpoints.
-            if {"stage", "summary"} <= changed:
+            if not session["hypothesis"] or {"stage", "summary"} <= changed:
                 break
             anchor = previous.get("source_turn_id") if previous.get("origin") == "user" else None
-        return changed
+        return changed, summary_after
 
     def continuation_preview(self, owner, session_id):
         from repositories.character_sources import CharacterSourceRepository

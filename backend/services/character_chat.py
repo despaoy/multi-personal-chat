@@ -295,14 +295,13 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None):
 
 
 def prepare_request(session, turns, message, retrieved_memories=None, *, proactive_messages=None, branch_edits=(),
-                    input_kind="story", complete_path=False, story_vectors=False, story_start_states=None):
+                    input_kind="story", complete_path=False, story_vectors=False, story_start_states=None,
+                    relationship_edits=None):
     creative = session["state"].get("creative")
     inherited = session["baseline"]["history"]
     settings = session["character"]["settings"]
     task = CreativeTask(input_kind, creative["mode"], settings["name"]) if creative else None
     prose = task is not None and input_kind != "source"
-    # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
-    premise, edits = _branch_premise_for_prompt(session, branch_edits)
     scene_question = input_kind == "story" and asks_current_scene(message)
     story = complete_path and prose and input_kind == "story"
     roleplay = story and task.mode == "roleplay"
@@ -314,6 +313,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         roleplay and not scene_question and story_question_text(message, perspective=True) is not None
     )
     choose_story = review_role if roleplay else story and not scene_question
+    # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
+    relationship = session["state"]["relationship"]
+    summary_after = None
+    if relationship_edits and session["mode"] == "branch" and relationship.get("origin") == "user" and (
+        session["hypothesis"] or (review_role and relationship.get("summary"))
+    ):
+        branch_edits, summary_after = relationship_edits(session, turns)
+    premise, edits = _branch_premise_for_prompt(session, branch_edits)
     # Distinct premises can share a dialogue offset once discussions have been removed.
     review_parts = ()
     updated_after = None
@@ -321,6 +328,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     # Reuse exact-text classifications only within this request. Access and revision checks stay separate.
     restriction = cache(memory_write_restriction) if story else memory_write_restriction
     recall_start, sensitive = _review_recall_scope(session, turns, restriction) if complete_path and prose else (0, set())
+    # Compare against the complete path, before hiding discussion and source turns.
+    adjustment = None
+    if review_role and summary_after is not None and not (recall_start or sensitive):
+        adjustment = len(inherited) + summary_after
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
@@ -770,7 +781,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             identity_for=identity_for, today=today,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),
-                                            persona=settings["persona"] if character else None)
+                                            persona=settings["persona"] if character else None, adjustment=adjustment)
                 # An empty pool after filtering must not invite the writer to invent a scene.
                 if (character and quotes is None and (not mixed_scene or recall_start or sensitive)
                         or scoped_scene and not quotes):
@@ -900,13 +911,10 @@ class CharacterChatService:
         outreach = None
         if self.proactive_history and not replace_turn_id and session["mode"] != "branch":
             outreach = await asyncio.to_thread(self.proactive_history, session["owner_user_id"], session["id"])
-        branch_edits = ()
-        if session["mode"] == "branch" and session["hypothesis"] and session["state"]["relationship"].get("origin") == "user":
-            branch_edits = await asyncio.to_thread(self.repository.branch_relationship_edits, session, turns)
         request = await asyncio.to_thread(
             prepare_request, session, turns, message, memories, proactive_messages=outreach,
             story_vectors=read_bool(self.startup_env or {}, "CHARACTER_CHAT_VECTORS_ENABLED", False),
-            branch_edits=branch_edits, input_kind=input_kind, complete_path=True,
+            relationship_edits=self.repository.branch_relationship_edits, input_kind=input_kind, complete_path=True,
             story_start_states=self.repository.story_start_states,
         )
         if not creative and (self.background or self.enrich):

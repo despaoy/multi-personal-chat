@@ -53,7 +53,7 @@ def test_recorded_relationship_changes_bound_checkpoint_reads(branch):
         session = repo.update_relationship("1", sid, repo.current_revision("1", sid), "close", f"第{i}次见面")
     turns = repo.turns("1", sid)
     with patch.object(repo.database, "execute_sql", wraps=repo.database.execute_sql) as reads:
-        assert repo.branch_relationship_edits(session, turns) == {"stage", "summary"}
+        assert repo.branch_relationship_edits(session, turns) == ({"stage", "summary"}, len(turns))
         assert reads.call_count == 1
     repo.update_relationship("1", sid, session["revision"], "close", "换个称呼")
     with pytest.raises(RevisionConflictError):

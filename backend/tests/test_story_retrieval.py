@@ -1126,6 +1126,42 @@ async def test_nested_relationship_has_one_citable_source(story_session, edited_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timing,count", [("before", 0), ("after", 1), ("tone", None)])
+async def test_manual_address_order_uses_the_summary_change_not_the_last_save(story_session, timing, count):
+    from services.character_chat import CharacterChatService
+
+    repo, session = story_session
+    sid = session["id"]
+
+    def save(stage):
+        return repo.update_relationship("1", sid, repo.current_revision("1", sid), stage, "夜子称呼玩家小鹿。")
+
+    if timing != "after":
+        session = save("familiar")
+    repo.commit_turn(session, "first", "我当面跟夜子说：“叫我麦子吧。”", "好。", "test")
+    if timing != "before":
+        save("close")
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "好。"
+        note = json.loads(messages[-1]["content"])["references"][0]
+        assert note.get("设置调整前的候选条数") == count
+        return '["沿革",["资料",1,"小鹿"],[1,"麦子"]]'
+
+    async def complete(request, *_):
+        evidence = _answer_evidence(await generate_character_response(request, generate))
+        assert "设置调整前的候选条数" not in str(evidence)
+        if count is not None:
+            assert evidence[count]["quote"] == "小鹿"
+        return "好。", "test"
+
+    await CharacterChatService(repo.database, complete).generate(
+        "1", sid, revision=repo.current_revision("1", sid), request_id="review", message="夜子，我的称呼先后怎么变的？",
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("restore", [False, True])
 async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, restore):
     repo, root = story_session
