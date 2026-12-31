@@ -69,11 +69,13 @@ class CreativeTask:
             delivery = "若问谁先通知，说明不能确定先后，不按摘录排列猜测。"
         targets = []
         if "未知问句" in evidence[0]:
-            targets.append("未知问句所指的内容")
+            targets.append("未知问句中没有依据的部分")
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
             targets.append(f"未知的第{positions}项")
         uncertain = "和".join(targets) or "没把握的那一项"
+        if "未知问句" in evidence[0]:
+            uncertain = "同一句里有依据的部分照答。" + uncertain
         uncertain += "要点明对象，只说不清楚，不报序号，也不推断谁没说过什么。"
         if scope == "沿革":
             receipt = ""

@@ -58,7 +58,7 @@ _INSTRUCTION = """为本轮问题挑选最有帮助的剧情原话。问题和�
 """
 _IDS = f"""只输出 JSON 整数数组，例如 [2] 或 [1,3]，最多 {MAX_RECOVERED_QUOTES} 个不同编号，无依据输出 []。禁止返回对象、原话或解释。"""
 _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执笔方。只用所问时点前本人亲历、目睹、实际收到的消息。旁人的私事、未送达的委托、计划中的结果不能算已知。依据用 JSON 数组，首项是字符串，普通格式最多 {MAX_RECOVERED_QUOTES} 条事实，沿革按需最多 {_TIMELINE_LIMIT} 段。
-先分清每项问的是本人认知还是客观结果。问记忆、收到的安排或接下来怎么做，按最后获悉的内容逐项更新，保留仍适用的原值。未送达的变更既不替换已知值，也不让它变成未知。明确追问客观结果时，本人无法确认的那一项填["不明"]。不透露未获悉的变更。
+先分清每项问的是本人认知还是客观结果。问记忆、收到的安排或接下来怎么做，按最后获悉的内容逐项更新，保留仍适用的原值。未送达的变更既不替换已知值，也不让它变成未知。不透露未获悉的变更。
 只摘证据，不作答。"""
 
 _VISIBILITY = """
@@ -68,7 +68,7 @@ _VISIBILITY = """
 
 _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
-普通格式：亲身见闻与转述并存、多次转述或问施事、传话人、途径时用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。传话人填直接告诉本人的人，转述中明确提到的上游说法随事实逐字保留。用真实来源纠正问句中的猜测，不另列否定。状态只指事实本身，选“成立”或“否定”。未知在原位填 ["不明"]，易混时用 ["不明",问句片段]，片段从问题中逐字摘取，最多24字，不写序号。比较题不另列结论。逐字摘取，保留对象、条件和否定。
+普通格式：亲身见闻与转述并存、多次转述或问施事、传话人、途径时用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。转述中明确提到的上游说法随事实逐字保留。用真实来源纠正问句中的猜测，不另列否定。状态只指事实本身，选“成立”或“否定”。比较题不另列结论。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
 同一句转述用 ["转述",状态,[编号,编号],答案原文,传话人]。传话人只填直接告诉本人的人。引语里的来源与联络经过属于答案原文，从说明来历的原话开始摘，不填入传递方式。只有句中明写了传播途径时，才在末尾追加途径原文。
 跨句转述用 ["转述",状态,[内容编号,送达编号],答案原文,传话人,传递方式]，第一句逐字包含答案，第二句逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。
@@ -84,8 +84,9 @@ _REFERENCE_ONLY = """
 
 _TIMELINE = """
 沿革格式：["沿革",来源条目,...]。只有 candidates 用 [原有id,已知原文]，不能按事件重新编号。按时间逐字摘本人获悉的原值、变更和其他答案的最短依据。问多次记录，即使相同也分别取证，保留重播或更正等限定。同句多摘不重叠。委托句只摘传达给本人的内容，不带私下委托过程。问到来源，同句通知用 [原有id,从传话人到事实的完整连续原文]，保留谁用什么方式告诉谁。分句送达另摘实际送达原话。
-原值和调整足以算出答案就只摘依据，不填未知。缺原值不能凭增减量或“照旧”猜。只为问题中确实无法回答的那一项列 ["不明",第几问,问句片段]，从1开始计。片段逐字取自 question，只指向该项（最多24字），无法唯一定位就省略片段。同一项已有充分依据就不再标为未知。禁止摘录解释未知原因的秘密。
-例：1「场馆原定开放六个展厅」2「阿林发短信告诉小安，少开两个展厅」3「经理私下决定闭馆」。问依通知开放几个、谁告诉你、最终是否开放，返回 ["沿革",[1,"开放六个展厅"],[2,"阿林发短信告诉小安，少开两个展厅"],["不明",3,"最终是否开放"]]。"""
+原值和调整足以算出答案就只摘依据。缺原值不能凭增减量或“照旧”猜。
+所有格式通用：同一问中能答的照常取证。只有部分不明时，最后追加一项 ["待核实","未知部分的问句原文",...]。每个片段逐字摘自 question，唯一可定位，最多24字，不写序号，不含已知部分。禁止摘录解释未知原因的秘密。
+例：1「场馆原定开放六个展厅」2「阿林发短信告诉小安，少开两个展厅」3「经理私下决定闭馆」。问依通知开放几个、谁告诉你、最终是否开放，返回 ["沿革",[1,"开放六个展厅"],[2,"阿林发短信告诉小安，少开两个展厅"],["待核实","最终是否开放"]]。"""
 
 
 def _diverse_fact_order(order, scores, documents, budget):
@@ -1159,9 +1160,32 @@ def _parallel_question_breaks(parts):
     return clauses.keys(), [cut for cut, text in clauses.items() if story_question_text(text, perspective=True)]
 
 
+def _question_text(question):
+    # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
+    outside, _ = masked_quotes(question)
+    return re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
+
+
 def _question_fragments(records, question, scope):
     """Distinguish located questions from merely possible clause positions."""
     numbered = scope in ("含来源", "仅结果")
+    if records and isinstance(records[-1], list) and records[-1][:1] == ["待核实"]:
+        # These keys only join labels to gaps. They are never question ordinals.
+        pending = records.pop()[1:]
+        if (not (numbered or scope == "沿革") or not records or not pending
+                or any(isinstance(r, list) and r and r[0] in ("不明", "不知") for r in records)):
+            raise ValueError("Invalid pending questions")
+        outside = _question_text(question)
+        fragments = {}
+        for fragment in pending:
+            if (not isinstance(fragment, str) or len(fragment) > 24 or not re.search(r"\w", fragment)
+                    or unique_excerpt_offset(question, fragment) < 0 or fragment not in outside
+                    or fragment in fragments.values()):
+                raise ValueError("Expected a unique question excerpt")
+            key = len(records) + 1
+            fragments[key] = fragment
+            records.append(["不明", key])
+        return fragments, set(), None
     labels = []
     timeline_gap = False
     for i, record in enumerate(records):
@@ -1178,13 +1202,11 @@ def _question_fragments(records, question, scope):
     if not labels and not (timeline_gap and question):
         return {}, set(), None
     try:
-        outside, _ = masked_quotes(question)
+        outside = _question_text(question)
     except ValueError:
         if labels:
             raise
         return {}, set(), 0
-    # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
-    outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
     parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
     separators, breaks = _parallel_question_breaks(parts)
     possible = len(parts) + len(separators)
@@ -1468,7 +1490,7 @@ def _visibility_decision(result, count):
         # Legacy timeline citations lack per-fact provenance. An unknown
         # outcome must not be quoted as its own explanation.
         if result[:1] == ["沿革"] and any(
-            isinstance(row, list) and row and row[0] in ("不明", "不知") for row in result[1:]
+            isinstance(row, list) and row and row[0] in ("不明", "不知", "待核实") for row in result[1:]
         ):
             raise ValueError("Missing visibility decision for partial timeline")
         return result, ()

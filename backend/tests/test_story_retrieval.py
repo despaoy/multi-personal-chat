@@ -1022,6 +1022,42 @@ def test_unknown_label_must_belong_to_its_parallel_question(scope, separator):
         assert result["未知项"] == [2] and "未知问句" not in result
 
 
+@pytest.mark.parametrize("scope", ["含来源", "仅结果", "沿革"])
+def test_partial_question_labels_are_independent_of_citation_count(scope):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    question = "周五练了吗？周日几点去哪儿彩排，谁通知的？"
+    pool = [dict(role="user", quote="小安练了两遍。"), dict(role="user", quote="鼓手告诉小安，下午三点。")]
+    facts = ([[1, "练了两遍"], [2, "鼓手告诉小安，下午三点"]] if scope == "沿革" else
+             [["亲历", "成立", 1, "练了两遍"], ["转述", "成立", [2, 2], "下午三点", "鼓手"]])
+    label = "周日几点去哪儿彩排"
+    evidence = _selected([scope, *facts, ["待核实", label]], pool, "小安", question=question)
+    projected = CreativeTask.answer_evidence(evidence)
+    assert projected[0]["未知问句"] == [label] and "未知项" not in projected[0]
+    assert "下午三点" in projected[1]["quote"]
+    assert "同一句里有依据的部分照答" in CreativeTask.answer_boundary(projected)
+
+
+def test_pending_labels_cannot_import_text_or_override_legacy_validation():
+    from services.character_chat_selection import _selected, _visibility_decision
+
+    fact = [1, "六点"]
+    pending = ["待核实", "谁带队"]
+    pool = [dict(role="user", quote="小安看到六点集合。")]
+    question = "《海风》要练125遍吗？谁带队？小安说过“在东门”吗？"
+    for label in ("海风", "在东门", "25遍", "秘密", "谁带队" * 10, 1):
+        with pytest.raises(ValueError):
+            _selected(["沿革", fact, ["待核实", label]], pool, "小安", question=question)
+    for extra in (["不明", 99], ["不明"], pending):
+        with pytest.raises(ValueError):
+            _selected(["沿革", fact, extra, pending], pool, "小安", question=question)
+    with pytest.raises(ValueError, match="visibility"):
+        _visibility_decision(["沿革", fact, pending], 2)
+    with pytest.raises(ValueError):
+        _selected(["沿革", fact, pending], pool, "小安", question=question, withheld={1})
+
+
 def test_source_followup_is_part_of_the_fact_before_an_unknown_answer():
     from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected
