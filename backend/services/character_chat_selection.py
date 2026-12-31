@@ -896,6 +896,15 @@ def _bind_speaker(item, source, offset, method, character):
         _, quotes = masked_quotes(body)
     except ValueError:
         quotes = []
+    # A single candidate may contain several separately addressed speeches.
+    for (_, previous, _), (opening, end, words) in pairwise(quotes):
+        if opening <= start and start + len(item["quote"]) <= end:
+            intro = body[previous:opening].strip(" \t，,；;")
+            if intro.endswith(("：", ":")):
+                heading = intro[:-1].strip()
+                start -= opening
+                quotes = [(0, end - opening, words)]
+            break
     # A speaker can describe a separate call inside their own statement.
     # Only the address establishes who spoke to the actor and how.
     speaker = direct_speaker(heading, character)

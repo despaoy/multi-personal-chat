@@ -3564,6 +3564,23 @@ def test_inner_notice_cannot_supply_the_outer_speaker_or_channel(statement):
         select("含来源", "两点", "老师")
 
 
+@pytest.mark.parametrize("separator", ["，", "；", ""])
+def test_later_speech_binds_its_own_speaker_and_not_the_inner_recipient(separator):
+    from services.character_chat_selection import _selected
+
+    line = f"青竹对小满说：“天快黑了”{separator}阿南对小满说：“我打电话通知老师下午两点集合。”"
+    rows = [dict(role="user", quote=line)]
+
+    def select(span, *relay):
+        return _selected(["含来源", ["转述", "成立", [1, 1], span, *relay]], rows, "小满")[0]
+
+    assert select("我打电话通知老师下午两点集合", "阿南")["说话人"] == "阿南"
+    assert select("两点", "阿南")["传话人"] == "阿南"
+    for relay in (["青竹"], ["老师"], ["阿南", "电话"]):
+        with pytest.raises(ValueError, match="outside direct address"):
+            select("两点", *relay)
+
+
 @pytest.mark.parametrize("verb", ["对", "跟", "向", " 对 ", "跟　"])
 def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
     from services.character_chat_selection import _selected
