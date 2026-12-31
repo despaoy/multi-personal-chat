@@ -1518,6 +1518,33 @@ def test_quoted_reports_to_one_listener_keep_their_own_speakers(link):
         _selected(["仅结果", first, second], pool, "阿言")
 
 
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+@pytest.mark.parametrize("link", ["随后", "同时", ""])
+def test_one_report_cannot_borrow_a_private_correction_from_the_next_dispatch(scope, link):
+    from services.character_chat_selection import _selected
+
+    text = f"青竹电话告诉夜子渡船八点开，{link}白鹭短信告诉船长渡船改成九点，没告诉夜子。"
+    report = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
+    assert _selected([scope, report], [dict(quote=text)], "夜子")[0]["quote"] == "八点"
+    with pytest.raises(ValueError, match="different speaker"):
+        _selected([scope, [*report[:3], "九点", "青竹", "电话"]], [dict(quote=text)], "夜子")
+    with pytest.raises(ValueError, match="different speaker"):
+        _selected([scope, [*report[:-1], "短信"]], [dict(quote=text)], "夜子")
+
+
+@pytest.mark.parametrize("words", ["八点开", "“八点开。”"])
+def test_repeated_fact_uses_each_messengers_own_occurrence(words):
+    from services.character_chat_selection import _selected
+
+    text = f"青竹电话告诉夜子{words}，随后白鹭短信告诉夜子{words}"
+    first = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
+    second = ["转述", "成立", [1, 1], "八点", "白鹭", "短信"]
+    result = _selected(["含来源", second, first], [dict(quote=text)], "夜子")
+    assert [(item["传话人"], item["获知顺序"], item["提问顺序"]) for item in result] == [
+        ("青竹", 1, 2), ("白鹭", 2, 1),
+    ]
+
+
 def test_parallel_deliveries_can_share_a_channel_without_an_order():
     from services.character_chat_selection import _selected
 

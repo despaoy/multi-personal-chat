@@ -360,6 +360,27 @@ def _delivery_clauses(text, sender_count):
     return re.split(r"[，,；;]\s*(?:同时)?", text), False
 
 
+_DIRECT_REPORT = re.compile(r"(?:^|[，,；;])\s*(?:随后|接着|然后|同时)?(\w+(?:电话|短信|当面)\w*?(?:告诉|通知))")
+
+
+def _report_offset(text, span, relay):
+    """Bind repeated words to a distinct direct report before deduplication."""
+    sender = relay["传话人"]
+    outside, _ = masked_quotes(text)
+    starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)]
+    if len(starts) < 2 or text.count(sender) != 1:
+        return _find_excerpt(text, span)
+    # Keep continuations with their speaker until another explicit dispatch.
+    for start, end in pairwise([*starts, len(text)]):
+        if text.startswith(sender, start):
+            report = text[start:end]
+            offset = _find_excerpt(report, span)
+            if offset < 0 or relay.get("传递方式", "") not in report:
+                raise ValueError("Relay evidence belongs to a different speaker")
+            return start + offset
+    return _find_excerpt(text, span)
+
+
 def _receipt_order(events, selected, candidates, relays):
     """Verify reports by speaker, including multiple facts in a single delivery."""
     order = {key: (key[3], 0) for key in events}
@@ -486,7 +507,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
         sources.update((i, delivery))
         candidate = candidates[i - 1]
-        offset = _find_excerpt(candidate["quote"], span)
+        offset = (_report_offset(candidate["quote"], span, relay)
+                  if relay and i == delivery else _find_excerpt(candidate["quote"], span))
         if offset < 0:
             raise ValueError("Invalid story excerpt")
         # Two messengers may independently deliver the same correction.
