@@ -145,7 +145,7 @@ def _visit_route(sentence, character):
     return next(cut(tail, HMM=False)).flag.startswith("v")
 
 
-def asks_mixed_scene(message, character):
+def asks_mixed_scene(message, character, *, has_plot=True):
     """Keep the location shortcut only when no other question needs perspective review."""
     try:
         outside, _ = masked_quotes(message)
@@ -179,6 +179,8 @@ def asks_mixed_scene(message, character):
         match = match or _MIXED_SCENE.fullmatch(clause)
         if match and (not match["topic"] or match["request"]):
             subjects.add(match["person"])
+        elif has_plot and re.fullmatch(rf"(?:{_GROUP})在{_WHERE}[了呢啊呀啦吗呗]*", clause):
+            subjects.add(None)
         elif (current := _CURRENT_LOCATION.fullmatch(clause) or _LODGING.fullmatch(clause)) and (
             not current["venue"] or _within_venue(current["venue"])
         ):

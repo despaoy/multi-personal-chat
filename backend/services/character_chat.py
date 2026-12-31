@@ -306,7 +306,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     scene_question = input_kind == "story" and asks_current_scene(message)
     story = complete_path and prose and input_kind == "story"
     roleplay = story and task.mode == "roleplay"
-    mixed_scene = roleplay and asks_mixed_scene(message, task.character)
+    mixed_scene = roleplay and asks_mixed_scene(
+        message, task.character, has_plot=any(plot_line(t, "assistant") for t in chain(turns, inherited)),
+    )
     # Free narration never asks the story reader to decide what the character knows.
     review_role = mixed_scene or (
         roleplay and not scene_question and story_question_text(message, perspective=True) is not None

@@ -29,6 +29,18 @@ def test_scene_question_cannot_hide_another_question(message):
     assert asks_mixed_scene(message, "夜子")
 
 
+@pytest.mark.parametrize("location", ["我们在哪里", "咱们在哪", "我俩在哪儿呀"])
+def test_joint_location_without_now_needs_another_question(location):
+    other = "谁保管蓝色钥匙？"
+    assert asks_mixed_scene(f"{location}，{other}", "夜子")
+    assert not asks_mixed_scene(f"{location}，{other}", "夜子", has_plot=False)
+    assert asks_mixed_scene(f"{other}{location}？", "夜子")
+    assert not asks_mixed_scene(location + "？", "夜子")
+    assert not asks_mixed_scene(f"昨天{location}，{other}", "夜子")
+    assert not asks_mixed_scene(f"她问“{location}？”，{other}", "夜子")
+    assert not asks_mixed_scene(f"{location}买的票，{other}", "夜子")
+
+
 def test_locative_complement_only_expands_mixed_review():
     location = "夜子，咱们现在坐在哪儿呀？"
     assert not asks_current_scene(location)
