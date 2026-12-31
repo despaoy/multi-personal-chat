@@ -59,7 +59,8 @@ async def test_blank_source_chunks_keep_line_numbers_but_never_become_evidence(t
             index = 'test-index'
             dimension = 3
 
-            async def write_chunks(self, scope, chunks, vectors):
+            async def write_chunks(self, scope, chunks, vectors, *, before_batch):
+                await before_batch()
                 assert [c['line_start'] for c in chunks] == [1, 3, 4]
                 return len(chunks)
 

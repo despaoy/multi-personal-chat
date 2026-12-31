@@ -132,15 +132,22 @@ class CharacterSourceRepository:
             "WHERE revoked=0 AND index_status='pending' ORDER BY created_at,id LIMIT :limit", {'limit': limit},
         )
 
+    def require_index_attempt(self, owner, corpus_id, attempt, *, rebuild=False):
+        rows = self.database.execute_sql(
+            'SELECT index_attempt,index_status FROM character_source_corpora '
+            'WHERE id=:id AND owner_user_id=:owner AND revoked=0', {'id': corpus_id, 'owner': owner},
+        )
+        if not rows:
+            raise CharacterNotFoundError('资料版本不存在或已撤销')
+        allowed = ('pending', 'submitted', 'completed') if rebuild else ('pending', 'submitted')
+        if rows[0]['index_attempt'] != attempt or rows[0]['index_status'] not in allowed:
+            raise RevisionConflictError()
+
     def set_index_job_status(self, owner, corpus_id, attempt, status):
         if status not in ('submitted', 'failed'):
             raise ValueError('Invalid index job transition')
         # Even a corrupt payload must be dispatchable and able to record failure.
-        if not self.database.execute_sql(
-            'SELECT 1 FROM character_source_corpora WHERE id=:id AND owner_user_id=:owner AND revoked=0',
-            {'id': corpus_id, 'owner': owner},
-        ):
-            raise CharacterNotFoundError('资料版本不存在或已撤销')
+        self.require_index_attempt(owner, corpus_id, attempt)
         allowed = "('pending')" if status == 'submitted' else "('pending','submitted')"
         self.database.revision_transaction([
             (f'UPDATE character_source_corpora SET index_status=:status WHERE id=:id AND owner_user_id=:owner '

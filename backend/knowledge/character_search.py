@@ -105,7 +105,7 @@ class CharacterSearchIndex:
         if mappings != self.mapping['mappings']:
             raise ValueError('Existing source index mapping does not match configured embeddings')
 
-    async def write_chunks(self, scope, chunks, vectors, *, batch_size=50):
+    async def write_chunks(self, scope, chunks, vectors, *, before_batch, batch_size=50):
         """Idempotent bulk writes; every item must be acknowledged before success."""
         fields = scope.fields()
         if type(batch_size) is not int or not 1 <= batch_size <= 100 or not chunks or len(chunks) != len(vectors):
@@ -131,6 +131,7 @@ class CharacterSearchIndex:
             lines = []
             for key, document in batch:
                 lines.extend([json.dumps({'index': {'_index': self.index, '_id': key}}), json.dumps(document, ensure_ascii=False, allow_nan=False)])
+            await before_batch()
             response = await self.client.post('/_bulk', params={'refresh': 'wait_for'},
                                               content=('\n'.join(lines) + '\n').encode('utf-8'),
                                               headers={'Content-Type': 'application/x-ndjson'})

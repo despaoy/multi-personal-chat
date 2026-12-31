@@ -24,9 +24,11 @@ async def publish_source_index(owner, corpus_id, *, database, index, provider, e
     output = await asyncio.to_thread(provider.embed_texts, [chunk['content'] for chunk in chunks])
     vectors = [row.tolist() if hasattr(row, 'tolist') else list(row) for row in output]
     scope = CharacterSearchScope(owner, corpus['character_id'], corpus['character_revision'], corpus_id, identity)
-    # A revocation during encoding must not start another index publication.
-    await asyncio.to_thread(repo.get, owner, corpus_id)
-    count = await index.write_chunks(scope, chunks, vectors)
+
+    async def before_batch():
+        await asyncio.to_thread(repo.require_index_attempt, owner, corpus_id, attempt, rebuild=expected_attempt is None)
+
+    count = await index.write_chunks(scope, chunks, vectors, before_batch=before_batch)
     receipt = {'index_name': index.index, 'embedding_identity': identity, 'corpus_digest': corpus['content_digest'], 'chunk_count': count}
     await asyncio.to_thread(repo.mark_indexed, owner, corpus_id, receipt, expected_attempt=attempt)
     return receipt

@@ -71,3 +71,43 @@ async def test_only_complete_live_publication_is_marked_ready(tmp_path, failure)
                     repo.require_indexed('owner', corpus['id'], index.index, 'different-model')
     finally:
         db.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure,error,expected_batches', [
+    ('retry_during_embedding', RevisionConflictError, []),
+    ('revoke_during_first_batch', CharacterNotFoundError, [50]),
+])
+async def test_index_dispatch_stops_when_attempt_loses_authority(tmp_path, failure, error, expected_batches):
+    db = SQLiteDB(tmp_path / 'index-dispatch.db')
+    repo = CharacterSourceRepository(db)
+    char = repo.characters.create('owner', CharacterSettings(name='旅人', persona='谨慎', greeting='你好'))
+    sources = [{'id': f's{i}', 'title': f'第{i}章', 'content': f'原文{i}'} for i in range(51)]
+    corpus_id = repo.publish('owner', char['id'], 1, sources)['id']
+    repo.set_index_job_status('owner', corpus_id, 1, 'submitted')
+    batches = []
+
+    class ControlledProvider(Provider):
+        def embed_texts(self, texts):
+            if failure == 'retry_during_embedding':
+                repo.set_index_job_status('owner', corpus_id, 1, 'failed')
+                repo.retry_index_job('owner', corpus_id, 1)
+            return super().embed_texts(texts)
+
+    def respond(request):
+        actions = [json.loads(line) for line in request.content.splitlines()[::2]]
+        batches.append(len(actions))
+        if failure == 'revoke_during_first_batch' and len(batches) == 1:
+            repo.revoke('owner', corpus_id)
+        items = [{'index': {**action['index'], 'status': 201}} for action in actions]
+        return httpx.Response(200, json={'errors': False, 'items': items})
+
+    try:
+        async with httpx.AsyncClient(base_url='http://localhost:9200', transport=httpx.MockTransport(respond)) as client:
+            index = CharacterSearchIndex(client, 'character-sources', 3)
+            with pytest.raises(error):
+                await publish_source_index('owner', corpus_id, database=db, index=index,
+                                           provider=ControlledProvider(), expected_attempt=1)
+            assert batches == expected_batches
+    finally:
+        db.close_connection()
