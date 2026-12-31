@@ -64,3 +64,16 @@ def test_direct_notifications_and_personal_action_share_only_explicit_order(link
     else:
         assert ranks[1] == ranks[2]
         assert "不能确定先后" in CreativeTask.answer_boundary(evidence)
+
+
+@pytest.mark.parametrize("prefix", ["阿言", "阿言想起此前", "同事转述阿言"])
+def test_personal_action_between_two_quoted_notifications(prefix):
+    text = (f"青竹打电话告诉阿言“八点开会，随后合影。”，随后{prefix}亲手写下新时间，"
+            "随后白鹭短信通知阿言“九点开会。”")
+    decision = ["含来源", ["亲历", "成立", 1, "亲手写下新时间"],
+                ["转述", "成立", [1, 1], "九点", "白鹭", "短信"],
+                ["转述", "成立", [1, 1], "八点", "青竹", "电话"]]
+    evidence = _selected(decision, [dict(role="user", quote=text)], "阿言")
+    by_question = sorted(evidence, key=lambda item: item["提问顺序"])
+    expected = [2, 3, 1] if prefix == "阿言" else [None] * 3
+    assert [item.get("获知顺序") for item in by_question] == expected

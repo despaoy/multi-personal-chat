@@ -330,15 +330,17 @@ def _share_answer(item, position):
 
 def _delivery_clauses(text, sender_count):
     # Punctuation inside a quotation belongs to the message, not its delivery.
-    _, quotes = masked_quotes(text)
+    outside, quotes = masked_quotes(text)
     if len(quotes) == sender_count and quotes and quotes[-1][1] == len(text):
         ends = [0, *(end for _, end, _ in quotes)]
         clauses = [text[a:b].lstrip("，,；; \t　") for a, b in pairwise(ends)]
         sequential = all(c.startswith(("随后", "接着", "然后")) for c in clauses[1:])
         return [clauses[0], *(re.sub(r"^(?:随后|接着|然后|同时)", "", c) for c in clauses[1:])], sequential
-    clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", text)
-    if len(clauses) > 1:
-        return clauses, True
+    cuts = list(re.finditer(r"[，,；;]\s*(?:随后|接着|然后)", outside))
+    if cuts:
+        starts = [0, *(cut.end() for cut in cuts)]
+        ends = [*(cut.start() for cut in cuts), len(text)]
+        return [text[a:b] for a, b in zip(starts, ends, strict=True)], True
     return re.split(r"[，,；;]\s*(?:同时)?", text), False
 
 
@@ -370,7 +372,7 @@ def _report_offset(text, span, relay):
     return find_excerpt(text, span)
 
 
-def _receipt_order(events, selected, candidates, relays):
+def _receipt_order(events, selected, candidates, relays, character):
     """Verify reports by speaker, including multiple facts in a single delivery."""
     order = {key: (key[3], 0) for key in events}
     for delivery in {key[3] for key in events}:
@@ -384,7 +386,7 @@ def _receipt_order(events, selected, candidates, relays):
         senders = {relays[key]["传话人"] for key in reports}
         personal = [key for key in group if key[2] != "转述"]
         count = len(senders) + len(personal)
-        clauses, sequential = _delivery_clauses(text, count)
+        clauses, sequential = _delivery_clauses(text, len(senders) if not personal else 0)
         if count < 2 or len(clauses) != count:
             continue
         positions = {sender: i for sender in senders for i, clause in enumerate(clauses)
@@ -393,11 +395,17 @@ def _receipt_order(events, selected, candidates, relays):
             continue
         # Only mix direct reports and personal actions when the narrative
         # explicitly orders every event and each excerpt identifies one clause.
-        actions = {key: i for key in personal for i, clause in enumerate(clauses)
-                   if clause.lstrip().startswith(selected[key]["quote"]) and text.count(selected[key]["quote"]) == 1}
+        actions = {}
+        for key in personal:
+            span = selected[key]["quote"]
+            if unique_excerpt_offset(text, span) < 0:
+                continue
+            for i, clause in enumerate(clauses):
+                if clause.lstrip().startswith((span, character + span)):
+                    actions[key] = i
         if len(set(positions.values()) | set(actions.values())) != count:
             continue
-        if personal and (not sequential or any(key[0] != delivery for key in reports) or masked_quotes(text)[1]):
+        if personal and (not sequential or any(key[0] != delivery for key in reports)):
             continue
         order.update((key, (delivery, i)) for key, i in actions.items())
         shared_channel = len({relays[key]["传递方式"] for key in reports}) == 1
@@ -413,7 +421,7 @@ def _receipt_order(events, selected, candidates, relays):
     return order
 
 
-def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None):
+def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character=""):
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
             if fact in (["不知"], ["不明"]) or (
@@ -581,7 +589,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     order = {}
     if any(key[2] == "转述" for key in verified):
         events = [key for key in verified if key[0] > 0]
-        order = _receipt_order(events, selected, candidates, relays)
+        order = _receipt_order(events, selected, candidates, relays, character)
         received = sorted(set(order.values()))
         if not results_only and len(received) > 1:
             for key, event in order.items():
@@ -803,7 +811,8 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, timeline_limit, references, full_reports)
         else:
-            selected = report or _known_facts(scope, records, candidates, openings, references, original=original)
+            selected = report or _known_facts(scope, records, candidates, openings, references,
+                                              original=original, character=character)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
         for item in selected:
