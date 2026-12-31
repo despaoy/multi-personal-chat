@@ -179,6 +179,43 @@ async def test_revocation_during_embedding_stops_index_dispatch(bound_search):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["embedding", "search"])
+async def test_retract_stops_next_source_dispatch(bound_search, interrupt):
+    search, index, _ = bound_search
+    repo = CharacterChatRepository(search.keywords["database"])
+    session = search.keywords["session"]
+    turn = repo.commit_turn(session, "first", "这是新问题", "嗯。", "test")
+    session = repo.get("owner", session["id"])
+    calls = []
+
+    def retract():
+        repo.retract("owner", session["id"], turn["id"], session["revision"])
+
+    class InterruptingProvider(Provider):
+        def embed_query(self, message):
+            calls.append("embedding")
+            if interrupt == "embedding":
+                retract()
+            return super().embed_query(message)
+
+    async def candidates(*args, **kwargs):
+        calls.append("search")
+        if interrupt == "search":
+            retract()
+        return index.hits
+
+    def rerank(query, documents):
+        calls.append("rerank")
+        return documents
+
+    index.candidates = candidates
+    with pytest.raises(RevisionConflictError):
+        await search(GenerationRequest(message="登记簿写了什么？"), session=session,
+                     provider=InterruptingProvider(), rerank=rerank)
+    assert calls == (["embedding"] if interrupt == "embedding" else ["embedding", "search"])
+
+
+@pytest.mark.asyncio
 async def test_empty_search_still_fences_revocation_during_relationship_update(bound_search):
     search, index, edition = bound_search
     db = search.keywords["database"]

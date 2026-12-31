@@ -156,6 +156,13 @@ async def retrieve_source_context(request, session, *, database, index, provider
         repo.verify_index_receipt(corpus, index.index, identity)
         return corpus, identity
 
+    def require_dispatch():
+        # Embedding and search can outlive either the turn or its bound edition.
+        if chats.current_revision(owner, session['id']) != session['revision']:
+            raise RevisionConflictError()
+        if not repo.has_edition(owner, session['character_id'], session['character_revision'], corpus_id):
+            raise CharacterNotFoundError('资料版本不存在或已撤销')
+
     try:
         validated = await asyncio.to_thread(validate)
         if validated is None:
@@ -164,15 +171,17 @@ async def retrieve_source_context(request, session, *, database, index, provider
         vector = await asyncio.to_thread(provider.embed_query, request.message)
         vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
         scope = CharacterSearchScope(owner, session['character_id'], session['character_revision'], corpus_id, identity)
-        if not await asyncio.to_thread(repo.has_edition, owner, session['character_id'],
-                                       session['character_revision'], corpus_id):
-            raise CharacterNotFoundError('资料版本不存在或已撤销')
+        await asyncio.to_thread(require_dispatch)
         candidates = await index.candidates(
             scope, request.message, vector, limit=SOURCE_CANDIDATE_LIMIT,
             source_titles=[source['title'] for source in edition['sources']],
         )
         documents = await asyncio.to_thread(repo.verify_candidates, owner, session['character_id'],
                                             session['character_revision'], corpus_id, candidates)
+        # Older indexes may contain standalone blank lines. Verify every hit before filtering.
+        documents = [doc for doc in documents if doc['content'].strip()]
+        if rerank is not None and documents:
+            await asyncio.to_thread(require_dispatch)
     except SourceIndexNotReadyError as exc:
         code = "source_index_failed" if exc.status == "failed" else "source_index_pending"
         raise SourceFailure(code) from exc
@@ -180,8 +189,6 @@ async def retrieve_source_context(request, session, *, database, index, provider
         raise
     except Exception as exc:
         raise SourceFailure("source_search_failed") from exc
-    # Older indexes may contain standalone blank lines. Verify every hit before filtering.
-    documents = [doc for doc in documents if doc['content'].strip()]
     lexical_ranks = {hit['chunk_id']: hit['lexical_rank'] for hit in candidates if 'lexical_rank' in hit}
     ranked = await rank_source_candidates(request.message, documents, rerank=rerank, timeout=rerank_timeout,
                                           lexical_ranks=lexical_ranks)
