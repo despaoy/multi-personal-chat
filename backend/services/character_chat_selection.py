@@ -347,6 +347,17 @@ def _delivery_clauses(text, sender_count):
 _DIRECT_REPORT = re.compile(r"(?:^|[，,；;])\s*(?:随后|接着|然后|同时)?(\w+(?:电话|短信|当面)\w*?(?:告诉|通知))")
 
 
+def _delivery_index(clauses, sender, channel):
+    """A repeated sender needs a unique channel in the dispatch, not in its message."""
+    starts = [i for i, part in enumerate(clauses) if part.lstrip().startswith(sender)]
+    if len(starts) != sum(part.count(sender) for part in clauses):
+        return None
+    if len(starts) > 1:
+        starts = [i for i in starts if channel and (header := _DIRECT_REPORT.match(clauses[i]))
+                  and channel in header[1]]
+    return starts[0] if len(starts) == 1 else None
+
+
 def _report_offset(text, span, relay):
     """Bind repeated words to a distinct direct report before deduplication."""
     sender = relay["传话人"]
@@ -359,17 +370,18 @@ def _report_offset(text, span, relay):
         outside = "".join(masked)
     starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)
               if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还"))]
-    if len(starts) < 2 or text.count(sender) != 1:
+    if len(starts) < 2:
         return find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
-    for start, end in pairwise([*starts, len(text)]):
-        if text.startswith(sender, start):
-            report = text[start:end]
-            offset = find_excerpt(report, span)
-            if offset < 0 or relay.get("传递方式", "") not in report:
-                raise ValueError("Relay evidence belongs to a different speaker")
-            return start + offset
-    return find_excerpt(text, span)
+    reports = [text[a:b] for a, b in pairwise([*starts, len(text)])]
+    channel = relay.get("传递方式", "")
+    i = _delivery_index(reports, sender, channel)
+    if i is None:
+        return find_excerpt(text, span)
+    offset = find_excerpt(reports[i], span)
+    if offset < 0 or channel not in reports[i]:
+        raise ValueError("Relay evidence belongs to a different speaker")
+    return starts[i] + offset
 
 
 def _receipt_order(events, selected, candidates, relays, character):
@@ -382,16 +394,16 @@ def _receipt_order(events, selected, candidates, relays, character):
             continue
         text = candidates[delivery - 1]["quote"]
         # A later recollection can mention an earlier messenger. Require a
-        # one-to-one match between unambiguous speakers and clauses, not facts.
-        senders = {relays[key]["传话人"] for key in reports}
+        # one-to-one match between unambiguous deliveries and clauses, not facts.
+        routes = {key: (relays[key]["传话人"], relays[key]["传递方式"]) for key in reports}
+        distinct = set(routes.values())
         personal = [key for key in group if key[2] != "转述"]
-        count = len(senders) + len(personal)
-        clauses, sequential = _delivery_clauses(text, len(senders) if not personal else 0)
+        count = len(distinct) + len(personal)
+        clauses, sequential = _delivery_clauses(text, len(distinct) if not personal else 0)
         if count < 2 or len(clauses) != count:
             continue
-        positions = {sender: i for sender in senders for i, clause in enumerate(clauses)
-                     if clause.lstrip().startswith(sender) and sum(sender in part for part in clauses) == 1}
-        if len(positions) != len(senders):
+        positions = {route: _delivery_index(clauses, *route) for route in distinct}
+        if None in positions.values():
             continue
         # Only mix direct reports and personal actions when the narrative
         # explicitly orders every event and each excerpt identifies one clause.
@@ -410,7 +422,7 @@ def _receipt_order(events, selected, candidates, relays, character):
         order.update((key, (delivery, i)) for key, i in actions.items())
         shared_channel = len({relays[key]["传递方式"] for key in reports}) == 1
         for key in reports:
-            i = positions[relays[key]["传话人"]]
+            i = positions[routes[key]]
             # An earlier dispatch supplies its own content. Direct reports
             # must keep both the channel and the answer with their speaker.
             if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])

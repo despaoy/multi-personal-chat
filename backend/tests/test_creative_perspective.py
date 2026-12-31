@@ -66,6 +66,21 @@ def test_direct_notifications_and_personal_action_share_only_explicit_order(link
         assert "不能确定先后" in CreativeTask.answer_boundary(evidence)
 
 
+@pytest.mark.parametrize("second", ["八点", "九点"])
+def test_same_sender_can_deliver_the_same_time_twice_by_different_channels(second):
+    text = f"青竹打电话告诉阿言八点开会，随后青竹短信通知阿言{second}开会。"
+    phone = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
+    sms = ["转述", "成立", [1, 1], second, "青竹", "短信"]
+    pool = [dict(role="user", quote=text)]
+    evidence = _selected(["含来源", sms, phone], pool, "阿言")
+    assert [(e["传递方式"], e["获知顺序"], e["提问顺序"]) for e in evidence] == [
+        ("电话", 1, 2), ("短信", 2, 1),
+    ]
+    if second != "八点":
+        with pytest.raises(ValueError):
+            _selected(["含来源", [*sms[:-1], "电话"]], pool, "阿言")
+
+
 @pytest.mark.parametrize("prefix", ["阿言", "阿言想起此前", "同事转述阿言"])
 def test_personal_action_between_two_quoted_notifications(prefix):
     text = (f"青竹打电话告诉阿言“八点开会，随后合影。”，随后{prefix}亲手写下新时间，"
