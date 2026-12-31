@@ -495,11 +495,19 @@ function ChatWorkspace() {
     if (failed.length && activeChat.current) setError(`${reason}，${failed.join('和')}刷新失败，请刷新相应内容，无需重复操作。`);
   }, [open, refreshSessions, characterId, refreshShared, invalidateSnapshot]);
 
+  const storySummaries = session?.state.creative && session.state.summaries;
+  const endingInSummary = ending && storySummaries?.some(segment =>
+    segment.sources?.some(source => source.turn_id === ending.id));
+
   const retractTurn = useCallback((turnId: string) => {
-    if (!session || !snapshot || !window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。')) return;
+    if (!session || !snapshot) return;
+    const start = snapshot.turns.findIndex(turn => turn.id === turnId);
+    const removed = new Set(start >= 0 ? snapshot.turns.slice(start).map(turn => turn.id) : []);
+    const warning = storySummaries?.some(segment => segment.sources?.some(source => removed.has(source.turn_id)))
+      ? '涉及撤回内容的整段剧情摘要及其中的知情线索也会移除。' : '';
+    if (!window.confirm('撤回这条消息和后续对话？相关关系和记忆将回到此前状态。' + warning)) return;
     void run(async () => {
       const saved = await api.retractCharacterChat(session.id, turnId, session.revision);
-      const start = snapshot.turns.findIndex(turn => turn.id === turnId);
       if (start >= 0 && editing && snapshot.turns.findIndex(turn => turn.id === editing) >= start) resetDraft();
       // Only a single revision advance guarantees the retained prefix still matches the receipt.
       const applied = start >= 0 && saved.id === session.id && saved.revision === session.revision + 1;
@@ -512,7 +520,7 @@ function ChatWorkspace() {
       }
       await refreshAfterChange(session.id, '已撤回', { applied });
     });
-  }, [session, snapshot, editing, run, applySnapshot, refreshAfterChange, resetDraft]);
+  }, [session, snapshot, storySummaries, editing, run, applySnapshot, refreshAfterChange, resetDraft]);
 
   const staleReply = replyDraft && replyDraft.turnId !== ending?.id;
   const canSaveReply = !working && !staleReply && !!replyDraft?.text.trim() && replyDraft.text !== ending?.reply;
@@ -1160,6 +1168,9 @@ function ChatWorkspace() {
           <ChatTranscript session={session} turns={turns} busy={busy}
             turnMemories={turnMemories} onMemories={showMemories}
             onBranch={startBranch} onEdit={editTurn} onRetract={retractTurn} />
+          {endingInSummary && <p className="text-sm text-muted-foreground">
+            编辑末轮、重新生成或切换回复会移除本轮所在的整段剧情摘要及其中的知情线索。切回原回复也不会恢复。分叉前可先重新整理剧情。
+          </p>}
           {ending && !replyDraft && <fieldset disabled={busy || generating || !!editing || !!branch}
             className="flex flex-wrap gap-2">
             <legend className="sr-only">末轮回复</legend>

@@ -1025,6 +1025,8 @@ test('creative ending changes confirm only manual records anchored to this turn 
     mode: 'branch', baseline: { history: [] }, state: {
       relationship: { stage: 'close', origin: 'user', source_turn_id: turn.id },
       memories: [memory, { ...memory, id: 'other', source_turn_id: 'earlier' }],
+      summaries: [{ summary: '海岛月色', source_request_id: 'batch', evidence: [],
+        sources: [{ turn_id: 'earlier' }, { turn_id: turn.id }] }],
       creative: { mode: 'story', sources: 'explicit', temperature: 0.85, settings: [] } } };
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
@@ -1040,6 +1042,7 @@ test('creative ending changes confirm only manual records anchored to this turn 
     const field = id => renderer.root.findByProps({ id });
     const submit = label => act(async () => renderer.root.findAllByType('form')
       .find(node => text(node).includes(label)).props.onSubmit({ preventDefault() {} }));
+    assert.match(text(renderer.root), /整段剧情摘要及其中的知情线索/);
     await click(renderer, '重新生成');
     await click(renderer, '恢复上一版回复');
     assert.match(prompts[1], /当前回复将保留/);
@@ -1054,6 +1057,8 @@ test('creative ending changes confirm only manual records anchored to this turn 
     assert.equal(field('chat-message').props.value, '抬头看');
     assert.equal(prompts.length, 4);
     for (const prompt of prompts) assert.match(prompt, /手动调整的关系.*1 条记忆.*无法恢复/);
+    await click(renderer, '从此处撤回');
+    assert.match(prompts.pop(), /整段剧情摘要及其中的知情线索/);
     assert.deepEqual(writes, []);
     await click(renderer, '取消编辑');
     globalThis.window.confirm = message => { prompts.push(message); return true; };
@@ -1062,7 +1067,10 @@ test('creative ending changes confirm only manual records anchored to this turn 
     assert.equal(writes[0].restore_turn_id, 'before');
     session.state.relationship.source_turn_id = 'earlier';
     session.state.memories = session.state.memories.slice(1);
+    session.state.summaries[0].sources.pop();
     await click(renderer, '刷新会话');
+    assert.doesNotMatch(text(renderer.root), /整段剧情摘要及其中的知情线索/);
+    // An earlier summary alone must not interrupt an ending edit.
     await change(field('memory-content'), '约在桥头');
     await change(field('relationship-summary'), '一起看过月亮');
     await click(renderer, '编辑回复');

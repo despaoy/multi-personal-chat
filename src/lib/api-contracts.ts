@@ -270,6 +270,7 @@ export interface CharacterChatSession extends CharacterChatSummary {
     summaries?: Array<{
       summary: string;
       source_request_id: string;
+      sources?: Array<{ turn_id: string }>;
       evidence: StoryQuote[];
       knowledge_clues?: KnowledgeClue[];
     }>;
