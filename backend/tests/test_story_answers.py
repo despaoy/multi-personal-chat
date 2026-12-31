@@ -22,10 +22,11 @@ def test_invalid_story_fork_cannot_silently_replay_a_different_history(forks):
         replace(PROBE, forks=forks)
 
 
-async def test_nested_forks_bind_known_and_private_evidence_to_actual_stages():
+@pytest.mark.parametrize("question", ["电车原来开往哪儿？站长通知你终点改成哪一站？", "现在你收到的终点是哪一站？原来呢？"])
+async def test_nested_forks_bind_known_and_private_evidence_to_actual_stages(question):
     probe = replace(
         PROBE, turns=(*PROBE.turns, ("站长通知小安，终点改成西站。", "好的。")),
-        question="电车原来开往哪儿？站长通知你终点改成哪一站？",
+        question=question,
         forks=((1, "站长暗中考虑北站，没告诉小安。"), (2, "小安买了一张票。")),
         required_facts=("南站", "西站"), trace_quotes=("南站", "西站", "北站"),
     )

@@ -1386,6 +1386,31 @@ def _count_candidate(question, hits, actor):
     return match
 
 
+def _previous_category(parts, hits, actor):
+    """Pair distinct named values of an explicit category across an adjacent fork."""
+    heads = _single_topics("？".join(parts), "哪一?")
+    if len(heads) != 1:
+        return None
+    values = []
+    for loc, item in hits:
+        text = item["quote"]
+        if actor not in text or loc.get("continuation") or not item.get("阶段"):
+            continue
+        words = {w for w in _category_words(text.replace(actor, " "), heads) if len(w) > 1}
+        if words:
+            values.append((loc, item, words))
+    if len(values) != 2:
+        return None
+    (old, before, left), (new, after, right) = sorted(values, key=lambda row: row[0]["position"])
+    if (old.get("semantic_only") and not new.get("semantic_only")
+            and old["session_id"] != new["session_id"] and old["position"] + 1 == new["position"]
+            and before["阶段"] != after["阶段"] and before["role"] == after["role"]
+            and len(left) == len(right) == 1 and left != right
+            and not contains_knowledge_denial(before["quote"], name_key(actor))):
+        return old, before
+    return None
+
+
 def _matched_exchange(question, candidates, actor, relay_path):
     """Use the full local pool only for unique supplements, never for turn expansion."""
     hits = candidates[:STORY_READER_LIMIT]
@@ -1402,6 +1427,8 @@ def _matched_exchange(question, candidates, actor, relay_path):
     scoped = [(loc, item) for loc, item in hits if (loc["session_id"], item.get("阶段")) in scopes]
     parts = story_subquestions(question)
     supplements = [hit for part in parts for hit in _fragment_matches(part, scoped, actor)]
+    if parts and relay_path is not None:
+        supplements.append(_previous_category(parts, hits, actor))
     selected = [hit for hit in hits if hit is relay or hit in supplements
                 or hit[0].get("continuation") or hit[0]["position"] in anchors
                 or any(term in hit[1]["quote"].casefold() for term in terms)]

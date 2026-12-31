@@ -447,6 +447,20 @@ def test_compound_questions_keep_an_addressed_report_with_its_correction():
     assert elsewhere not in review(count, elsewhere, update)
 
 
+@pytest.mark.parametrize("other", ["小安从椅子上站了起来。", "小安碰到了站长。", "小安不知道电车开往北站。",
+                                   "小安路过东站和南站。", "阿南在东站下车。"])
+def test_fork_category_does_not_supplement_unrelated_or_unknown_values(other):
+    from services.character_chat_recall import story_candidates
+
+    question = "现在你收到的终点是哪一站？原来呢？"
+    update = "站长通知小安，终点改成西站。"
+    path = [(dict(session_id=str(i), plot_stage=str(i), position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate((other, update))]
+    hits = story_candidates(question, path, 2, 0, {}, limit=16, semantic=True, perspective=True,
+                            actor="小安", relay_path=iter(()))
+    assert other not in {item["quote"] for _, item in hits}
+
+
 def test_distant_report_needs_a_unique_delegation_and_later_notice():
     from services.character_chat_recall import story_candidates
 
