@@ -1049,6 +1049,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             item["提问顺序"] = position
         if not results_only:
             item.update({"获知方式": method, **relay})
+        elif method == "转述":
+            # Omitting the messenger must not turn a report into a verified event.
+            item["依据范围"] = "收到的说法"
         selected[key] = item
     if len(sources) > MAX_RECOVERED_QUOTES and not (
         len(sources) == MAX_RECOVERED_QUOTES + 1 and _shared_receipt(linked, deliveries, candidates, character, names)

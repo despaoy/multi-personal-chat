@@ -757,6 +757,25 @@ def test_roleplay_encoder_preserves_distinct_evidence_among_numbered_lines():
     assert all(loc["position"] > 1 for loc, _ in hits)
 
 
+@pytest.mark.parametrize("status", ["成立", "否定"])
+def test_result_only_preserves_report_scope_without_disclosing_the_messenger(status):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    def answer(method, text, *relay):
+        item = [method, status, 1, "明天闭馆", *relay]
+        result = _selected(["仅结果", item], [dict(role="user", quote=text)], "夜子")
+        return CreativeTask.answer_evidence(result)
+
+    direct = answer("目睹", "夜子看见告示写着明天闭馆。")
+    heard = answer("转述", "小安打电话告诉夜子明天闭馆。", "小安", "电话")
+    assert heard == [{**direct[0], "依据范围": "收到的说法"}]
+    assert heard[0]["事实状态"] == status
+    assert "小安" not in str(heard) and "电话" not in str(heard)
+    assert "收到的说法" in CreativeTask.answer_boundary(heard)
+    assert "收到的说法" not in CreativeTask.answer_boundary(direct)
+
+
 def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validation():
     from services.character_chat_selection import _selected
 

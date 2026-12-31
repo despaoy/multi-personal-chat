@@ -95,9 +95,11 @@ class CreativeTask:
                 + receipt + current
                 + "用自己的口吻逐项答完就停。问怎么算才列算式，问来历只说明确的经过，不补动作，也不猜谁没说什么。"
             )
-        date_note = ""
+        source_note = ""
+        if any(item.get("依据范围") == "收到的说法" for item in evidence):
+            source_note = "\n收到的说法用‘我听说’或‘按收到的消息’自然带出，肯定或否定都只代表消息内容。"
         if any("获知记录日期" in item for item in evidence):
-            date_note = "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
+            source_note += "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
         if "提问顺序" in evidence[0]:
             methods = {item.get("获知方式") for item in evidence}
             if "转述" in methods and methods.intersection({"亲历", "目睹"}):
@@ -124,17 +126,17 @@ class CreativeTask:
             )
             if scope == "部分":
                 reply += uncertain
-            return reply + delivery + date_note
+            return reply + delivery + source_note
         if scope == "部分":
-            return "\n已知答案仅限摘录。" + uncertain + delivery + date_note
+            return "\n已知答案仅限摘录。" + uncertain + delivery + source_note
         if scope in ("不知", "不明"):
             return (
                 "\n只对未知的剧情事实简短表示说不准。别推断自己是否做过、见过或听过。"
                 "若还问已保存的相处设置，只答当前相处方式列出的值。"
             )
         if "获知方式" not in evidence[0]:
-            return "\n用一句自然的台词答完所问结果，到此为止。" + date_note
-        return date_note
+            return "\n用一句自然的台词答完所问结果，到此为止。" + source_note
+        return source_note
 
     def instructions(self, *, perspective=False):
         if self.kind == "source":

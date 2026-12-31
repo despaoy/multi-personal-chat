@@ -1686,7 +1686,8 @@ def test_results_only_still_checks_messenger_and_source():
              {"quote": "班长把新日期告诉夜子。", "阶段": "剧情阶段1"}]
     relay = ["转述", "成立", 2, "周五", "班长"]
     assert _selected(["仅结果", relay], lines, "夜子") == [
-        {"quote": "周五", "阶段": "剧情阶段0", "获知阶段": "剧情阶段1", "知情范围": "全部", "事实状态": "成立"}
+        {"quote": "周五", "阶段": "剧情阶段0", "获知阶段": "剧情阶段1", "知情范围": "全部",
+         "事实状态": "成立", "依据范围": "收到的说法"}
     ]
     anchor = ["开场", "夜子来到北塔"]
     evidence = _selected(["仅结果", relay, anchor], lines, "夜子", openings={"开场": (anchor[1], "剧情阶段1")})
@@ -1769,7 +1770,8 @@ def test_one_excerpt_can_cover_all_three_questions():
     quote = "三支队伍都住在南楼"
     fact = ["转述", "成立", 1, quote]
     evidence = _selected(["仅结果", fact, fact, fact], [{"quote": quote}], "夜子")
-    assert evidence == [{"quote": quote, "提问顺序": [1, 2, 3], "事实状态": "成立", "知情范围": "全部"}]
+    assert evidence == [{"quote": quote, "提问顺序": [1, 2, 3], "事实状态": "成立", "知情范围": "全部",
+                         "依据范围": "收到的说法"}]
     assert "3项结果" in CreativeTask.answer_boundary(evidence)
 
 
