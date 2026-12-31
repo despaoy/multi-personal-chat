@@ -229,6 +229,59 @@ def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
     assert not recall(parent, current)
 
 
+def test_sparse_roleplay_pairs_distinct_question_fragments_only_within_a_story_stage():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    question = "你亲眼见到放走了几只？站里还留着几只来着，这个数是谁说的？"
+    first = "纪川亲眼看到救护站把两只雨燕放归了山谷。"
+    second = "阿岚打电话告诉纪川，巡护员说还有三只雨燕留在站里。"
+    distractor = "方卓又放走一只，纪川对此不知情。"
+    reply = "另一条消息不属于本次核对。"
+
+    def review(**changes):
+        lines = [first, *(f"墙上挂着第{i}幅画。" for i in range(24)), second, distractor]
+        path = [(dict(session_id="s", position=i, message=text, reply=reply if not i else "嗯。"),
+                 True, False, i) for i, text in enumerate(lines)]
+        path[0][0].update(changes)
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="纪川")
+        return [item["quote"] for _, item in matched_exchange(question, hits, "纪川")]
+
+    selected = review()
+    assert {first, second, distractor} <= set(selected)
+    assert reply not in selected
+    for changes in (dict(session_id="parent"), dict(plot_stage="旧阶段"), dict(input_kind="discussion"),
+                    dict(message=first.replace("雨燕", "海鸥"))):
+        assert second not in review(**changes)
+
+
+@pytest.mark.parametrize("background", [
+    [f"第{i}幅画的题签落了灰。" for i in range(32)],
+    [f"{name}的日志显示运转正常，工作人员将记录归档。" for name in (
+        "空调", "水泵", "电表", "照明", "大门", "电梯", "门禁", "车道", "门铃", "热源",
+        "电脑", "显示器", "广播", "时钟", "水箱", "电机", "无线电", "开关", "风扇",
+    )],
+])
+def test_repeated_background_leaves_space_for_older_dialogue_without_direct_hits(background):
+    from services.character_chat_recall import story_candidates
+
+    original = "师傅拿孔雀翎做了眉毛。"
+    lines = [original, *background]
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+
+    def review():
+        hits = story_candidates("那头狮子的眉是用啥做的？", path, len(path), 0, {}, limit=16,
+                                semantic=True, perspective=True, actor="黎安")
+        return [item["quote"] for _, item in hits]
+
+    selected = review()
+    assert len(selected) == 16 and selected[:8] == lines[-8:][::-1]
+    assert original in selected
+    path[1] = (path[1][0], False, False, 1)
+    assert original not in review()
+
+
 def test_older_delegation_keeps_the_linked_delivery_but_not_unrelated_followups():
     from services.character_chat_recall import matched_exchange, story_candidates
 

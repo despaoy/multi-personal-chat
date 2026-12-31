@@ -703,6 +703,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     neighbors = {}
     relays = {}
     lexical = perspective and semantic and not mixed_scene and limit == STORY_READER_LIMIT
+    recent = STORY_READER_LIMIT // 2
     omitted = {}
     # A topic can be split differently in a question and a relay. Trace a short
     # chain of consecutive mentions back from a stronger match.
@@ -738,7 +739,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         omitted[turn["position"]] = turn
         for role, key in (("assistant", "reply"), ("user", "message")):
             text = turn[key].casefold()
-            collect = semantic and len(extra) - len(repeats) < limit
+            collect = semantic and len(extra) - len(repeats) < limit and (not lexical or len(extra) < STORY_CANDIDATE_LIMIT)
             check_hint = (turn["position"], role) in hinted_turns and (len(hinted) < limit or bool(redundant_hints))
             if not plot_line(turn, role) or (not collect and not check_hint and not any(t in text for t in needles)):
                 continue
@@ -819,10 +820,18 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                             else:
                                 hint_patterns[pattern] += 1
                             hinted.append(key)
-                    elif key in extra or len(extra) - len(repeats) >= limit:
+                    elif (key in extra or (lexical and len(extra) >= STORY_CANDIDATE_LIMIT)
+                          or (len(extra) - len(repeats) >= limit and not (lexical and shared))):
                         continue
+                    elif lexical:
+                        # Compare against retained lines only. Numbered copies and
+                        # templated prose can otherwise occupy every spare slot.
+                        words = [(turn["session_id"], turn.get("plot_stage"), role, w)
+                                 for w in grams(re.sub(r"\d+", "0", line))]
+                        if len(extra) >= recent and median([patterns[w] for w in words] or [0]) >= MAX_RECOVERED_QUOTES:
+                            repeats.add(key)
+                        patterns.update(words)
                     elif diversify:
-                        # Protect a recent reader window and enough distinct values per pattern for one answer.
                         pattern = (turn["session_id"], role, re.sub(r"\d+", "#", line))
                         patterns[pattern] += 1
                         if len(extra) >= STORY_READER_LIMIT and patterns[pattern] > MAX_RECOVERED_QUOTES:
@@ -1170,12 +1179,16 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 if scope in confirmed and present.isdisjoint(map(story_position, pair)):
                     hits.extend(pair)
                     break
+    if lexical_review and actor and extra and 0 < len(hits) <= MAX_RECOVERED_QUOTES:
+        hits.extend(_complementary_mentions(query, actor, hits, extra.values()))
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
         direct.update(key for key in hinted if story_position(extra[key]) in positions)
         keys = [key for key in extra if key not in direct]
-        if repeats and len(hits) + len(keys) > limit:
+        # With a direct match the lexical reader also admits its turn mates.
+        # Diversifying them could revive a separate, unrelated dispatch.
+        if repeats and (not lexical or not hits) and len(hits) + len(keys) > limit:
             keys.sort(key=repeats.__contains__)
         # Keep the reader window intact. Even a full lexical batch can spare a few
         # tail slots for verified paraphrases, which must still pass vector ranking.
@@ -1245,6 +1258,33 @@ def _add_review_neighbors(hits, neighbors, omitted, dates, topic, actor):
             present.add(key)
             if len(hits) == STORY_READER_LIMIT:
                 return
+
+
+def _complementary_mentions(query, actor, hits, extra):
+    """Pair differing query overlaps via a shared noun, never the actor's name."""
+    from jieba.posseg import cut
+
+    present = {story_position(hit) for hit in hits}
+    groups = {}
+    linked = {}
+    for loc, item in [*hits, *extra]:
+        if loc.get("continuation"):
+            continue
+        text = item["quote"].casefold().replace(actor.casefold(), " ")
+        overlap = query & grams(text)
+        if not overlap:
+            continue
+        for word, tag in cut(text, HMM=False):
+            if len(word) < 2 or not tag.startswith("n") or word in query:
+                continue
+            key = loc["session_id"], item.get("阶段"), word
+            prior, first = groups.setdefault(key, (overlap, (loc, item)))
+            if prior != overlap:
+                for hit in (first, (loc, item)):
+                    if (pos := story_position(hit)) not in present:
+                        linked[pos] = hit
+    # Never admit the rest of the turn by association.
+    return [(dict(loc, continuation=True, semantic_only=False), item) for loc, item in islice(linked.values(), 2)]
 
 
 def matched_exchange(question, hits, actor, relay_path=None):
