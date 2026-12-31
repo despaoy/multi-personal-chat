@@ -1515,7 +1515,19 @@ def test_quoted_reports_to_one_listener_keep_their_own_speakers(link):
     assert [e.get("获知顺序") for e in result] == ([1, 2] if "随后" in link else [None, None])
     first[3], second[3] = second[3], first[3]
     with pytest.raises(ValueError, match="different speaker"):
+        _selected(["含来源", first], pool, "阿言")
+    with pytest.raises(ValueError, match="different speaker"):
         _selected(["仅结果", first, second], pool, "阿言")
+
+
+@pytest.mark.parametrize("continuation", ["又在同一通电话里", "她又打电话", "继续在电话里"])
+def test_phone_continuation_keeps_the_original_sender(continuation):
+    from services.character_chat_selection import _selected
+
+    text = f"青竹打电话告诉夜子渡船八点开，随后{continuation}告诉夜子改为九点开。"
+    correction = ["转述", "成立", [1, 1], "九点", "青竹", "电话"]
+    item, = _selected(["含来源", correction], [dict(quote=text)], "夜子")
+    assert (item["quote"], item["传话人"], item["传递方式"]) == ("九点", "青竹", "电话")
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])

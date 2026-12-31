@@ -366,8 +366,15 @@ _DIRECT_REPORT = re.compile(r"(?:^|[，,；;])\s*(?:随后|接着|然后|同时)
 def _report_offset(text, span, relay):
     """Bind repeated words to a distinct direct report before deduplication."""
     sender = relay["传话人"]
-    outside, _ = masked_quotes(text)
-    starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)]
+    outside, quotes = masked_quotes(text)
+    # Closing quotes can separate two reports without a comma. Keep offsets intact.
+    if quotes:
+        masked = list(outside)
+        for _, end, _ in quotes:
+            masked[end - 1] = "，"
+        outside = "".join(masked)
+    starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)
+              if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还"))]
     if len(starts) < 2 or text.count(sender) != 1:
         return _find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
