@@ -627,15 +627,20 @@ def _repeated_exchanges(rows, ranked, omitted, dates, requested):
                 yield i, response
 
 
-def _identity_variants(rows, groups, earliest, identity_for):
+def _identity_variants(rows, groups, earliest, identity_for, distinct):
     """Resolve repeated reports in one bounded batch, including the earliest occurrence."""
-    # A single report can use the slots that would otherwise go to other reports.
-    per_group = STORY_READER_LIMIT * MAX_RECOVERED_QUOTES // len(groups)
-    for latest, group in groups.items():
-        del group[per_group - 1:]
-        if latest in earliest and earliest[latest] not in group:
-            group.append(earliest[latest])
-    indices = [i for group in groups.values() for i in group]
+    # Keep the original search depth for leading reports. Spend unused slots on lower-ranked repeats.
+    budget = STORY_READER_LIMIT * MAX_RECOVERED_QUOTES
+    indices = []
+    for tier in (distinct[:MAX_RECOVERED_QUOTES], distinct[MAX_RECOVERED_QUOTES:]):
+        reports = [i for i in tier if i in groups]
+        for index, latest in enumerate(reports):
+            size = (budget - len(indices)) // (len(reports) - index)
+            group = groups[latest]
+            del group[max(0, size - 1):]
+            if group and latest in earliest and earliest[latest] not in group:
+                group.append(earliest[latest])
+            indices.extend(group)
     sources = [(rows[i][0]["position"], rows[i][1]["role"], rows[i][1]["quote"]) for i in indices]
     _, marked = identity_for(sources)
     ambiguous = {indices[index - 1] for index in marked}
@@ -933,7 +938,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     latest = contexts[context]
                     if date and date != rows[latest][1].get("dialogue_date") and len(dated) < fact_budget:
                         dated.setdefault((latest, date), i)
-                    if mentions_actor and latest in distinct[:MAX_RECOVERED_QUOTES]:
+                    if mentions_actor and latest in distinct[:fact_budget]:
                         group = repeats_by_actor.setdefault(latest, [latest])
                         if len(group) < STORY_READER_LIMIT * MAX_RECOVERED_QUOTES:
                             group.append(i)
@@ -948,7 +953,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 break
         # Local reports lack the per-speaker identity markers of fork snapshots.
         if repeats_by_actor and identity_for and len(distinct) < fact_budget < len(ranked):
-            variants = _identity_variants(rows, repeats_by_actor, earliest, identity_for)
+            variants = _identity_variants(rows, repeats_by_actor, earliest, identity_for, distinct)
             distinct.extend(islice(variants, fact_budget - len(distinct)))
         # A repeated statement can bracket a change. Use spare slots only, after distinct evidence.
         for latest in distinct[:MAX_RECOVERED_QUOTES]:

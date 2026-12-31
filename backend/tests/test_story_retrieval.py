@@ -1278,6 +1278,24 @@ async def test_repeated_report_preserves_distinct_namesake_contexts(story_sessio
         assert marked == [enabled_at == 0, enabled_at == count - 1]
 
 
+def test_namesake_context_survives_stronger_matches_when_reader_has_room():
+    from services.character_chat_recall import story_candidates
+
+    report = "夜子看到蓝旗。"
+    lines = [report] * 25 + [f"夜子看到旗子{detail}。" for detail in ("在飘", "在动", "被收起来", "的杆子")]
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+
+    def identity_for(sources):
+        # Only the tenth report was written without the namesake card.
+        assert len(sources) <= 48
+        return "琴师", [i for i, (pos, _, _) in enumerate(sources, 1) if pos != 9]
+
+    hits = story_candidates("夜子，你看到什么颜色的旗子？", path, len(path), 0, {}, limit=16,
+                            semantic=True, perspective=True, actor="夜子", identity_for=identity_for)
+    assert {loc["position"] == 9 for loc, item in hits if item["quote"] == report} == {True, False}
+
+
 @pytest.mark.parametrize("at_input,at_reply", [(True, True), (False, True), (True, False)])
 def test_fork_keeps_first_turn_namesake_scope_per_speaker(story_session, at_input, at_reply):
     from services.character_chat import _historical_identity
