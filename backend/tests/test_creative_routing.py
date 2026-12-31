@@ -715,6 +715,28 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("window", [4800, 32768])
+async def test_explicit_continuation_keeps_history_without_recalling_trimmed_facts(long_story, window):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0]["message"] = "馆长趁妃不在，把渡船票价改成了十九元。"
+    request = prepare_request(session, turns, "妃问“渡船票价是多少？”我们继续往前走。", complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            return '["续写"]'
+        assert "窗格" in str(messages)
+        assert ("十九元" in str(messages)) == (window == 32768)
+        assert "<dialogue_evidence" not in messages[-1]["content"]
+        return "她跟上你的脚步。"
+
+    await generate_character_response(replace(request, context_window_tokens=window, max_tokens=512), generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("label", ["部分", "转述", "不知", "续写"])
 async def test_full_roleplay_projects_knowledge_before_answer(long_story, label):
     session, original = long_story

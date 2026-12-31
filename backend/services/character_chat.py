@@ -757,7 +757,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                         or scoped_scene and not quotes):
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if not quotes or "知情范围" not in quotes[0]:
-                    return None if full else quotes
+                    return None if full and not character else quotes
                 return StoryView(quotes, reference_context([], reviewed=True))
             scene = await select_scene(scoped, summaries, primary, folded, generate, window, dates,
                                        parent_id=parent)

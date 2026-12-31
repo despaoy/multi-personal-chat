@@ -1085,7 +1085,10 @@ async def generate_character_response(
         selection = await request.select_trimmed_dialogue(0, 0, reader, request.context_window_tokens)
         if isinstance(selection, StoryView):
             request = selection.apply(request)
-        elif selection is not None:
+        elif selection == []:
+            # Explicit narration keeps the transcript, without a second retrieval after trimming.
+            request = replace(request, selected_quotes=[])
+        else:
             raise ValueError("Expected reviewed evidence or explicit continuation")
     # Tokenizing a long transcript can take seconds. Keep the request's
     # provider-specific counter via contextvars without blocking SSE or other chats.
