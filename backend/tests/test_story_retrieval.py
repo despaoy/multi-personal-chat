@@ -1806,7 +1806,7 @@ def test_adjacent_attributed_speeches_can_be_verified_for_different_listeners():
         assert list(quote_lines(text, dialogue=True)) == [text]
 
 
-@pytest.mark.parametrize("space", ["", " ", "\t", "　"])
+@pytest.mark.parametrize("space", ["", " ", "\t", "　", "\u00a0", "\u2009", "\u202f"])
 def test_independent_speeches_cannot_borrow_the_previous_speaker(space):
     from services.character_chat_recall import quote_lines, story_candidates
     from services.character_chat_selection import _selected, _shortlist
