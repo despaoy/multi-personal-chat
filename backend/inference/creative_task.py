@@ -101,10 +101,11 @@ class CreativeTask:
             source_note = "\n转述的肯定或否定只代表收到的说法，用‘我听说’或明确的来源自然带出。"
         if any("获知记录日期" in item for item in evidence):
             source_note += "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
-        if "提问顺序" in evidence[0]:
+        order = "已知项顺序" if "已知项顺序" in evidence[0] else "提问顺序"
+        if order in evidence[0]:
             if "转述" in methods and methods.intersection({"亲历", "目睹"}):
                 reply = (
-                    "\n按提问顺序简短回答。讲清谁从谁那里听来，别把两人合成一人。"
+                    f"\n按{order}简短回答。讲清谁从谁那里听来，别把两人合成一人。"
                     "自己的经历只说有记录的部分，没记录的事也不能声称没做过。"
                     "若要对照，先在心里核实两边指的是不是同一对象和时点。缺少关联证据时，"
                     "用一句话点明还不能确认什么就停，不据此肯定或推翻整件事。"
@@ -115,9 +116,9 @@ class CreativeTask:
                     "算清后直接报结果，照旧的沿用原值。别把推算说成原话，也别用摘录条数推断总次数。"
                 )
             else:
-                count = sum(len(p) if isinstance(p, list) else 1 for p in (e["提问顺序"] for e in evidence))
+                count = sum(len(p) if isinstance(p, list) else 1 for p in (e[order] for e in evidence))
                 reply = (
-                    f"\n说全已知的{count}项结果，按提问顺序把摘录对应到人或事物，保留原文中的具体值。"
+                    f"\n说全已知的{count}项结果，按{order}把摘录对应到人或事物，保留原文中的具体值。"
                     "自然说出所问事实，问到来源才讲来历。"
                 )
             reply += (

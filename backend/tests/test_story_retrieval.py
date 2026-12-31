@@ -432,6 +432,7 @@ async def test_repeated_timeline_excerpts_only_mark_proven_distinct_turns(case):
 
 @pytest.mark.parametrize("gap,marked", [
     (["不明", 2, "最终排班能确定吗"], True),
+    (["待核实", "最终排班能确定吗"], True),
     (["不明", 2], False),
     (["不明"], False),
     (["不明", 2, "两次看到谁"], False),
@@ -446,10 +447,13 @@ def test_repeated_turns_do_not_settle_an_unknown_outcome(gap, marked):
     evidence = _selected(decision, [dict(quote=line)] * 2, "夜子", sources=sources,
                          question="两次看到谁？最终排班能确定吗？")
     assert [e.get("记录顺序") for e in evidence] == (["较早一轮", "较晚一轮"] if marked else [None, None])
-    boundary = CreativeTask.answer_boundary(CreativeTask.answer_evidence(evidence))
+    projected = CreativeTask.answer_evidence(evidence)
+    boundary = CreativeTask.answer_boundary(projected)
     assert "不拿旧值代答现状" in boundary and "问现在就说最近一次记的值" not in boundary
     if marked:
-        assert evidence[0]["未知问句"] == {2: "最终排班能确定吗"}
+        if gap[0] == "不明":
+            assert evidence[0]["未知问句"] == {2: "最终排班能确定吗"}
+        assert projected[0]["未知问句"] == ["最终排班能确定吗"] and "未知项" not in projected[0]
         assert "未知问句" in boundary and "不推断期间经过或事件次数" in boundary
     else:
         assert "未知问句" not in evidence[0]
@@ -1056,6 +1060,19 @@ def test_partial_question_labels_are_independent_of_citation_count(scope):
     assert projected[0]["未知问句"] == [label] and "未知项" not in projected[0]
     assert "下午三点" in projected[1]["quote"]
     assert "同一句里有依据的部分照答" in CreativeTask.answer_boundary(projected)
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_pending_first_question_does_not_assign_its_position_to_a_known_fact(scope):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote="夜子看见东门已关。")]
+    decision = [scope, ["目睹", "否定", 1, "东门已关"], ["待核实", "西门开了吗"]]
+    evidence = _selected(decision, rows, "夜子", question="西门开了吗？东门开了吗？")
+    item, = CreativeTask.answer_evidence(evidence)
+    assert item["未知问句"] == ["西门开了吗"] and item["quote"] == "东门已关"
+    assert item["已知项顺序"] == 1 and "提问顺序" not in item
 
 
 def test_pending_labels_cannot_import_text_or_override_legacy_validation():

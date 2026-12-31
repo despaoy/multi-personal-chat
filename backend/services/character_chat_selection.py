@@ -1193,7 +1193,7 @@ def _question_fragments(records, question, scope):
             key = len(records) + 1
             fragments[key] = fragment
             records.append(["不明", key])
-        return fragments, set(), None
+        return fragments, set(fragments), None
     labels = []
     timeline_gap = False
     for i, record in enumerate(records):
@@ -1440,6 +1440,12 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
                                               namesakes=namesakes)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
+            # Pending excerpts identify unknowns by text, not position. The
+            # reader numbered only the known facts, even if the first ask was unknown.
+            if possible is None:
+                for item in selected:
+                    if "提问顺序" in item:
+                        item["已知项顺序"] = item.pop("提问顺序")
         return selected
     if (len(items) > MAX_RECOVERED_QUOTES or any(type(i) is not int or not 1 <= i <= len(candidates) for i in items)
             or len(set(items)) != len(items)):
