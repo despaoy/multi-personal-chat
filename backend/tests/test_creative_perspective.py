@@ -81,6 +81,29 @@ def test_same_sender_can_deliver_the_same_time_twice_by_different_channels(secon
             _selected(["含来源", [*sms[:-1], "电话"]], pool, "阿言")
 
 
+@pytest.mark.parametrize(("sender", "link", "expected"), [
+    ("青竹", "随后", [1, 1, 2]), ("白鹭", "随后", [1, 1, 2]),
+    ("青竹", "同时", [None] * 3), ("青竹", "随后阿言想起此前", [None] * 3),
+])
+def test_dispatch_positions_distinguish_corrections_from_multiple_facts(sender, link, expected):
+    text = f"青竹打电话告诉阿言“八点在南门开会。”{link}{sender}打电话告诉阿言“九点开会。”"
+    decision = ["含来源", ["转述", "成立", [1, 1], "九点", sender, "电话"],
+                ["转述", "成立", [1, 1], "南门", "青竹", "电话"],
+                ["转述", "成立", [1, 1], "八点", "青竹", "打电话"]]
+    evidence = _selected(decision, [dict(role="user", quote=text)], "阿言")
+    assert [item.get("获知顺序") for item in evidence] == expected
+
+
+@pytest.mark.parametrize(("text", "span", "channel"), [
+    ("青竹发微信告诉阿言八点，随后白鹭电话告诉阿言九点，随后青竹短信通知阿言十点。", "八点", "微信"),
+    ("青竹电话告诉阿言八点，随后青竹短信通知阿言九点，随后又打电话通知阿言十点。", "十点", "电话"),
+])
+def test_incomplete_dispatch_boundaries_do_not_reassign_a_verified_excerpt(text, span, channel):
+    report = ["转述", "成立", [1, 1], span, "青竹", channel]
+    item, = _selected(["含来源", report], [dict(quote=text)], "阿言")
+    assert item["quote"] == span and "获知顺序" not in item
+
+
 @pytest.mark.parametrize("prefix", ["阿言", "阿言想起此前", "同事转述阿言"])
 def test_personal_action_between_two_quoted_notifications(prefix):
     text = (f"青竹打电话告诉阿言“八点开会，随后合影。”，随后{prefix}亲手写下新时间，"

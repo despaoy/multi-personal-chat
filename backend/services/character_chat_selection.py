@@ -328,10 +328,10 @@ def _share_answer(item, position):
     item["提问顺序"] = [first, position] if isinstance(first, int) else [*first, position]
 
 
-def _delivery_clauses(text, sender_count):
+def _delivery_clauses(text, max_reports):
     # Punctuation inside a quotation belongs to the message, not its delivery.
     outside, quotes = masked_quotes(text)
-    if len(quotes) == sender_count and quotes and quotes[-1][1] == len(text):
+    if 2 <= len(quotes) <= max_reports and quotes[-1][1] == len(text):
         ends = [0, *(end for _, end, _ in quotes)]
         clauses = [text[a:b].lstrip("，,；; \t　") for a, b in pairwise(ends)]
         sequential = all(c.startswith(("随后", "接着", "然后")) for c in clauses[1:])
@@ -347,15 +347,22 @@ def _delivery_clauses(text, sender_count):
 _DIRECT_REPORT = re.compile(r"(?:^|[，,；;])\s*(?:随后|接着|然后|同时)?(\w+(?:电话|短信|当面)\w*?(?:告诉|通知))")
 
 
-def _delivery_index(clauses, sender, channel):
-    """A repeated sender needs a unique channel in the dispatch, not in its message."""
+def _delivery_index(clauses, sender, channel, *, span=None, character=""):
+    """Identify a dispatch by sender, then channel, then a unique direct excerpt."""
     starts = [i for i, part in enumerate(clauses) if part.lstrip().startswith(sender)]
     if len(starts) != sum(part.count(sender) for part in clauses):
         return None
-    if len(starts) > 1:
-        starts = [i for i in starts if channel and (header := _DIRECT_REPORT.match(clauses[i]))
-                  and channel in header[1]]
-    return starts[0] if len(starts) == 1 else None
+    if len(starts) == 1:
+        return starts[0]
+    headers = {i: header.end() for i in starts if channel and (header := _DIRECT_REPORT.match(clauses[i]))
+               and channel in header[1]}
+    if len(headers) == 1:
+        return next(iter(headers))
+    if not span or not character:
+        return None
+    matches = [i for i, end in headers.items() if clauses[i].startswith(character, end)
+               and find_excerpt(clauses[i], span) >= 0]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _report_offset(text, span, relay):
@@ -368,13 +375,18 @@ def _report_offset(text, span, relay):
         for _, end, _ in quotes:
             masked[end - 1] = "，"
         outside = "".join(masked)
-    starts = [match.start(1) for match in _DIRECT_REPORT.finditer(outside)
-              if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还"))]
-    if len(starts) < 2:
+    channel = relay.get("传递方式", "")
+    starts = []
+    for match in _DIRECT_REPORT.finditer(outside):
+        if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还")):
+            starts.append(match.start(1))
+        elif channel in match[1] and text.count(sender) > 1:
+            # An implicit repeat means the first named dispatch may not be unique.
+            return find_excerpt(text, span)
+    if len(starts) < 2 or sender in text[:starts[0]]:
         return find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
     reports = [text[a:b] for a, b in pairwise([*starts, len(text)])]
-    channel = relay.get("传递方式", "")
     i = _delivery_index(reports, sender, channel)
     if i is None:
         return find_excerpt(text, span)
@@ -393,16 +405,15 @@ def _receipt_order(events, selected, candidates, relays, character):
         if len(group) < 2 or not reports or not all("传递方式" in relays[key] for key in reports):
             continue
         text = candidates[delivery - 1]["quote"]
-        # A later recollection can mention an earlier messenger. Require a
-        # one-to-one match between unambiguous deliveries and clauses, not facts.
-        routes = {key: (relays[key]["传话人"], relays[key]["传递方式"]) for key in reports}
-        distinct = set(routes.values())
+        # Several facts can share one delivery, and the same route can carry a correction.
         personal = [key for key in group if key[2] != "转述"]
-        count = len(distinct) + len(personal)
-        clauses, sequential = _delivery_clauses(text, len(distinct) if not personal else 0)
-        if count < 2 or len(clauses) != count:
+        clauses, sequential = _delivery_clauses(text, len(reports) if not personal else 0)
+        if not 2 <= len(clauses) <= len(group):
             continue
-        positions = {route: _delivery_index(clauses, *route) for route in distinct}
+        positions = {key: _delivery_index(
+            clauses, relays[key]["传话人"], relays[key]["传递方式"],
+            span=selected[key]["quote"] if key[0] == delivery else None, character=character,
+        ) for key in reports}
         if None in positions.values():
             continue
         # Only mix direct reports and personal actions when the narrative
@@ -415,14 +426,15 @@ def _receipt_order(events, selected, candidates, relays, character):
             for i, clause in enumerate(clauses):
                 if clause.lstrip().startswith((span, character + span)):
                     actions[key] = i
-        if len(set(positions.values()) | set(actions.values())) != count:
+        remaining = set(range(len(clauses))) - set(positions.values())
+        if len(remaining) != len(personal) or remaining != set(actions.values()):
             continue
         if personal and (not sequential or any(key[0] != delivery for key in reports)):
             continue
         order.update((key, (delivery, i)) for key, i in actions.items())
         shared_channel = len({relays[key]["传递方式"] for key in reports}) == 1
         for key in reports:
-            i = positions[routes[key]]
+            i = positions[key]
             # An earlier dispatch supplies its own content. Direct reports
             # must keep both the channel and the answer with their speaker.
             if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])
