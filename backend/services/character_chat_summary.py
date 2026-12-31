@@ -26,6 +26,7 @@ from character.story import (
     notice_recipient,
     other_recipient,
     plot_line,
+    receipt_context,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines
@@ -253,8 +254,8 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
     actor = name_key(name) if name else ""
     pending = []
 
-    def hidden(marker, quote, denial, titles):
-        if denial and (not titles or contradicts_knowledge(quote, name, marker["method"], titles)):
+    def hidden(marker, quote, context, titles, identified):
+        if identified and contradicts_knowledge(context, name, marker["method"], titles):
             return True
         return bool(titles and other_recipient(quote, actor, titles))
 
@@ -263,30 +264,31 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
         if not name or marker.get("character_id") != session["character_id"]:
             yield item
             continue
-        denial = contradicts_knowledge(quote, name, marker["method"])
+        field = "message" if marker["role"] == "user" else "reply"
+        context = receipt_context(turn[field], marker["start"], marker["end"], name)
         # The actor's name can be part of another recipient's title.
         notice = marker["method"] == "转述" and notice_recipient(quote)
-        if not denial and not notice:
+        if not notice and not contradicts_knowledge(context, name, marker["method"]):
             yield item
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.
             role = marker["role"]
             recipient = inherited_recipient(turn, role, quote)
             identified = role not in turn.get("namesake_roles", ("user", "assistant"))
-            if not hidden(marker, quote, denial and identified, {recipient} if recipient else set()):
+            if not hidden(marker, quote, context, {recipient} if recipient else set(), identified):
                 yield item
         elif start_states:
-            pending.append((item, denial))
+            pending.append((item, context))
         else:
             yield item
     if not pending:
         return
     local = ((turn, marker["role"]) for (marker, turn, *_), _ in pending)
     starts = historical_titles(session, local, start_states, title_cache)
-    for item, denial in pending:
+    for item, context in pending:
         marker, turn, quote, _ = item
         titles = starts.get((turn["id"], marker["role"]))
-        if titles is not None and hidden(marker, quote, denial and actor not in titles, titles):
+        if titles is not None and hidden(marker, quote, context, titles, actor not in titles):
             continue
         yield item
 

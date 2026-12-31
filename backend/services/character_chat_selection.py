@@ -17,9 +17,10 @@ from character.story import (
     missed_receipt,
     name_key,
     receipt_clause,
+    receipt_context,
     unique_excerpt_offset,
 )
-from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, quote_lines
+from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, quote_spans
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -162,12 +163,12 @@ def _receipt_contexts(history, locations, candidates, character):
         if not turn:
             continue
         field = "message" if item["role"] == "user" else "reply"
-        lines = islice(quote_lines(turn[field], dialogue=True), loc["sequence"], None)
-        if next(lines, None) != line:
-            continue
-        following = receipt_clause(next(lines, ""))
-        if following and any(missed_receipt(following, character, channel) for channel in ("电话", "短信")):
-            contexts[index] = line + "\n" + following
+        text = turn[field]
+        span = next(islice(quote_spans(text, dialogue=True), loc["sequence"], None), None)
+        if span and text[slice(*span)].strip() == line:
+            context = receipt_context(text, *span, character)
+            if context != line:
+                contexts[index] = context
     return contexts
 
 

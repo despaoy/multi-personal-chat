@@ -503,6 +503,12 @@ async def test_numeric_marker_uses_the_same_complete_value_on_write_and_read(bra
     ("青竹通知白鹭带木桌，司书不知情。", False),
     ("馆员打电话通知司书门票改成八元，电话却没接通。", False),
     ("馆员发短信告诉司书，门票改成八元，司书没收到。", False),
+    ("馆员打电话通知司书门票改成八元。司书没接到电话。", False),
+    ("馆员发短信通知司书，门票改成八元。司书没收到，后来才读到公告。", False),
+    ("馆员打电话通知司书门票改成八元。白鹭没接电话。", True),
+    ("馆员发短信通知司书门票改成八元。司书没接到电话。", True),
+    ("馆员打电话通知司书门票改成八元。司书没接电话？", True),
+    ("馆员打电话通知司书门票改成八元。馆员又打了一遍。司书没接电话。", True),
     ("馆员打电话通知司书门票改成八元，白鹭没接电话。", True),
     ("馆员打电话通知司书门票改成八元，电话没接通，后来当面说了。", True),
     ("司书先看到价目表，馆员打电话通知司书门票改成八元，电话没接通。", True),
@@ -524,8 +530,9 @@ def test_actor_clue_filter_uses_source_cards_and_preserves_summary(branch, line,
                                    with_card if namesake else {**config, "settings": [recipient]})
     turn = repo.commit_turn(session, "first", line, "风起了。", "test")
     session = repo.update_creative("1", sid, session["revision"] + 1, config if namesake else with_card)
+    # The clue points only at the first sentence. A receipt is never part of its stored span.
     marker = dict(turn_id=turn["id"], character_id=session["character_id"], role="user",
-                  start=0, end=len(line), method="转述")
+                  start=0, end=line.index("。") + 1, method="转述")
     segment = dict(source_session_id=sid, sources=[dict(turn_id=turn["id"], fingerprint=fingerprint(turn))],
                    summary="剧情仍保留。", knowledge=[marker])
     session["state"]["summaries"] = [segment]

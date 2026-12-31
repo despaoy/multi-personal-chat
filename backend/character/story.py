@@ -4,7 +4,7 @@ import re
 from unicodedata import normalize
 
 from character.quoted_erasure_authority import masked_quotes
-from character.story_quotes import quote_lines, quote_spans
+from character.story_quotes import quote_spans
 
 
 def name_key(text):
@@ -242,7 +242,8 @@ def contradicts_knowledge(quote, character, method, titles=()):
 def contains_knowledge_denial(text, actor, titles=()):
     """Check the same complete sentences as summary clues, including undelivered reports."""
     return bool(actor and actor in name_key(text)) and any(
-        contradicts_knowledge(line, actor, "转述", titles) for line in quote_lines(text, dialogue=True)
+        contradicts_knowledge(receipt_context(text, start, end, actor), actor, "转述", titles)
+        for start, end in quote_spans(text, dialogue=True)
     )
 
 
@@ -285,6 +286,16 @@ def missed_receipt(clause, character, channel):
         rf"{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
         name_key(clause),
     ))
+
+
+def receipt_context(text, start, end, character):
+    """A failed receipt is local validation context, never part of the saved quotation."""
+    line = text[start:end].strip()
+    if "电话" in line or "短信" in line:
+        following = receipt_clause(text[end:])
+        if following and any(missed_receipt(following, character, channel) for channel in ("电话", "短信")):
+            return line + "\n" + following
+    return line
 
 
 def addressed_messages(text, character, longer, *, whole=False):
