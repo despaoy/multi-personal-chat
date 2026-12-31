@@ -10,8 +10,12 @@ import os
 import random
 import threading
 import time
+from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 from inference.generation_options import read_provider_max_tokens
 from inference.openai_protocol import (
@@ -21,7 +25,6 @@ from inference.openai_protocol import (
     nonthinking_parameters,
     validate_completion_options,
 )
-
 from services.model_management import ModelDownloadError, UnknownModelError
 
 logger = logging.getLogger(__name__)
@@ -34,11 +37,6 @@ def _get_db_config(database=None):
 
         database = db
     return read_config(database)[0]
-
-from abc import ABC, abstractmethod
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
 
 
 class ModelProvider(str, Enum):
@@ -70,11 +68,11 @@ class ModelConfig:
     model_type: str
     size: str
     description: str
-    required_files: List[str]
-    checksum_file: Optional[str] = None
+    required_files: list[str]
+    checksum_file: str | None = None
 
 
-MODEL_CONFIGS: Dict[str, ModelConfig] = {
+MODEL_CONFIGS: dict[str, ModelConfig] = {
     "qwen3-8b": ModelConfig(
         name="Qwen3-8B-Instruct",
         repo_id="Qwen/Qwen3-8B",
@@ -129,24 +127,24 @@ class BaseProvider(ABC):
         self._model_name = ""
 
     @abstractmethod
-    def generate(self, prompt: str, session_history: List[Dict] = None,
-                 max_tokens_override: int = None) -> Tuple[str, float]:
+    def generate(self, prompt: str, session_history: list[dict] = None,
+                 max_tokens_override: int = None) -> tuple[str, float]:
         """子类必须实现同步生成方法"""
         raise NotImplementedError
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         """异步生成，默认通过线程池运行同步方法，子类可覆写以提供原生异步实现"""
         import asyncio
         return await asyncio.to_thread(self.generate, prompt, session_history, max_tokens_override)
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         return {
             "loaded": self._loaded,
             "modelName": self._model_name,
         }
 
-    def set_lora_adapter(self, lora_path: Optional[str]):
+    def set_lora_adapter(self, lora_path: str | None):
         if lora_path is not None:
             raise ValueError("Selected model provider does not support LoRA")
 
@@ -180,14 +178,14 @@ class BaseProvider(ABC):
 class _AsyncProvider(BaseProvider):
     """Native async providers share one explicit synchronous entry point."""
 
-    def generate(self, prompt: str, session_history: List[Dict] = None,
-                 max_tokens_override: int = None) -> Tuple[str, float]:
+    def generate(self, prompt: str, session_history: list[dict] = None,
+                 max_tokens_override: int = None) -> tuple[str, float]:
         import asyncio
         return asyncio.run(self.async_generate(prompt, session_history, max_tokens_override))
 
     @abstractmethod
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         raise NotImplementedError
 
 
@@ -216,8 +214,8 @@ class OpenAICompatProvider(_AsyncProvider):
             return self
         return OpenAICompatProvider(_get_db_config(self._database))
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                              max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                              max_tokens_override: int = None) -> tuple[str, float]:
         """异步生成实现（R-1 fix: 使用共享 HttpClientPool）"""
         config = self._refresh_db_config()
 
@@ -332,8 +330,8 @@ class MockProvider(BaseProvider):
         self._model_name = "Mock Model"
         self._loaded = True
 
-    def generate(self, prompt: str, session_history: List[Dict] = None,
-                 max_tokens_override: int = None) -> Tuple[str, float]:
+    def generate(self, prompt: str, session_history: list[dict] = None,
+                 max_tokens_override: int = None) -> tuple[str, float]:
         start = time.time()
         replies = [
             f"好的，我来帮您处理这个问题！您说的是：{prompt[:30]}...",
@@ -356,8 +354,8 @@ class OllamaProvider(_AsyncProvider):
         self._loaded = True
         # R-1 fix: 不再自建 httpx.Client，统一通过 _acquire_http_client() 获取共享 AsyncClient
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         config = _get_db_config()
         messages = [*(session_history or []), {"role": "user", "content": prompt}]
         return await self.async_complete(
@@ -405,8 +403,8 @@ class LlamaCppProvider(_AsyncProvider):
         self._loaded = True
         # R-1 fix: 不再自建 httpx.Client，统一通过 _acquire_http_client() 获取共享 AsyncClient
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         config = _get_db_config()
         messages = [{"role": entry["role"], "content": entry["content"]} for entry in (session_history or [])]
         messages.append({"role": "user", "content": prompt})
@@ -448,7 +446,7 @@ class TransformersPeftProvider(BaseProvider):
         super().__init__("transformers_peft")
         self._model = None
         self._tokenizer = None
-        self._lora_path: Optional[str] = None
+        self._lora_path: str | None = None
         self._load_lock = threading.Lock()  # 线程安全锁
         base_model_path = os.getenv("BASE_MODEL_PATH", "models/Qwen3-8B-Instruct")
         if not os.path.isabs(base_model_path):
@@ -503,7 +501,7 @@ class TransformersPeftProvider(BaseProvider):
             low_cpu_mem_usage=True,
         )
 
-    def set_lora_adapter(self, lora_path: Optional[str]):
+    def set_lora_adapter(self, lora_path: str | None):
         with self._load_lock:
             if lora_path is not None:
                 if not lora_path or not Path(lora_path).is_dir():
@@ -517,8 +515,8 @@ class TransformersPeftProvider(BaseProvider):
             self._loaded = False
             self._lora_path = lora_path
 
-    def generate(self, prompt: str, session_history: List[Dict] = None,
-                 max_tokens_override: int = None) -> Tuple[str, float]:
+    def generate(self, prompt: str, session_history: list[dict] = None,
+                 max_tokens_override: int = None) -> tuple[str, float]:
         config = _get_db_config()
         return self._complete(
             [*(session_history or []), {"role": "user", "content": prompt}],
@@ -574,7 +572,7 @@ class TransformersPeftProvider(BaseProvider):
         cost = round(time.time() - start, 2)
         return reply, cost
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         return {
             "loaded": self._loaded,
             "modelName": self._model_name,
@@ -612,19 +610,19 @@ class VLLMProvider(_AsyncProvider):
         self._model_name = self.model
         self._loaded = True
         # R-1 fix: 不再自建 httpx.AsyncClient，统一通过 _acquire_http_client() 获取共享 AsyncClient
-        self._lora_adapter: Optional[str] = None
+        self._lora_adapter: str | None = None
 
-    def set_lora_adapter(self, lora_path: Optional[str]):
+    def set_lora_adapter(self, lora_path: str | None):
         """通过 vLLM 的 --enable-lora 传递 LoRA 名称"""
         if lora_path:
             self._lora_adapter = lora_path
-            logger.info(f"vLLM LoRA 适配器已设置: {lora_path}")
+            logger.info("vLLM LoRA 适配器已设置: %s", lora_path)
         else:
             self._lora_adapter = None
             logger.info("vLLM LoRA 适配器已清除")
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         """通过共享客户端发送完整已组装消息，保留角色与原始文本。"""
         config = _get_db_config()
         start = time.time()
@@ -666,7 +664,7 @@ class ProviderShutdownError(RuntimeError):
 class ModelManager:
     """模型管理器，负责多提供商切换、LoRA管理、模型文件操作。"""
 
-    def __init__(self, base_dir: Optional[Path] = None, *, database=None):
+    def __init__(self, base_dir: Path | None = None, *, database=None):
         env_provider = os.getenv("MODEL_PROVIDER", "").strip().lower()
         provider_name = env_provider or _get_db_config(database).get("modelProvider")
         self._current_provider = validate_provider(provider_name)
@@ -684,7 +682,7 @@ class ModelManager:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self._model_files_lock = threading.RLock()
 
-        self._providers: Dict[ModelProvider, BaseProvider] = {
+        self._providers: dict[ModelProvider, BaseProvider] = {
             ModelProvider.MOCK: MockProvider(),
             ModelProvider.OLLAMA: OllamaProvider(),
             ModelProvider.LLAMA_CPP: LlamaCppProvider(),
@@ -696,19 +694,19 @@ class ModelManager:
     def set_provider(self, provider: ModelProvider) -> bool:
         provider = validate_provider(provider)
         self._current_provider = provider
-        logger.info(f"已切换到提供商: {provider.value}")
+        logger.info("已切换到提供商: %s", provider.value)
         return True
 
     def get_current_provider(self) -> BaseProvider:
         return self._providers[self._current_provider]
 
-    async def async_generate(self, prompt: str, session_history: List[Dict] = None,
-                             max_tokens_override: int = None) -> Tuple[str, float]:
+    async def async_generate(self, prompt: str, session_history: list[dict] = None,
+                             max_tokens_override: int = None) -> tuple[str, float]:
         """异步生成，使用提供商的异步方法避免阻塞事件循环"""
         provider = self.get_current_provider()
         return await provider.async_generate(prompt, session_history, max_tokens_override)
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self) -> dict[str, Any]:
         providers_status = {}
         for key, provider in self._providers.items():
             providers_status[key.value] = provider.get_status()
@@ -718,7 +716,7 @@ class ModelManager:
             "providers": providers_status,
         }
 
-    def list_available_models(self) -> List[Dict[str, Any]]:
+    def list_available_models(self) -> list[dict[str, Any]]:
         models = []
         for model_key, config in MODEL_CONFIGS.items():
 
@@ -763,13 +761,13 @@ class ModelManager:
                     raise failure from error
             raise error
 
-    def download_model_from_hf(self, model_name: str, force: bool = False) -> Dict[str, Any]:
+    def download_model_from_hf(self, model_name: str, force: bool = False) -> dict[str, Any]:
         """Download one model while serializing destructive model-directory changes."""
 
         with self._model_files_lock:
             return self._download_model_from_hf_locked(model_name, force=force)
 
-    def _download_model_from_hf_locked(self, model_name: str, force: bool = False) -> Dict[str, Any]:
+    def _download_model_from_hf_locked(self, model_name: str, force: bool = False) -> dict[str, Any]:
         config = MODEL_CONFIGS.get(model_name)
         if not config:
             raise UnknownModelError("模型名称未登记")
@@ -786,7 +784,7 @@ class ModelManager:
 
         try:
             from huggingface_hub import snapshot_download
-            logger.info(f"开始下载模型: {config.repo_id}...")
+            logger.info("开始下载模型: %s...", config.repo_id)
             download_path = snapshot_download(
                 repo_id=config.repo_id,
                 local_dir=str(model_dir),
@@ -813,7 +811,7 @@ class ModelManager:
     def _delete_model_locked(self, model_name: str) -> bool:
         config = MODEL_CONFIGS.get(model_name)
         if not config:
-            logger.warning(f"未知模型: {model_name}")
+            logger.warning("未知模型: %s", model_name)
             return False
 
         model_dir = self.models_dir / config.name
