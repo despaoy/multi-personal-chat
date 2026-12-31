@@ -1143,6 +1143,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         continuation = _continuation(hits, omitted, dates, question, actor)
         if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
             hits.insert(min(len(hits), limit - 1), continuation)
+    if extra and hints and diversify and not mixed_scene and fact_budget // 2 < len(hits) <= fact_budget:
+        for loc, item in hits:
+            if (loc["position"], item["role"], item["quote"]) in hints:
+                loc["knowledge_hint"] = True
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}

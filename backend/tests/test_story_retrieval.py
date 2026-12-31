@@ -3310,6 +3310,43 @@ def test_dense_hints_share_embedding_slots_with_unmarked_history(count, position
     assert old not in pool()
 
 
+@pytest.mark.parametrize("count", [7, 8, 12, 14])
+def test_vector_fillers_keep_a_marked_direct_notice_and_its_correction(monkeypatch, count):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    old = "排练时间本次调整至傍晚七时，请所有人务必准时来到剧场集合。"
+    new = "排练时间改成六点。"
+    question = "排练时间现在几点，之前呢？"
+    lines = [old, new, *(f"第{i}封信提到排练时间。" for i in range(count)),
+             *(f"橱窗里摆着编号{i}的铜器。" for i in range(44))]
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            assert len(texts) <= 49
+            return np.array([[1, 0, 0], *([0.6, 0, 0.8] if t == old else [0.8, 0.6, 0] for t in texts[1:])])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+
+    def review(hints):
+        hits = story_candidates(question, path, len(lines), 0, {}, limit=48, semantic=True,
+                                perspective=True, hints=hints)
+        pool = _shortlist(question, hits, True, roleplay=True)
+        assert len(pool) == 16 and all("knowledge_hint" not in item for item in pool)
+        return {item["quote"] for item in pool}
+
+    hints = {(0, "user", old)}
+    assert {old, new} <= review(hints)
+    assert old not in review(set())
+    path[0] = (path[0][0], False, False, 0)
+    assert old not in review(hints)
+
+
 def test_semantic_leader_can_be_the_envelope_instead_of_its_contents(monkeypatch):
     import numpy as np
 

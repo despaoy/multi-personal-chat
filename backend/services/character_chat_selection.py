@@ -146,6 +146,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 indices = list(dict.fromkeys([*ranked, *indices]))
         if roleplay and len(hits) > limit:
             indices = _paired_order(hits, indices, budget, scores, documents)
+            if not scenes and protected < direct <= limit:
+                # Vector-only fillers can crowd out a marked direct hit even when
+                # every lexical hit fits. Never replace another direct correction.
+                missing = [i for i in indices[limit:] if i < direct and hits[i][0].get("knowledge_hint")]
+                if missing:
+                    keep = set(dated).union(order[:MAX_RECOVERED_QUOTES])
+                    spare = (slot for slot in reversed(range(limit)) if indices[slot] >= direct
+                             and indices[slot] not in keep and not hits[indices[slot]][0].get("knowledge_hint"))
+                    for slot, i in zip(spare, missing[:MAX_RECOVERED_QUOTES]):
+                        indices[slot] = i
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
