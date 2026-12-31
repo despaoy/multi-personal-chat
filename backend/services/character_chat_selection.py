@@ -26,6 +26,7 @@ from services.character_chat_recall import (
     requested_day_leaders,
     requests_original_words,
     story_position,
+    story_question_text,
 )
 
 
@@ -918,6 +919,16 @@ def _ordered_spans(fields, spans, character, longer=(), *, context=None):
     return order
 
 
+def _parallel_question_slot(parts, slot, start):
+    """Count explicit questions before a soft separator, never a bare address."""
+    return slot + sum(
+        bool(story_question_text(clause[1].strip(), perspective=True))
+        for part in parts[:slot]
+        for clause in re.finditer(r"([^，,；;]+)[，,；;]", part[0])
+        if part.start() + clause.end() <= start
+    )
+
+
 def _question_fragments(records, question, scope):
     """Return question labels and the ordinals independently located in a compound question."""
     labels = [(i, r) for i, r in enumerate(records) if isinstance(r, list) and len(r) == 3 and r[0] == "不明"]
@@ -942,13 +953,17 @@ def _question_fragments(records, question, scope):
         end = start + len(label)
         slot = next((i for i, part in enumerate(parts, 1)
                      if part.start() <= start and end <= part.end() and re.search(r"\w", outside[start:end])), None)
-        if slot and len(parts) == len(records) and slot != position:
+        # A timeline can use one excerpt for several questions. A comma can
+        # corroborate a label, but cannot establish the order of repeated events.
+        parallel = (scope == "沿革" and len(parts) > 1 and slot and slot < position
+                    and _parallel_question_slot(parts, slot, start) == position)
+        if slot and len(parts) == len(records) and slot != position and not parallel:
             raise ValueError("Unknown answer labelled with a different question")
         if slot == position:
             located.add(position)
         # Timeline entries count excerpts, not questions. Retain the gap but
         # don't attach wording that points to a different question.
-        if scope != "沿革" or len(parts) <= 1 or slot == position:
+        if scope != "沿革" or len(parts) <= 1 or slot == position or parallel:
             fragments[position] = fragment
         records[index] = record[:2]
     # Some readers append all gaps after the known answers. Restore only a fully

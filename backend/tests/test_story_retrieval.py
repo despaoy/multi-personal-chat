@@ -675,6 +675,18 @@ def test_unknown_question_can_only_quote_the_question(scope):
             review(invalid)
 
 
+@pytest.mark.parametrize("spans", [["东厅八点开，西厅九点开"], ["东厅八点开", "西厅九点开"]])
+def test_timeline_gap_survives_parallel_questions_and_shared_evidence(spans):
+    from services.character_chat_selection import _selected
+
+    pool = [dict(quote="东厅八点开，西厅九点开。")]
+    records = [[1, span] for span in spans]
+    evidence = _selected(["沿革", *records, ["不明", 2, "谁带队"]], pool, "夜子",
+                         question="夜子，东厅几点开，谁带队？西厅几点开？")
+    assert evidence[0]["未知问句"] == {2: "谁带队"}
+    assert [item["quote"] for item in evidence] == spans
+
+
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 @pytest.mark.parametrize("reverse", [False, True])
 def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
