@@ -3347,6 +3347,35 @@ def test_vector_fillers_keep_a_marked_direct_notice_and_its_correction(monkeypat
     assert old not in review(hints)
 
 
+@pytest.mark.parametrize("paired", [6, 7, 8])
+def test_marked_notice_never_splits_a_selected_exchange(monkeypatch, paired):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "排练时间现在几点，之前呢？"
+    notice = "排练时间本次调整至傍晚七时，请所有人务必准时来到剧场集合。"
+    turns = [(notice, "嗯。")]
+    turns.extend((f"第{i}封信提到排练时间。", f"第{i}次训练将延期。" if i < paired else "嗯。") for i in range(8))
+    turns.extend((f"橱窗挂着第{i}幅油画。", "嗯。") for i in range(8 - paired))
+    path = [(dict(session_id="s", position=i, message=m, reply=r), True, False, i)
+            for i, (m, r) in enumerate(turns)]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48, semantic=True,
+                            perspective=True, hints={(0, "user", notice)})
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[1.], *([0.1] if t == notice else [0.8] for t in texts[1:])])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    pool = _shortlist(question, hits, True, roleplay=True)
+    assert len(pool) == 16
+    assert sum("同轮输入" in item for item in pool) == paired
+    assert (notice in {item["quote"] for item in pool}) == (paired < 8)
+
+
 def test_semantic_leader_can_be_the_envelope_instead_of_its_contents(monkeypatch):
     import numpy as np
 

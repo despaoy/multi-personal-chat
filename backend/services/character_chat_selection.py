@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from collections import Counter
 from itertools import pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
@@ -101,6 +102,21 @@ def _paired_order(hits, indices, budget, scores, documents):
     return list(dict.fromkeys([*leaders[:1 + len(pairs[drop])], *remaining]))
 
 
+def _spare_vector_slots(hits, window, protected):
+    """Keep complete turns and at least one witness to each selected branch stage."""
+    turns = Counter(hits[i][0]["position"] for i in window)
+    stages = [(hits[i][0].get("session_id"), hits[i][1].get("阶段")) for i in window]
+    remaining = Counter(stages)
+    for slot in reversed(range(len(window))):
+        i = window[slot]
+        loc = hits[i][0]
+        if (i in protected or not loc.get("semantic_only") or loc.get("knowledge_hint")
+                or turns[loc["position"]] > 1 or remaining[stages[slot]] == 1):
+            continue
+        remaining[stages[slot]] -= 1
+        yield slot
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -152,8 +168,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 missing = [i for i in indices[limit:] if i < direct and hits[i][0].get("knowledge_hint")]
                 if missing:
                     keep = set(dated).union(order[:MAX_RECOVERED_QUOTES])
-                    spare = (slot for slot in reversed(range(limit)) if indices[slot] >= direct
-                             and indices[slot] not in keep and not hits[indices[slot]][0].get("knowledge_hint"))
+                    spare = _spare_vector_slots(hits, indices[:limit], keep)
                     for slot, i in zip(spare, missing[:MAX_RECOVERED_QUOTES]):
                         indices[slot] = i
         if roleplay and len(hits) <= limit:
