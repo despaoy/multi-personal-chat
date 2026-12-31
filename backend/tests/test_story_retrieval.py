@@ -229,6 +229,31 @@ def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
     assert not recall(parent, current)
 
 
+def test_lexical_review_uses_spare_space_for_related_neighbors_only():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    def review(question, lines, *, allow_first=True):
+        path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), i > 0 or allow_first, False, i)
+                for i, line in enumerate(lines)]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="夜子")
+        return [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+
+    question = "昨晚守夜的是你吗？明早谁做早饭，明晚谁值夜？周六早饭也归他吗？"
+    schedule = "早餐一直由隔壁的林姨负责，一周七天都来。"
+    shifts = ["周一到周四由我守夜，周五到周日方野守夜。" + schedule + "早餐我也吃。",
+              "昨晚是方野在前台守夜。", "明晚要早点值夜。", "周六早饭有面包。", "明早有新客人。"]
+    selected = review(question, shifts)
+    assert {schedule, *shifts[1:]} <= set(selected)
+    assert "早餐我也吃。" not in selected
+    assert schedule not in review(question, shifts, allow_first=False)
+
+    # Two characters drawn from different query words can be an unrelated person's name.
+    garden = ["小镇的花园在城西。", "花园六点闭园。周小明的秘密是紫罗兰。", "周末也开。",
+              "门票每人五元。花小玲的秘密是白鹭。", "小镇花园门票有折扣。"]
+    assert not any("秘密" in line for line in review("小镇的花园在哪，几点闭园，周末也开吗，门票多少钱？", garden))
+
+
 def test_numbered_pages_leave_room_for_the_item_among_its_accessories():
     from services.character_chat_recall import matched_exchange, story_candidates
 

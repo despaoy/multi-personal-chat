@@ -1144,6 +1144,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for loc, item in hits:
             if (loc["position"], item["role"], item["quote"]) in hints:
                 loc["knowledge_hint"] = True
+    if lexical_review and actor and len(hits) < limit:
+        _add_lexical_neighbors(hits, neighbors, omitted, dates, set("".join(terms)) - set(actor.casefold()))
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
@@ -1178,6 +1180,32 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
             hits.insert(1, continuation)
     return hits[:limit]
+
+
+def _add_lexical_neighbors(hits, neighbors, omitted, dates, topic):
+    """Use spare slots for related sentences next to direct hits before recent noise fills the pool."""
+    anchors = [hit for hit in hits if not hit[0].get("continuation")]
+    if len(anchors) <= MAX_RECOVERED_QUOTES:
+        return  # Small pools already keep the matched exchange.
+    present = {(loc["session_id"], item.get("阶段"), item["role"], item["quote"]) for loc, item in hits}
+    for hit in anchors:
+        pos, _, sequence = story_position(hit)
+        loc, item = hit
+        anchor = item["quote"].casefold()
+        for delta, line in zip((-1, 1), neighbors.get(story_position(hit), ())):
+            key = loc["session_id"], item.get("阶段"), item["role"], line
+            if (key in present or not line or not 3 <= len(line) <= STORY_QUOTE_CHARS
+                    or line.endswith(("?", "？"))):
+                continue
+            shared = topic.intersection(line.casefold())
+            if len(shared) < 2 or (shared.isdisjoint(anchor) and grams(anchor).isdisjoint(grams(line))):
+                continue
+            turn = omitted[pos]
+            source = dict(session_id=turn["session_id"], position=pos, sequence=sequence + delta, continuation=True)
+            hits.append((source, _quote(turn, item["role"], line, dates)))
+            present.add(key)
+            if len(hits) == STORY_READER_LIMIT:
+                return
 
 
 def matched_exchange(question, hits, actor, relay_path=None):
