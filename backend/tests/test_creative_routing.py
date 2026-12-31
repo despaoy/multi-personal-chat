@@ -623,6 +623,22 @@ def test_visible_transfer_or_opt_out_stops_older_story_recall(long_story, later)
     assert "钥匙交给了青竹。" not in plan.messages[-1]["content"]
 
 
+@pytest.mark.parametrize("gate", ["opt_out", "discussion", "excluded", "sensitive"])
+def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, gate):
+    session, turns = long_story
+    earlier = "青铜钥匙交给了小满。"
+    turns[0]["message"] = earlier
+    if gate == "excluded":
+        session["state"]["summary_excluded_turn_ids"] = [turns[1]["id"]]
+    elif gate == "sensitive":
+        turns[1]["reply"] = "这里有一条口令。"
+    else:
+        turns[3 if gate == "discussion" else 1]["reply"] = "不要记住这件事。"
+    request = prepare_request(session, turns, "青铜钥匙在谁手里？", complete_path=True)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    assert (earlier in plan.messages[-1]["content"]) == (gate == "sensitive")
+
+
 def test_repeated_description_does_not_crowd_out_an_earlier_transfer():
     from services.character_chat_recall import story_candidates
 

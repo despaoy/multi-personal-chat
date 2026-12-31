@@ -313,7 +313,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     review_parts = ()
     updated_after = None
     opening = parent_opening = ""
-    recall_start, sensitive = _review_recall_scope(session, turns) if review_role else (0, set())
+    recall_start, sensitive = _review_recall_scope(session, turns) if story else (0, set())
     # Share only per-speaker flags between deduplication and the final shortlist of this request.
     identity_for = partial(_historical_identity, session, turns, story_start_states, cache={}) if review_role else None
     if review_role:
@@ -645,6 +645,9 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             return replace(request.character_context, profile_context=reviewed_persona if reviewed else persona,
                            conversation_reference_context=json.dumps(data, ensure_ascii=False))
 
+        # Apply the same boundary to ranked hits and direct quotes, even if the
+        # intervening opt-out was hidden or shared no terms with the question.
+        eligible = [row for row in indexed if row[0]["position"] >= recall_start] if recall_start else indexed
         if scene_question or review_role:
             start = len(inherited) if session["mode"] == "branch" else 0
             parent = session.get("source_session_id") if creative and start else None
@@ -654,12 +657,13 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if prior.get("session_id") != parent or not prior.get("state_after", {}).get("creative"):
                     break
                 start -= 1
+            scoped = indexed[max(start, len(indexed) - len(eligible)):]
         character = task.character if review_role else None
         limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
 
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
-            return story_candidates(message, indexed, primary, folded, dates, limit=limit, semantic=story_vectors)
+            return story_candidates(message, eligible, primary, folded, dates, limit=limit, semantic=story_vectors)
 
         def matched_exchange(hits):
             # Supply both sides of a matched exchange, even without an encoder.
@@ -678,10 +682,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             if not character:
                 return candidates(primary, folded), (), {}
             review = {"开场": (opening, starts.get(len(turns)))} if opening else {}
-            eligible = indexed
-            if recall_start:
-                eligible = [row for row in indexed if row[0]["position"] >= recall_start]
-            scoped = indexed[max(start, len(indexed) - len(eligible)):]
             path = allowed_scene_path(scoped) if mixed_scene or parent_opening else ()
             if parent_opening and len(path) == len(indexed) - start:
                 # A blank child continues the parent stage even if all parent turns were discussions.
@@ -701,7 +701,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         def recover(primary, folded):
             if mixed_scene:
                 return []
-            quotes = trimmed_dialogue_quotes(message, indexed, available, primary, folded, dates=dates, creative=prose)
+            quotes = trimmed_dialogue_quotes(message, eligible, available, primary, folded, dates=dates, creative=prose)
             if choose_story and (primary or folded) and len(quotes) < 2:
                 direct = [hit for hit in candidates(primary, folded) if not hit[0].get("semantic_only")]
                 return paired_evidence(direct, quotes)
@@ -737,12 +737,12 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             persona=settings["persona"] if character else None)
                 # An empty pool after filtering must not invite the writer to invent a scene.
                 scoped_scene = mixed_scene and (indexed or review or review_notes)
-                if (quotes is None and (recall_start or sensitive)) or (scoped_scene and not quotes):
+                if (character and quotes is None and (recall_start or sensitive)) or (scoped_scene and not quotes):
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 if not quotes or "知情范围" not in quotes[0]:
                     return None if full else quotes
                 return StoryView(quotes, reference_context([], reviewed=True))
-            scene = await select_scene(indexed[start:], summaries, primary, folded, generate, window, dates,
+            scene = await select_scene(scoped, summaries, primary, folded, generate, window, dates,
                                        parent_id=parent)
             return [scene] if scene else None
 
