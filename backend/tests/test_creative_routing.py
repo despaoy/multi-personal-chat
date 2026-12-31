@@ -964,6 +964,17 @@ async def test_roleplay_fact_review_limits_background_to_approved_excerpts(branc
         assert ("黄卡" in answer) == (decision == "persona")
         assert all(word not in answer for word in ("银卡", "紫卡", "黑卡", "橙卡", "青卡", "绿卡", "白卡"))
         assert ("蓝卡" in answer) == (decision == "known")
+        if decision == "unknown":
+            session["state"]["memories"] = []
+            session["state"]["relationship"]["summary"] = ""
+            session["character"]["settings"]["reference_text"] = ""
+
+            async def without_background(*, stream=True, **kwargs):
+                return "好的。" if stream else '["不明"]'
+
+            clean = prepare_request(session, turns, "妃，你拿到的通行卡是什么颜色？", complete_path=True)
+            comparison = await generate_character_response(clean, without_background)
+            assert comparison.plan.messages == result.plan.messages
 
 
 @pytest.mark.asyncio
