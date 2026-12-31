@@ -1018,10 +1018,14 @@ class CharacterChatService:
                 raise CreativeInputError("绑定的原作资料已撤销，无法查询")
 
         async def before_model_call():
-            await asyncio.to_thread(self.generations.require_active, session, request_id, token)
             revalidate = request.public_context_revalidator
             if revalidate is not None and await revalidate(request) != request:
                 raise ContextAuthorityChangedError("Source context changed before model dispatch")
+            # Index verification can outlive the session or its source authorization.
+            await asyncio.to_thread(
+                self.generations.require_active, session, request_id, token,
+                source_corpus_id=session.get("source_corpus_id") if revalidate is not None else None,
+            )
 
         request = replace(request, before_model_call=before_model_call)
 

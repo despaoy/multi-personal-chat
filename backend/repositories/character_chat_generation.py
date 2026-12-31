@@ -129,15 +129,24 @@ class CharacterChatGenerationRepository:
         self.database.revision_transaction(statements)
         return params["token"]
 
-    def require_active(self, session, request_id, token):
-        """Check whether this attempt still owns its snapshot before model dispatch."""
+    def require_active(self, session, request_id, token, *, source_corpus_id=None):
+        """Check the lease and any admitted edition in one snapshot before dispatch."""
+        params = {"session": session["id"], "owner": session["owner_user_id"], "revision": session["revision"],
+                  "request": request_id, "token": token, "now": time.time()}
+        edition = ""
+        if source_corpus_id is not None:
+            params["corpus"] = source_corpus_id
+            edition = (
+                " AND EXISTS (SELECT 1 FROM character_source_corpora c WHERE c.id=:corpus "
+                "AND c.owner_user_id=s.owner_user_id AND c.character_id=s.character_id "
+                "AND c.character_revision=s.character_revision AND c.revoked=0)"
+            )
         rows = self.database.execute_sql(
             "SELECT 1 FROM character_chat_sessions s JOIN character_chat_generations g ON g.session_id=s.id "
             "WHERE s.id=:session AND s.owner_user_id=:owner AND s.revision=:revision "
             "AND g.request_id=:request AND g.request_revision=s.revision "
-            "AND g.lease_token=:token AND g.lease_until>:now AND g.status='running'",
-            {"session": session["id"], "owner": session["owner_user_id"], "revision": session["revision"],
-             "request": request_id, "token": token, "now": time.time()},
+            "AND g.lease_token=:token AND g.lease_until>:now AND g.status='running'" + edition,
+            params,
         )
         if not rows:
             raise RevisionConflictError()

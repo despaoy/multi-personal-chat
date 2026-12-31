@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from dataclasses import replace
 from functools import partial
 from threading import BoundedSemaphore, Event
 
@@ -376,6 +377,38 @@ def test_unfinished_index_stops_generation_but_revoked_binding_allows_chat(tmp_p
         revoked = asyncio.run(retrieve())
         assert revoked.retrieval.reason == 'source_version_revoked'
         assert not revoked.retrieval.has_evidence
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.parametrize("change", ["revoke", "delete"])
+def test_dispatch_fences_changes_during_source_validation(tmp_path, change):
+    db = SQLiteDB(tmp_path / "dispatch.db")
+    sources = CharacterSourceRepository(db)
+    chats = CharacterChatRepository(db)
+    try:
+        char = sources.characters.create("owner", CharacterSettings(name="旅人", persona="谨慎", greeting="你好"))
+        corpus = sources.publish("owner", char["id"], 1, [{"id": "one", "title": "首章", "content": "清晨开船。"}])
+        session = chats.create("owner", char["id"], "船期")
+
+        async def retrieve(request, snapshot, **kwargs):
+            async def revalidate(current):
+                # Interleave a second page's mutation after the last read of the edition.
+                assert snapshot["source_corpus_id"] == corpus["id"]
+                if change == "revoke":
+                    sources.revoke("owner", corpus["id"])
+                else:
+                    chats.delete_sessions("owner", [session])
+                return current
+            return replace(request, public_context_revalidator=revalidate)
+
+        async def complete(request, *_):
+            await request.before_model_call()
+            pytest.fail("Stale model dispatch")
+
+        service = CharacterChatService(db, complete, sources=retrieve)
+        with pytest.raises(RevisionConflictError):
+            asyncio.run(service.generate("owner", session["id"], revision=1, request_id="race", message="几点开船？"))
     finally:
         db.close_connection()
 
