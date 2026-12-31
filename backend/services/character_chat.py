@@ -28,7 +28,6 @@ from inference.generation_request import (
     StoryView,
     generate_character_response,
 )
-from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from infra.environment import read_bool, read_positive_float
 from knowledge.character_source_ranking import SourceFailure
 from repositories.character_chat import CharacterChatRepository, initial_state
@@ -46,9 +45,8 @@ from services.character_chat_policy import (
 )
 from services.character_chat_recall import (
     STORY_READER_LIMIT,
-    fork_relay_candidate,
+    matched_exchange,
     paired_evidence,
-    parallel_terms,
     requests_original_words,
     split_word_match,
     story_candidates,
@@ -679,23 +677,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         def candidates(primary, folded):
             return story_candidates(message, eligible, primary, folded, dates, limit=limit, semantic=story_vectors)
 
-        def matched_exchange(hits):
-            # Supply both sides of a matched exchange, even without an encoder.
-            direct = [hit for hit in hits if not hit[0].get("semantic_only")]
-            if not direct:
-                return hits
-            if len(direct) > MAX_RECOVERED_QUOTES:
-                return direct
-            anchors = {loc["position"] for loc, _ in direct}
-            # Only reconsider already shortlisted lines, never displace a direct match.
-            terms = parallel_terms(message)
-            relay = None
-            if complete_path and inherited and revision is not None:
-                path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
-                relay = fork_relay_candidate(hits, path, character)
-            return [hit for hit in hits if hit is relay or hit[0]["position"] in anchors
-                    or any(term in hit[1]["quote"].casefold() for term in terms)]
-
         def review_candidates(primary, folded):
             if not character:
                 return candidates(primary, folded), (), {}
@@ -713,9 +694,14 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                      actor=character, record_clock=record_clock,
                                      identity_for=identity_for,
                                      hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
-            if not mixed_scene:
-                return facts if story_vectors else matched_exchange(facts), (), review
-            return facts, scene_hits(path, review_dates, character), review
+            if mixed_scene:
+                return facts, scene_hits(path, review_dates, character), review
+            if not story_vectors:
+                relay_path = None
+                if complete_path and inherited and revision is not None:
+                    relay_path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
+                facts = matched_exchange(message, facts, character, relay_path)
+            return facts, (), review
 
         def recover(primary, folded):
             if mixed_scene:

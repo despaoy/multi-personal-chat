@@ -109,7 +109,7 @@ def _different_subject_statement(text, question):
     return named(subject) and named(query_subject)
 
 
-def parallel_terms(question):
+def _parallel_terms(question):
     """Recover terms fused with a conjunction without weakening ordinary matches."""
     separated = re.sub(r"(?<=\w\w)[和与及跟、](?=\w\w)", " ", question)
     if separated == question:
@@ -999,7 +999,21 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     return hits[:limit]
 
 
-def fork_relay_candidate(hits, path, actor):
+def matched_exchange(question, hits, actor, relay_path=None):
+    """Filter the existing shortlist for roleplay review without a vector ranker."""
+    direct = [hit for hit in hits if not hit[0].get("semantic_only")]
+    if not direct or len(direct) == len(hits):
+        return hits
+    if len(direct) > MAX_RECOVERED_QUOTES:
+        return direct
+    anchors = {loc["position"] for loc, _ in direct}
+    terms = _parallel_terms(question)
+    relay = _fork_relay_candidate(hits, relay_path, actor) if relay_path is not None else None
+    return [hit for hit in hits if hit is relay or hit[0]["position"] in anchors
+            or any(term in hit[1]["quote"].casefold() for term in terms)]
+
+
+def _fork_relay_candidate(hits, path, actor):
     """Keep one shortlisted relay across an actual fork, without inferring receipt."""
     relay_terms = {"转告", "转达", "传话", "口信"}
     match = None
