@@ -301,7 +301,9 @@ def _private_notice(outside, left, stop, match, actor, names, start, end):
     # Scope witnesses to this dispatch. An actor named in a subsequent
     # observation does not retroactively become a recipient.
     subject = re.escape(actor)
-    context = re.sub(rf"^{subject}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside[left:right]))
+    # A departure closes the previous observation even midway through a sentence.
+    departure = rf"(?:^|[，,；;])\s*{subject}(?:走|离开|离场)(?:之)?后[，,]"
+    context = re.split(departure, name_key(outside[left:right]))[-1]
     if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     # A trailing acknowledgement can describe hearing the dispatch itself.
