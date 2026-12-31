@@ -16,7 +16,7 @@ def grams(text):
     return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
 
-def cover_distinct_hits(question, hits, indices, direct, protected, pairs, extra=None):
+def cover_distinct_hits(question, hits, indices, direct, protected, pairs, extra=None, *, reaction=None):
     """Use repeated middle slots for distinct terms, a connecting turn, then a semantic match."""
     limit = STORY_READER_LIMIT
     window = indices[:limit]
@@ -92,4 +92,6 @@ def cover_distinct_hits(question, hits, indices, direct, protected, pairs, extra
                     break
     if slots and extra is not None and extra not in window and extra not in linked:
         window[slots.pop()] = extra
+    if slots and reaction is not None and reaction not in window:
+        window[slots.pop()] = reaction
     return list(dict.fromkeys([*window, *indices]))

@@ -157,6 +157,16 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
+def _missing_reactions(hits, ranked):
+    """Pair a selected input with the opening of its own reply, in rank order."""
+    replies = {_turn_key(hit): i for i, hit in enumerate(hits)
+               if hit[1]["role"] == "assistant" and hit[0]["sequence"] == 0}
+    for i in ranked:
+        j = replies.get(_turn_key(hits[i]))
+        if hits[i][1]["role"] == "user" and j is not None and j not in ranked:
+            yield i, j
+
+
 def _excerpt(item, quote=None):
     """Project only source metadata that can accompany a quote outside the service."""
     row = {k: item[k] for k in ("role", "quote", "dialogue_date", "阶段") if k in item}
@@ -332,7 +342,12 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 indices = list(dict.fromkeys([*ranked, *indices]))
         if roleplay and len(hits) > limit:
             indices, pairs = _paired_order(hits, indices, budget, scores, documents)
-            if not scenes and (direct > limit or (parts and len(indices) >= limit)):
+            reaction = None
+            if actor and not scenes and not mixed_scene and len(indices) >= limit:
+                reaction = next((j for i, j in _missing_reactions(hits, indices[:limit])
+                                 if i < direct and i in indices[:protected]), None)
+            if not scenes and (direct > limit or (parts and len(indices) >= limit)
+                               or (reaction is not None and direct == limit)):
                 # An already selected winner for one question must not mask another's.
                 extra, best = None, 0.45
                 for vector in subqueries:
@@ -341,7 +356,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                     if winner not in indices[:limit] and scores_by_hit[winner] >= best:
                         extra, best = winner, scores_by_hit[winner]
                 indices = cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]),
-                                              pairs, extra)
+                                              pairs, extra, reaction=reaction)
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.
@@ -364,17 +379,21 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                         if len(companions) <= len(spare):
                             for j in companions:
                                 indices[spare.pop(0)] = j
+            if reaction is not None and reaction not in indices[:limit]:
+                # Prefer a weak vector filler to displacing an independent fact.
+                keep = set(dated).union(indices[:protected])
+                for slot in _spare_vector_slots(hits, indices[:limit], keep):
+                    if scores[indices[slot]] < 0.45:
+                        indices[slot] = reaction
+                        break
         if actor and not scenes and len(indices) < limit < len(hits):
             ranked = tuple(indices)
             _include_linked_notice(hits, indices, actor)
             if roleplay and not mixed_scene and len(indices) < limit:
                 # A response can qualify what was actually heard. Restore it
                 # only from the authorized pool, without displacing ranked hits.
-                replies = {_turn_key(hit): i for i, hit in enumerate(hits)
-                           if hit[1]["role"] == "assistant" and hit[0]["sequence"] == 0}
-                for i in ranked:
-                    j = replies.get(_turn_key(hits[i]))
-                    if hits[i][1]["role"] == "user" and j is not None and j not in indices:
+                for _, j in _missing_reactions(hits, ranked):
+                    if j not in indices:
                         indices.append(j)
                         if len(indices) == limit:
                             break
@@ -404,7 +423,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if sources is not None:
             sources.append((loc["position"], item["role"], item["quote"]))
         if roleplay and "session_id" in loc:
-            turn = (loc["session_id"], loc["position"])
+            turn = _turn_key((loc, item))
             if item["role"] == "user":
                 inputs.setdefault(turn, []).append(len(candidates) + 1)
             elif turn in inputs:

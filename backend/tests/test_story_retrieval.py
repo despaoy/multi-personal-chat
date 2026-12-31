@@ -429,6 +429,41 @@ def test_spare_reader_slots_keep_hearing_context_only_for_the_same_turn(monkeypa
     assert [item["quote"] for item in pool] == ([notice, reaction] if change == "none" else [notice])
 
 
+@pytest.mark.parametrize("filler", ["repeated", "weak", "strong", "marked", "different_stage"])
+def test_full_review_preserves_reception_without_losing_independent_evidence(monkeypatch, filler):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "周五的火车几点发车？"
+    notice = "领队说周五的火车改到三点发车。"
+    reply = "小安当时在睡觉，根本没有听到。"
+    hits = [(dict(session_id="s", position=0, sequence=0), dict(role="user", quote=notice, 阶段="A"))]
+    for i in range(1, 16):
+        loc = dict(session_id="s", position=i, sequence=0, semantic_only=filler != "repeated",
+                   knowledge_hint=filler == "marked")
+        hits.append((loc, dict(role="user", quote=f"第{i}次复核周五的火车站台。", 阶段="A")))
+    hits.append((dict(session_id="s", position=0, sequence=0, semantic_only=True),
+                 dict(role="assistant", quote=reply, 阶段="B" if filler == "different_stage" else "A")))
+
+    class Vectors:
+        def embed_texts(self, texts):
+            scores = {question: 1, notice: 0.4, reply: 0.01}
+            return np.array([[scores.get(t, 0.75 if filler == "strong" else 0.3)] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    pool = _shortlist(question, hits, True, roleplay=True, actor="小安")
+    assert len(pool) == 16
+    assert pool[0]["quote"] == notice
+    if filler in ("weak", "repeated"):
+        assert pool[1]["quote"] == reply and pool[1]["同轮输入"] == [1]
+        if filler == "repeated":
+            assert pool[-1]["quote"] == hits[15][1]["quote"]
+    else:
+        assert all(item["quote"] != reply for item in pool)
+
+
 @pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])
 def test_vector_cut_keeps_only_same_utterance_delivery(monkeypatch, change):
     import numpy as np
