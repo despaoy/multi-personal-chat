@@ -25,6 +25,7 @@ from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
 from inference.generation_request import ContextAuthorityChangedError
+from inference.json_decoding import load_unique_json
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_recall import (
@@ -534,7 +535,12 @@ def _setting_recipients(fields, references, character):
             if ref.get("kind") == "人物卡" and ref.get("title")} - {name_key(character)}
 
 
-def _background_excerpt(record, openings, references, character):
+def _reference_source(index, references):
+    """One-based reference IDs precede the parent (-1) and current (0) openings."""
+    return index - len(references) - 2
+
+
+def _background_excerpt(record, openings, references, character, withheld):
     """Keep non-dialogue sources separate from positive candidate and relay IDs."""
     if not isinstance(record, list) or not record or record[0] not in ("开场", "父开场", "资料"):
         return None
@@ -550,7 +556,7 @@ def _background_excerpt(record, openings, references, character):
             raise ValueError("Invalid reference source")
         note = references[index - 1]
         fields = (note.get("title", ""), note["content"])
-        source = index - len(references) - 2  # Ordered before the two openings.
+        source = _reference_source(index, references)
         context = {"来源": "资料", "时序": "背景，不代表剧情先后"}
         if "调整于" in note or _BEFORE_EDIT in note:
             context = {"来源": "相处背景", "时序": "设置调整时间不代表事件发生时间"}
@@ -564,6 +570,8 @@ def _background_excerpt(record, openings, references, character):
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
         if stage:
             context["阶段"] = stage
+    if source in withheld:
+        raise ValueError("Unreceived background evidence")
     recipients = _setting_recipients(fields, references, character)
     offset = _field_offset(fields, span, character=character, longer=recipients)
     if offset < 0:
@@ -853,7 +861,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     for position, fact in enumerate(facts, 1):
         if position in gaps:
             continue
-        if infer_scope and (background := _background_excerpt(fact, openings, references, character)):
+        if infer_scope and (background := _background_excerpt(fact, openings, references, character, withheld)):
             source, fields, offset, item = background
             key = (source, offset, "", source)
             if key in selected:
@@ -1181,7 +1189,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
     by_source = {}
     backgrounds = {}
     for record in records:
-        if background := _background_excerpt(record, openings, references, ""):
+        if background := _background_excerpt(record, openings, references, "", withheld):
             source, fields, _, item = background
             _, _, spans = backgrounds.setdefault(source, (fields, item, []))
             spans.append(item["quote"])
@@ -1355,19 +1363,20 @@ def _numbered_settings(body, openings, index):
         notes = list(body["references"])
         note = notes[index]
         number += 1
-        aliases[number] = ["资料", index + 1]
+        source = _reference_source(index + 1, notes)
+        aliases[number] = (source, ["资料", index + 1])
         notes[index] = {"kind": f"相处设置，见候选{number}"}
         body["references"] = notes
         item = {"id": number, "kind": "相处设置", "quote": note["content"], _BEFORE_EDIT: note[_BEFORE_EDIT]}
         if "调整于" in note:
             item["调整于"] = note["调整于"]
-        records.append((-2, item))
+        records.append((source, item))
     background = dict(body.get("branch_hypothesis", {}))
     for source, name in ((-1, "父开场"), (0, "开场")):
         if not openings or name not in openings:
             continue
         number += 1
-        aliases[number] = [name]
+        aliases[number] = (source, [name])
         del background[name]
         text, stage = openings[name]
         item = {"id": number, "kind": name, "quote": text}
@@ -1380,13 +1389,14 @@ def _numbered_settings(body, openings, index):
     return aliases
 
 
-def _restore_sources(decision, aliases):
-    """Resolve only the displayed setting IDs. Original excerpt checks still apply."""
+def _restore_sources(decision, withheld, aliases):
+    """Resolve citations and exclusions by displayed ID, independent of presentation order."""
     if isinstance(decision, list) and decision and decision[0] in ("沿革", "含来源", "仅结果"):
         for i, record in enumerate(decision[1:], 1):
             if isinstance(record, list) and len(record) == 2 and type(record[0]) is int and record[0] in aliases:
-                decision[i] = [*aliases[record[0]], record[1]]
-    return decision
+                _, label = aliases[record[0]]
+                decision[i] = [*label, record[1]]
+    return decision, {aliases[i][0] if i in aliases else i for i in withheld}
 
 
 def _visibility_decision(result, count):
@@ -1404,7 +1414,9 @@ def _visibility_decision(result, count):
     if (not isinstance(ids, list) or any(type(i) is not int or not 1 <= i <= count for i in ids)
             or len(set(ids)) != len(ids)):
         raise ValueError("Invalid unreceived candidate IDs")
-    if not isinstance(decision, list) or not decision or (ids and decision == ["续写"]):
+    if (not isinstance(decision, list) or not decision
+            or decision[0] not in ("沿革", "仅结果", "含来源", "不明", "不知", "续写")
+            or (ids and decision == ["续写"])):
         raise ValueError("Missing or contradictory story evidence")
     return decision, ids
 
@@ -1420,13 +1432,17 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         openings and isinstance(branch_hypothesis, dict) and openings.keys() <= branch_hypothesis.keys()
     )
     numbered = False
+    size = len(candidates)
     if character and not scene and compatible and not receipts:
         timed = next((i for i, note in enumerate(references) if _BEFORE_EDIT in note), None)
         stages = {row["阶段"] for row in candidates if row.get("阶段")}
-        size = len(candidates) + len(openings or ()) + int(timed is not None)
-        numbered = size <= STORY_READER_LIMIT and (timed is not None or (bool(openings) and len(stages) > 1))
+        if timed is not None or (openings and len(stages) > 1):
+            total = size + len(openings or ()) + int(timed is not None)
+            if total <= STORY_READER_LIMIT:
+                size = total
+                numbered = True
     references_only = references and not (candidates or openings or numbered)
-    visibility = character and len(candidates) > 1 and not receipts and not numbered
+    visibility = character and not receipts and size > 1
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if not visibility:
@@ -1567,11 +1583,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
-        decision = json.loads(result)
+        decision = load_unique_json(result)
         withheld = ()
         if visibility:
-            decision, withheld = _visibility_decision(decision, len(candidates))
-        decision = _restore_sources(decision, aliases)
+            decision, withheld = _visibility_decision(decision, len(body["candidates"]))
+        decision, withheld = _restore_sources(decision, withheld, aliases)
         # Local receipt context can invalidate a citation but is never itself selectable.
         if contexts:
             candidates = [{**item, "_receipt_context": contexts[i]} if i in contexts else item

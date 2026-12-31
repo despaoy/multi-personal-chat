@@ -1764,6 +1764,35 @@ async def test_numbered_settings_require_the_original_source_and_exact_value(rec
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["仅结果", "沿革"])
+async def test_branch_exclusions_follow_source_ids_across_reordering_and_named_citations(scope):
+    from services.character_chat_selection import StorySelectionError, select_evidence
+
+    rows = [dict(quote="夜子看到车票十元。", 阶段="剧情阶段1"), dict(quote="夜子在西站。", 阶段="剧情阶段2")]
+    notes = [{"content": "天气晴。"}, {"content": "改在北门见。", "设置调整前的候选条数": 1}, {"content": "午后。"}]
+    openings = {"父开场": ("加收五元。", "剧情阶段1"), "开场": ("列车停运。", "剧情阶段2")}
+
+    async def review(record, excluded):
+        async def generate(*, messages, **kwargs):
+            body = json.loads(messages[-1]["content"])
+            assert [item["id"] for item in body["candidates"]] == [4, 1, 3, 5, 2]
+            known = [1, "车票十元"] if scope == "沿革" else ["目睹", "成立", 1, "车票十元"]
+            return json.dumps({"未获悉": excluded, "依据": [scope, known, record]})
+
+        return await select_evidence("车票多少，行程有什么变化？", rows, generate, 8192, character="夜子",
+                                     references=notes, openings=openings,
+                                     branch_hypothesis={k: v[0] for k, v in openings.items()})
+
+    for number, named, span in [(3, ["资料", 2], "北门"), (4, ["父开场"], "加收五元"), (5, ["开场"], "列车停运")]:
+        for source in ([number], named, [named[0], "成立", *named[1:]]):
+            record = [*source, span]
+            allowed = await review(record, [2])
+            assert {row["quote"] for row in allowed} == {span, "车票十元"}
+            with pytest.raises(StorySelectionError):
+                await review(record, [number])
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("restore", [False, True])
 async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, restore):
     repo, root = story_session
@@ -2946,7 +2975,7 @@ async def test_visibility_check_blocks_private_updates_and_implicit_relay_source
     async def review(decision, rows=pool):
         async def generate(*, messages, **kwargs):
             assert "未获悉" in messages[0]["content"]
-            return json.dumps(decision)
+            return decision if isinstance(decision, str) else json.dumps(decision)
         return await select_evidence("我该去哪座浮桥？最终几点开船？", rows, generate, 8192, character="乔宁")
 
     partial = ["沿革", known, gap]
@@ -2958,6 +2987,8 @@ async def test_visibility_check_blocks_private_updates_and_implicit_relay_source
             await review({"未获悉": ids, "依据": partial})
     for decision in (partial, {"未获悉": [2], "依据": ["续写"]}, {"未获悉": [], "依据": []},
                      {"未获悉": [], "依据": partial, "接收": []},
+                     {"未获悉": [2], "依据": ["全部", ["亲历", "成立", 1]]},
+                     '{"未获悉":[2],"依据":["沿革",[2,"七点十分"]],"未获悉":[]}',
                      {"未获悉": [2], "依据": ["沿革", known, [2, "七点十分"], gap]},
                      {"未获悉": [2], "依据": ["仅结果", ["目睹", "成立", 2, "七点十分"]]}):
         with pytest.raises(StorySelectionError):
