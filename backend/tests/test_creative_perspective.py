@@ -55,6 +55,8 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
 @pytest.mark.parametrize("scope", ["仅结果", "沿革"])
 @pytest.mark.parametrize("line,known", [
     ("青竹打电话通知白鹭七点开船。", False),
+    ("青竹告诉白鹭“七点开船”。", False),
+    ("青竹转告白鹭和夜子「七点开船」。", True),
     ("青竹打电话通知白鹭，七点开船。", False),
     ("青竹打电话通知白鹭，去北门登船，七点开船。", False),
     ("青竹发短信通知白鹭,先买票,去北门,七点开船。", False),

@@ -23,8 +23,8 @@ from character.story import (
     individual_recipient,
     inherited_recipients,
     name_key,
-    notice_headers,
     plot_line,
+    recipient_headers,
 )
 from db.errors import RevisionConflictError
 from inference.chat_stream import CompletionLengthError
@@ -330,7 +330,7 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
                 ):
                     namesakes.append(index)
         else:
-            if other_names is not None and (headers := notice_headers(text)):
+            if other_names is not None and (headers := recipient_headers(text)):
                 recipients[index] = [m[1].strip() for m in headers]
             elif name not in text:
                 continue

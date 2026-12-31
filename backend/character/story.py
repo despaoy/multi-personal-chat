@@ -110,6 +110,15 @@ def notice_headers(text):
     return headers
 
 
+def recipient_headers(text):
+    """Match cast names outside quoted messages without shifting their offsets."""
+    try:
+        outside, _ = masked_quotes(text)
+    except ValueError:
+        return notice_headers(text)
+    return notice_headers(outside)
+
+
 def cast_titles(cards):
     return {name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character"}
 
@@ -161,7 +170,7 @@ def recipient_spans(text, titles, actor):
     spans = []
     text = name_key(text)
     for left, right in quote_spans(text, dialogue=True):
-        for match in notice_headers(text[left:right]):
+        for match in recipient_headers(text[left:right]):
             title = individual_recipient(match[1].strip(), titles)
             if title and title != actor:
                 start = left + match.start(1)
@@ -178,7 +187,7 @@ def inherited_recipients(turn, role, quote):
     recipients = set()
     # A legacy snapshot can have offsets for only one of several identical
     # sentences. Anchor the excerpt at the verified address, not the first hit.
-    for match in notice_headers(quote):
+    for match in recipient_headers(quote):
         for left, right in spans:
             offset = left - match.start(1)
             if offset < 0 or not left < right <= offset + match.end(1) or not text.startswith(quote, offset):
@@ -297,16 +306,20 @@ def other_recipient(text, actor, names, start=None, end=None):
             right = max(outside.rfind(mark, match.end(), stop) for mark in "，,；;：:") + 1
             if not right:
                 return False
-        if _private_notice(outside, left, right, match, actor, names, start, end):
+        if _private_notice(text, left, right, match, actor, names, start, end):
             return True
         left = right
     return False
 
 
-def _private_notice(outside, left, stop, match, actor, names, start, end):
+def _private_notice(text, left, stop, match, actor, names, start, end):
+    outside = match.string
     if not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     right = match.end()
+    # A quoted message can look like trailing whitespace after the name.
+    # Its immediate acknowledgement follows the quote, not an address list.
+    quoted = text[match.start(1):match.end(1)] != match[1]
     # A bare recipient introduces the entire list, including subsequent
     # comma-separated changes. Only the address can establish a witness.
     if outside.startswith(("：", ":"), right) or (
@@ -324,9 +337,10 @@ def _private_notice(outside, left, stop, match, actor, names, start, end):
     if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     # A trailing acknowledgement can describe hearing the dispatch itself.
-    tail = name_key(receipt_clause(outside[right + 1:stop]))
+    receipt = match.end() if quoted else right
+    tail = name_key(receipt_clause(outside[receipt + 1:stop]))
     heard = rf"(?:{subject}|我|你)(?:也|在旁|后来|亲耳)*(?:听见|听到|收到|读到)了?"
-    if outside.startswith(("，", ","), right) and re.fullmatch(
+    if outside.startswith(("，", ","), receipt) and re.fullmatch(
         heard + r"(?:(?:这通|这条|同一|那通|那条)?(?:电话|通知|消息|短信))?", tail
     ):
         return False
