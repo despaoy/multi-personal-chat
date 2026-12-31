@@ -14,6 +14,7 @@ from services.character_chat_recall import (
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     _quote,
+    _spoken_address,
     _spoken_question,
     quote_lines,
 )
@@ -164,7 +165,7 @@ def asks_mixed_scene(message, character):
     # A particle can separate two location questions written without punctuation.
     if len(locations) > 1:
         outside = re.sub(r"(?<=[呢啊呀啦呗])(?=\w)", "，", outside)
-    for part in re.findall(r"[^，,。！!；;、\s？?]+\s*[？?]*", outside):
+    for part in re.findall(r"[^，,。！!；;、\s？?]+\s*[？?]*", _spoken_address(outside)):
         clause = part.rstrip("？?").strip()
         named = clause.startswith(character)
         clause = clause.removeprefix(character).removesuffix(character).strip()

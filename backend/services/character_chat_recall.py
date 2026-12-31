@@ -354,6 +354,16 @@ def _context_order(rows, question):
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
 
 
+# Jieba tags 那天 as a pronoun and splits 那时候 across two parts of speech.
+_SPOKEN_TIME = r"[那这](?:个?时候|会儿|阵子|一?[天晚夜年时次回])|上回|前[几两\d]天|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]"
+
+
+def _spoken_address(text):
+    """Keep the addressee with the predicate when spaces also separate questions."""
+    return re.sub(rf"[你您][ \t　]*(?:(?:{_SPOKEN_TIME})[ \t　]*)?(?=(.)[不没]\1|有没)",
+                  lambda m: "".join(m[0].split()), text)
+
+
 def _direct_yes_no_question(clause):
     """Recognize 你听没听到 before the statement guards match 不知 or 记得."""
     match = re.match(r"[你您](.*?)(?:([\u3400-\u9fff])[不没]\2|有没)", clause)
@@ -365,11 +375,12 @@ def _direct_yes_no_question(clause):
     if re.search(r"[都也](?:不重要|没关系|不要紧|无所谓|一样)", tail):
         return False
     # Allow time and emphasis before the predicate, but not an embedded speaker or action.
-    if not match[1]:
+    prefix = re.sub(rf"^(?:{_SPOKEN_TIME})", "", match[1].strip()).strip()
+    if not prefix:
         return True
     from jieba.posseg import cut
 
-    return all(word.flag in {"d", "t"} for word in cut(match[1]))
+    return all(word.flag in {"d", "t"} for word in cut(prefix))
 
 
 def _spoken_question(outside, *, mixed_scene=False):
