@@ -49,13 +49,14 @@ def _discard_memory_vectors(session_id):
 
 
 @with_config(ConfigDict(extra="ignore"))
-class _OmittedCheckpoint(TypedDict):
-    """Keep one placeholder per turn without decoding its nested state_after."""
+class _CompactCheckpoint(TypedDict, total=False):
+    """Keep identity hints for author review without decoding nested state_after."""
+    namesake_roles: list[str]
 
 
 @with_config(ConfigDict(extra="allow", hide_input_in_errors=True))
 class _CompactBaseline(TypedDict):
-    history_states: list[_OmittedCheckpoint]
+    history_states: list[_CompactCheckpoint]
 
 
 _compact_baseline = TypeAdapter(_CompactBaseline)

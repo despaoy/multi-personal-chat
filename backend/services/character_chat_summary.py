@@ -16,7 +16,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
-from character.story import find_excerpt, has_actor_card, name_key, plot_line, unique_excerpt_offset
+from character.story import (
+    contradicts_knowledge,
+    find_excerpt,
+    has_actor_card,
+    name_key,
+    plot_line,
+    unique_excerpt_offset,
+)
 from db.character_chat_history import fingerprint, valid_summaries
 from inference.context_budget import InputBudgetError
 from inference.creative_task import ACTOR_IDENTITY
@@ -236,12 +243,43 @@ def _verified_knowledge(summaries, turns, revision):
                     yield marker, turn, quote, segment
 
 
-def knowledge_hints(summaries, path, character_id, revision):
+def _visible_knowledge(summaries, turns, revision, session, start_states):
+    """Drop contradictory actor clues only when the identity at writing is unambiguous."""
+    name = (session or {}).get("character", {}).get("settings", {}).get("name")
+    pending = []
+    for item in _verified_knowledge(summaries, turns, revision):
+        marker, turn, quote, _ = item
+        if (not name or marker.get("character_id") != session["character_id"]
+                or not contradicts_knowledge(quote, name, marker["method"])):
+            yield item
+        elif turn["session_id"] != session["id"]:
+            # Missing metadata on a legacy fork cannot rule out a namesake.
+            if marker["role"] in turn.get("namesake_roles", ("user", "assistant")):
+                yield item
+        elif start_states:
+            pending.append(item)
+        else:
+            yield item
+    if not pending:
+        return
+    # Revisions can change the card roster independently for input and reply.
+    local = list({turn["id"]: turn for _, turn, *_ in pending}.values())
+    starts = {}
+    for i in range(0, len(local), 100):
+        starts.update(start_states(session, local[i:i + 100]))
+    for item in pending:
+        marker, turn, *_ = item
+        state = starts.get((turn["id"], marker["role"]))
+        if state is None or has_actor_card(state["creative"]["settings"], name):
+            yield item
+
+
+def knowledge_hints(summaries, path, character_id, revision, *, session=None, start_states=None):
     if not character_id or not any(s.get("knowledge") for s in summaries):
         return set()
     turns = {turn["id"]: turn for turn, *_ in path}
     return {(turn["position"], marker["role"], quote)
-            for marker, turn, quote, _ in _verified_knowledge(summaries, turns, revision)
+            for marker, turn, quote, _ in _visible_knowledge(summaries, turns, revision, session, start_states)
             if marker.get("character_id") == character_id}
 
 
@@ -264,7 +302,7 @@ def _position_excerpt(item, turns):
     return item
 
 
-def author_story_state(session, local):
+def author_story_state(session, local, *, start_states=None):
     """Project verified clues onto a read-only copy, never onto generation or rewind state."""
     state = session["state"].copy()
     state["summaries"] = [segment.copy() for segment in state.get("summaries", [])]
@@ -291,7 +329,8 @@ def author_story_state(session, local):
         return order[turn["id"]], marker["role"] == "assistant", marker["start"]
 
     cast_clues = []
-    for marker, turn, quote, segment in sorted(_verified_knowledge(summaries, turns, revision), key=chronology):
+    clues = _visible_knowledge(summaries, turns, revision, session, start_states)
+    for marker, turn, quote, segment in sorted(clues, key=chronology):
         clue = _position_excerpt(dict(turn_id=turn["id"], role=marker["role"], method=marker["method"], quote=quote), turns)
         actor = marker.get("cast_id")
         if isinstance(actor, str) and actor in cards:

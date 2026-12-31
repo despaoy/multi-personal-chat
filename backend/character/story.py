@@ -82,3 +82,91 @@ def unique_excerpt_offset(text, span):
     """Only complete occurrences count when deciding whether an excerpt is ambiguous."""
     start = find_excerpt(text, span)
     return start if start >= 0 and find_excerpt(text, span, start + 1) < 0 else -1
+
+
+_NOTIFY = r"(?:通知|告诉|告知|转告)了?"
+ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
+
+
+def addresses_actor(match, character, longer):
+    """Use the card identity comparison without shifting offsets in the evidence."""
+    recipient = name_key(match.string[match.end():])
+    actor = name_key(character)
+    return (bool(actor) and recipient.startswith(actor + ("说" if match["speech"] else ""))
+            and not recipient.startswith(tuple(longer)))
+
+
+def _explicitly_unknown(text, actor, start, end, *, whole=False):
+    """Check only assertions overlapping the excerpt, not later disclosures or questions."""
+    if "不知" not in text:
+        return False
+    subject = rf"{actor}(?:并|还|仍)?不知"
+    for sentence in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;\n]?", text):
+        if sentence.end() <= start or sentence.start() >= end:
+            continue
+        statement = sentence[0].rstrip("。！!；;\n")
+        if name_key(statement).endswith(("？", "?", "吗")):
+            continue
+        # Keep offsets in the original text. A trailing “不知情” qualifies
+        # the preceding clause, while “不知道…” carries its own object.
+        previous = None
+        for clause in re.finditer(r"[^，,]+", statement):
+            current = sentence.start() + clause.start()
+            words = name_key(clause[0])
+            left = current if re.fullmatch(subject + "道.+", words) else None
+            if re.fullmatch(subject + "情", words):
+                left = previous
+            right = sentence.start() + clause.end()
+            if (left is not None and start < right and end > left
+                    and (not whole or (left == start and right == end))):
+                return True
+            previous = current
+    return False
+
+
+def contradicts_knowledge(quote, character, method):
+    """A clue covers the entire sentence. Retain mixed or ambiguous evidence."""
+    text = name_key(quote).rstrip("。！!；;")
+    name = name_key(character)
+    if not name or text.count(name) != 1:
+        return False
+    actor = re.escape(name)
+    if _explicitly_unknown(text, actor, 0, len(text), whole=True):
+        return True
+    if method != "转述":
+        return False
+    return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
+
+
+def check_disclosure(text, span, character, offset=None, *, longer=()):
+    """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
+    if not character or name_key(character) not in name_key(text):
+        return
+    # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
+    anchored = offset is not None
+    if not anchored:
+        offset = find_excerpt(text, span)
+        if offset < 0:
+            raise ValueError("Invalid relay excerpt")
+    actor = re.escape(name_key(character))
+    if _explicitly_unknown(text, actor, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
+    withheld = rf"(?:没(?:有)?人?|未){ADDRESS_PATTERN}"
+    for denial in re.finditer(withheld, text):
+        if not addresses_actor(denial, character, longer):
+            continue
+        # Keep independent clauses separate. A trailing “尚未公布，也没通知…” refers
+        # to the preceding fact even when the excerpt omits the qualification.
+        prefix = text[:denial.start()]
+        prefix = re.sub(r"[,，]\s*(?:(?:尚未|未|没有)(?:公布|公开)[,，]?\s*)?(?:这件事)?[也但并还却尚仍]*$", "", prefix)
+        fact = re.split(r"[。！？!?；;，,\n]", prefix)[-1]
+        start = len(prefix) - len(fact)
+        end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
+        if offset >= end or offset + len(span) <= start:
+            continue
+        clause = name_key(fact)
+        witnesses = re.finditer(rf"{actor}(?=(?:亲眼|亲耳)(?:看见|看到|听见|听到))", clause)
+        if any(not clause[:match.end()].endswith(tuple(longer)) for match in witnesses):
+            continue
+        if anchored or (offset := find_excerpt(text, span, end)) < 0:
+            raise ValueError("Evidence explicitly withheld from character")

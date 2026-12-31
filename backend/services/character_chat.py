@@ -799,7 +799,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                      actor=character, record_clock=record_clock,
                                      opening_texts=tuple(text for text, _ in review.values()),
                                      identity_for=identity_for, restriction=restriction,
-                                     hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision))
+                                     hints=knowledge_hints(summaries, hint_path, session.get("character_id"), revision,
+                                                           session=session, start_states=story_start_states))
             if mixed_scene:
                 return facts, scene_hits(path, review_dates, character), review
             if not story_vectors:

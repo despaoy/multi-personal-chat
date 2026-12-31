@@ -348,7 +348,7 @@ def _attach_author_clues(repo, session, local=None):
             return local
         if local is None and session["id"] in sources:
             local = repo.local_story_turns(session["owner_user_id"], session["id"])
-        session["state"] = author_story_state(session, local or ())
+        session["state"] = author_story_state(session, local or (), start_states=repo.story_start_states)
     return local
 
 
@@ -373,6 +373,9 @@ def _session_snapshot(repo, owner, session_id, include_turn_states, after_turn, 
         if turns and turns[-1]["id"] != cursor:
             turns[-1]["can_restore_reply"] = can_restore_reply(repo, session, turns[-1])
         local = _attach_author_clues(repo, session, None if cursor else turns)
+        if not include_turn_states:
+            for inherited in session["baseline"]["history"]:
+                inherited.pop("namesake_roles", None)
         result["creative_summary"], _ = _summary_options(app, repo, session, local)
     if repo.current_revision(owner, session_id) != session["revision"]:
         raise HTTPException(409, "会话已变化，请刷新后重试")

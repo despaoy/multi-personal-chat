@@ -143,14 +143,14 @@ def test_author_review_locates_whole_prices_without_knowledge_markers(creative_a
     assert repo.get("1", sid)["state"]["summaries"][0] == segment
 
 
-def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creative_api):
+@pytest.mark.parametrize("quote,known", [("站长告诉旅人改到北门。", True), ("旅人不知道集合改到北门。", False)])
+def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creative_api, quote, known):
     from db.character_chat_history import fingerprint
     from services.character_chat_summary import author_story_state
 
     client, repo, character = creative_api
     session = repo.create("1", character["id"], "车站", creative={**CONFIG, "mode": "roleplay"})
     sid = session["id"]
-    quote = "站长告诉旅人改到北门。"
     first = repo.commit_turn(session, "one", "让站长送信。", quote, "test", input_kind="author")
     marker = dict(character_id=character["id"], turn_id=first["id"], role="assistant",
                   method="转述", start=0, end=len(quote))
@@ -161,10 +161,10 @@ def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creati
     session = repo.get("1", sid)
     last = repo.commit_turn(session, "two", "车来了。", "嗯。", "test",
                             state={**session["state"], "summaries": [segment]})
-    expected = [dict(turn_id=first["id"], role="assistant", method="转述", quote=quote)]
+    expected = [dict(turn_id=first["id"], role="assistant", method="转述", quote=quote)] if known else []
     for params in ({}, dict(include_turn_states=False, after_turn=last["id"])):
         view = client.get(f"/api/character-chats/{sid}", params=params).json()["session"]["state"]
-        assert view["summaries"][0]["knowledge_clues"] == expected
+        assert view["summaries"][0].get("knowledge_clues", []) == expected
         assert "cast_knowledge" not in view
     current, turns = repo.snapshot("1", sid)
     assert "knowledge_clues" not in current["state"]["summaries"][0]
