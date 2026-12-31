@@ -21,9 +21,9 @@ from character.story import (
     has_actor_card,
     historical_titles,
     individual_recipient,
-    inherited_recipient,
+    inherited_recipients,
     name_key,
-    notice_recipient,
+    notice_headers,
     plot_line,
 )
 from db.errors import RevisionConflictError
@@ -314,8 +314,8 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
             source = history[position]
             if source.get("character_revision") != session["character_revision"]:
                 continue
-            if other_names is not None and (recipient := inherited_recipient(source, role, quote)):
-                other_names[position, role, quote] = {recipient}
+            if other_names is not None and (titles := inherited_recipients(source, role, quote)):
+                other_names[position, role, quote] = titles
             if name not in text:
                 continue
             if "namesake_roles" in source:
@@ -330,8 +330,8 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
                 ):
                     namesakes.append(index)
         else:
-            if other_names is not None and (match := notice_recipient(text)):
-                recipients[index] = match[1].strip()
+            if other_names is not None and (headers := notice_headers(text)):
+                recipients[index] = [m[1].strip() for m in headers]
             elif name not in text:
                 continue
             turn = turns[position - len(history)]
@@ -347,8 +347,8 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
             if name in names and name in name_key(source[2]):
                 namesakes.append(index)
             if other_names is not None:
-                recipient = individual_recipient(recipients.get(index, ""), names)
-                matches = others | {recipient} if recipient and recipient != name else others
+                matches = others | {title for header in recipients.get(index, ())
+                                    if (title := individual_recipient(header, names)) and title != name}
                 if matches:
                     other_names[source] = matches
     return (settings["persona"] if namesakes else None), sorted(namesakes)

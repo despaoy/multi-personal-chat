@@ -9,7 +9,7 @@ from db.database import SQLiteDB
 from inference.creative_task import CreativeTask
 from inference.generation_request import build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
-from services.character_chat import prepare_request
+from services.character_chat import _historical_identity, prepare_request
 from services.character_chat_selection import StorySelectionError, _selected
 
 
@@ -101,6 +101,29 @@ async def test_first_question_checks_the_recipient_in_a_character_card(tmp_path,
         with pytest.raises(StorySelectionError):
             await generate_character_response(request, generate)
         assert calls == ["review"]
+
+
+@pytest.mark.parametrize("source", ["card", "history"])
+def test_separate_notices_in_one_sentence_only_disclose_the_actors_message(source):
+    line = "青竹打电话通知白鹭带木桌，随后青竹发短信告诉夜子带蓝伞。"
+    if source == "history":
+        session = dict(character=dict(settings=dict(name="夜子")), baseline=dict(history=[]))
+        card = dict(kind="character", title="白鹭", enabled=True)
+        states = {("t", "user"): dict(creative=dict(settings=[card]))}
+        sources = [(0, "user", line)]
+        names = {}
+        _historical_identity(session, [dict(id="t")], lambda *_: states, sources, other_names=names)
+
+    def select(word):
+        if source == "card":
+            refs = [dict(kind="人物卡", title="白鹭", content=line)]
+            return _selected(["仅结果", ["资料", 1, word]], [], "夜子", references=refs)
+        return _selected(["仅结果", ["转述", "成立", 1, word]], [dict(role="user", quote=line)],
+                         "夜子", sources=sources, other_names=names)
+
+    assert select("蓝伞")[0]["quote"] == "蓝伞"
+    with pytest.raises(ValueError, match="withheld"):
+        select("木桌")
 
 
 @pytest.mark.parametrize("link", ["随后", "同时", "随后阿言想起此前"])

@@ -21,9 +21,9 @@ from character.story import (
     find_excerpt,
     has_actor_card,
     historical_titles,
-    inherited_recipient,
+    inherited_recipients,
     name_key,
-    notice_recipient,
+    notice_headers,
     other_recipient,
     plot_line,
     receipt_context,
@@ -267,15 +267,15 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
         field = "message" if marker["role"] == "user" else "reply"
         context = receipt_context(turn[field], marker["start"], marker["end"], name)
         # The actor's name can be part of another recipient's title.
-        notice = marker["method"] == "转述" and notice_recipient(quote)
+        notice = marker["method"] == "转述" and notice_headers(quote)
         if not notice and not contradicts_knowledge(context, name, marker["method"]):
             yield item
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.
             role = marker["role"]
-            recipient = inherited_recipient(turn, role, quote)
+            titles = inherited_recipients(turn, role, quote)
             identified = role not in turn.get("namesake_roles", ("user", "assistant"))
-            if not hidden(marker, quote, context, {recipient} if recipient else set(), identified):
+            if not hidden(marker, quote, context, titles, identified):
                 yield item
         elif start_states:
             pending.append((item, context))

@@ -92,12 +92,9 @@ ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
 _RECIPIENT = re.compile(_NOTIFY + r"[^\S\n]*([^，,。；;：:！？!?\n]+)")
 
 
-def notice_recipient(text):
-    """Locate one address header. Multiple dispatches need separate attribution."""
-    match = _RECIPIENT.search(text)
-    if match and not re.search(_NOTIFY, text[match.start(1):]):
-        return match
-    return None
+def notice_headers(text):
+    """Resolve independently addressed clauses, leaving nested instructions ambiguous."""
+    return [m for m in _RECIPIENT.finditer(text) if not re.search(_NOTIFY, m[1])]
 
 
 def cast_titles(cards):
@@ -151,29 +148,32 @@ def recipient_spans(text, titles, actor):
     spans = []
     text = name_key(text)
     for left, right in quote_spans(text, dialogue=True):
-        for match in _RECIPIENT.finditer(text, left, right):
+        for match in notice_headers(text[left:right]):
             title = individual_recipient(match[1].strip(), titles)
             if title and title != actor:
-                spans.append([match.start(1), match.start(1) + len(title)])
+                start = left + match.start(1)
+                spans.append([start, start + len(title)])
     return spans
 
 
-def inherited_recipient(turn, role, quote):
+def inherited_recipients(turn, role, quote):
     spans = turn.get("recipient_spans", {}).get(role)
     if not spans:
-        return ""
+        return set()
     text = name_key(turn["message" if role == "user" else "reply"])
     quote = name_key(quote)
-    match = notice_recipient(quote)
-    if not match:
-        return ""
+    recipients = set()
     # A legacy snapshot can have offsets for only one of several identical
     # sentences. Anchor the excerpt at the verified address, not the first hit.
-    for left, right in spans:
-        offset = left - match.start(1)
-        if offset >= 0 and left < right <= offset + match.end(1) and text.startswith(quote, offset):
-            return individual_recipient(match[1].strip(), {text[left:right]})
-    return ""
+    for match in notice_headers(quote):
+        for left, right in spans:
+            offset = left - match.start(1)
+            if offset < 0 or not left < right <= offset + match.end(1) or not text.startswith(quote, offset):
+                continue
+            if title := individual_recipient(match[1].strip(), {text[left:right]}):
+                recipients.add(title)
+                break
+    return recipients
 
 
 def addresses_actor(match, character, longer):
@@ -253,18 +253,37 @@ def other_recipient(text, actor, names, start=None, end=None):
         outside, _ = masked_quotes(text)
     except ValueError:
         return False
-    match = notice_recipient(outside)
-    if not match or not (recipient := individual_recipient(name_key(match[1]), names)):
+    headers = notice_headers(outside)
+    if not headers or (start is None and len(headers) > 1):
+        return False
+    # A witness or joint recipient of one dispatch does not hear the others.
+    # A whole-sentence summary has no way to identify just one dispatch.
+    left = 0
+    for i, match in enumerate(headers):
+        right = len(outside)
+        if i + 1 < len(headers):
+            stop = headers[i + 1].start()
+            right = max(outside.rfind(mark, match.end(), stop) for mark in "，,；;：:") + 1
+            if not right:
+                return False
+        if _private_notice(outside, left, right, match, actor, names, start, end):
+            return True
+        left = right
+    return False
+
+
+def _private_notice(outside, left, stop, match, actor, names, start, end):
+    if not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     # The actor may have witnessed the dispatch or received a separate report.
     # An explicit departure sets the time of the dispatch, not a witness.
-    context = re.sub(rf"^{re.escape(actor)}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside))
-    if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", outside):
+    context = re.sub(rf"^{re.escape(actor)}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside[left:stop]))
+    if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     right = match.end()
     if name_key(match[1]) == recipient:
         # “通知白鹭，道具换成木桌。” includes the message in the following clause.
-        body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:])
+        body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:stop])
         if body:
             right += body.end()
     if start is None:
@@ -319,7 +338,7 @@ def addressed_messages(text, character, longer, *, whole=False):
         stop = address.end() + message.end()
         if name_key(text[address.end():stop]) == header and outside.startswith(("，", ","), stop):
             body = next(clauses, None)
-            if body and body.start() == message.end() + 1 and not notice_recipient(body[0]):
+            if body and body.start() == message.end() + 1 and not notice_headers(body[0]):
                 stop = address.end() + body.end()
         missed = False
         if outside.startswith(("，", ",", "。", ".", "；", ";", "\n", "！", "!"), stop):
