@@ -3391,6 +3391,29 @@ def test_only_the_direct_speech_opening_binds_first_person(body):
     assert "说话人" not in item and item["role"] == "user"
 
 
+@pytest.mark.parametrize("statement", ["我打电话通知老师下午两点集合", "我听导演说：『老师打电话通知大家，下午两点集合。』"])
+def test_inner_notice_cannot_supply_the_outer_speaker_or_channel(statement):
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote=f"青竹对小满说：“{statement}”")]
+
+    def select(mode, text, *relay):
+        return _selected([mode, ["转述", "成立", [1, 1], text, *relay]], rows, "小满")[0]
+
+    item = select("含来源", statement, "青竹")
+    assert item["说话人"] == item["传话人"] == "青竹"
+    anonymous = select("仅结果", statement, "青竹")
+    assert "青竹" not in str(anonymous) and "role" not in anonymous
+    for relay in (["老师"], ["青竹", "电话"]):
+        with pytest.raises(ValueError, match="outside direct address"):
+            select("含来源", "两点", *relay)
+    rows[0]["quote"] += "阿南对小满说：“我负责接车。”"
+    later = select("含来源", "我负责接车", "阿南")
+    assert later["传话人"] == "阿南" and "青竹" not in str(later)
+    with pytest.raises(ValueError, match="outside direct address"):
+        select("含来源", "两点", "老师")
+
+
 @pytest.mark.parametrize("verb", ["对", "跟", "向", " 对 ", "跟　"])
 def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
     from services.character_chat_selection import _selected

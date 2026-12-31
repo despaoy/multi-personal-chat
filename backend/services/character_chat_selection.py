@@ -860,13 +860,9 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     return bool(re.search(received, notice))
 
 
-def _first_person_start(body, start, span):
+def _first_person_start(quotes, start, span):
     if start == 0 and span.startswith("我"):
         return True
-    try:
-        _, quotes = masked_quotes(body)
-    except ValueError:
-        return False
     if not quotes or quotes[0][0] != 0:
         return False
     _, end, inner = quotes[0]
@@ -882,14 +878,20 @@ def _bind_speaker(item, source, offset, method, character):
     if not heading:
         return
     sender = item.get("传话人")
+    start = offset - (len(source) - len(body))
+    try:
+        _, quotes = masked_quotes(body)
+    except ValueError:
+        quotes = []
     # A speaker can describe a separate call inside their own statement.
     # Only the address establishes who spoke to the actor and how.
     speaker = direct_speaker(heading, character)
-    direct = speaker and not report_heading(body)[0] and not notice_headers(body)
+    in_opening = quotes and quotes[0][0] == 0 and start >= 0 and start + len(item["quote"]) <= quotes[0][1]
+    direct = speaker and (in_opening or not report_heading(body)[0] and not notice_headers(body))
     if (sender and direct
             and (sender not in speaker or item.get("传递方式", "") not in heading)):
         raise ValueError("Relay attribution outside direct address")
-    if not _first_person_start(body, offset - (len(source) - len(body)), item["quote"]):
+    if not _first_person_start(quotes, start, item["quote"]):
         return
     if heading == character and method in ("亲历", "目睹"):
         item["说话人"] = character
