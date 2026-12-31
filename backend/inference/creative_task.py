@@ -64,12 +64,13 @@ class CreativeTask:
             receipt = ""
             if any(item.get("dialogue_date") for item in evidence):
                 receipt = "按记录问获悉日期，只用明确送达的记录日。不要提及私下委托或其日期。晚收到旧消息不算新变更。"
-            current = "问到现状时，按最后一次有效变更给出具体值。若通知和现状一致，直接说明。"
+            current = "问现状按最后一次有效变更给出具体值。"
             if "未知项" in evidence[0]:
                 current = "不拿旧值代答现状。" + uncertain
             return (
-                "\n按原文先后核对已知项，结合原值和变更算出结果，明确照旧的沿用原值。"
-                "用自己的口吻逐项只说结果，算出的数值别说成原文写的。" + receipt + current
+                "\n先在心里按原值和变更算清，照旧的沿用原值。算出的数值别说成原文写的。"
+                + receipt + current
+                + "用自己的口吻按提问顺序逐项答完就停。问到怎么算才列算式，问到来历才说原文明确的经过，不补动作。"
             )
         date_note = ""
         if any("获知记录日期" in item for item in evidence):
