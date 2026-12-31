@@ -654,7 +654,15 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                     "只有之后已发生的移动或更正能再次改变位置。"
                 )
             perspective = "知情范围" in selected[0]
-            if events or scene or perspective:
+            task = request.creative_task
+            story_recall = task and task.kind == "story" and task.mode != "roleplay" and not scene
+            if story_recall:
+                # Folded turns can be interleaved with the retained dialogue.
+                timing = "摘录来自更早的对话。" if primary and not folded else "摘录的位置不表示事件先后。"
+                evidence += "\n" + timing + "核对往事时按所问时点采用已生效的更正。计划不能证明结果，缺少记录也不等于没发生。"
+            # Only a single opening without inherited stages precedes every recalled line.
+            after_opening = story_recall and len(request.branch_openings) == 1 and not any("阶段" in q for q in selected)
+            if events or scene or perspective or after_opening:
                 # Show plot changes after the opening premise and partial summaries.
                 prefix, marker, query = content.partition("<user_query>")
                 content = prefix + evidence + "\n\n" + marker + query

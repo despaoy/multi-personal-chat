@@ -639,6 +639,31 @@ def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, g
     assert (earlier in plan.messages[-1]["content"]) == (gate == "sensitive")
 
 
+def test_recovered_story_update_follows_its_opening_and_precedes_the_question(long_story):
+    session, turns = long_story
+    session["hypothesis"] = "渡船原定六点离港。"
+    turns[0]["message"] = "渡船改为八点离港。"
+    request = prepare_request(session, turns, "渡船现在几点离港？", complete_path=True)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    assert current.index("六点离港") < current.index("八点离港") < current.index("<user_query>")
+
+
+def test_recovered_parent_detail_stays_before_the_first_creative_opening(branch):
+    repo, template = branch
+    parent = repo.create("1", template["character_id"], "初识")
+    pivot = repo.commit_turn(parent, "old", "渡船原定六点离港。", "好。", "fixture")
+    child = repo.create("1", parent["character_id"], "改写", source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=pivot["id"],
+                        hypothesis="渡船改为八点离港。", creative=template["state"]["creative"])
+    turns = [dict(id=str(i), session_id=child["id"], message="天边的云慢慢散开。" * 80, reply="嗯。")
+             for i in range(8)]
+    request = prepare_request(child, turns, "渡船现在几点离港？", complete_path=True)
+    plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+    current = plan.messages[-1]["content"]
+    assert current.index("六点离港") < current.index("八点离港") < current.index("<user_query>")
+
+
 def test_split_word_recovery_defers_to_a_visible_update(long_story):
     session, turns = long_story
     original = "我舅舅在家附近的社区合唱团里唱男低音。"
