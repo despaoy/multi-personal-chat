@@ -206,7 +206,7 @@ def contradicts_knowledge(quote, character, method):
     return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
 
 
-def _other_recipient(text, actor, names, start, end):
+def other_recipient(text, actor, names, start=None, end=None):
     """Check the original address, independent of how the reader abbreviated the channel."""
     try:
         outside, _ = masked_quotes(text)
@@ -216,7 +216,7 @@ def _other_recipient(text, actor, names, start, end):
     if not match or not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     # The actor may have witnessed the dispatch or received a separate report.
-    if actor in name_key(outside).replace(recipient, "") or re.search("[我你]", outside):
+    if recipient == actor or actor in name_key(outside).replace(recipient, "") or re.search("[我你]", outside):
         return False
     right = match.end()
     if name_key(match[1]) == recipient:
@@ -224,6 +224,9 @@ def _other_recipient(text, actor, names, start, end):
         body = re.match(r"[，,：:][^，,。；;！？!?\n]+", outside[right:])
         if body:
             right += body.end()
+    if start is None:
+        # A summary clue covers a whole sentence. Keep mixed statements.
+        return not (re.search(r"[，,；;。！？!?\n]", outside[:match.start()]) or outside[right:].strip("。！!. "))
     return start < right and end > match.start()
 
 
@@ -231,7 +234,7 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character:
         return
-    if longer and offset is not None and _other_recipient(text, name_key(character), longer, offset, offset + len(span)):
+    if longer and offset is not None and other_recipient(text, name_key(character), longer, offset, offset + len(span)):
         raise ValueError("Evidence explicitly withheld from character")
     if name_key(character) not in name_key(text):
         return

@@ -341,16 +341,15 @@ def _summary_options(app, repo, session, turns=None):
 
 
 def _prepare_session_response(repo, session, local=None):
-    for inherited in session["baseline"]["history"]:
-        inherited.pop("recipient_spans", None)
     state = session["state"]
     if "creative" in state:
         sources = [s.get("source_session_id") for s in state.get("summaries", []) if s.get("knowledge") or s.get("evidence")]
-        if not sources:
-            return local
         if local is None and session["id"] in sources:
             local = repo.local_story_turns(session["owner_user_id"], session["id"])
-        session["state"] = author_story_state(session, local or (), start_states=repo.story_start_states)
+        if sources:
+            session["state"] = author_story_state(session, local or (), start_states=repo.story_start_states)
+    for inherited in session["baseline"]["history"]:
+        inherited.pop("recipient_spans", None)
     return local
 
 

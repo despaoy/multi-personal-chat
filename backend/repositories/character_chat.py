@@ -52,6 +52,7 @@ def _discard_memory_vectors(session_id):
 class _CompactCheckpoint(TypedDict, total=False):
     """Keep identity hints for author review without decoding nested state_after."""
     namesake_roles: list[str]
+    recipient_spans: dict[str, list[list[int]]]
 
 
 @with_config(ConfigDict(extra="allow", hide_input_in_errors=True))

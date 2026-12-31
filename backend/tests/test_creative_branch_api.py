@@ -190,6 +190,39 @@ def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creati
     assert "knowledge_clues" not in author_story_state(current, turns)["summaries"][0]
 
 
+def test_misdirected_summary_keeps_the_cast_clue_but_not_the_actor_hint(creative_api):
+    from db.character_chat_history import fingerprint
+    from services.character_chat_summary import knowledge_hints
+
+    client, repo, character = creative_api
+    card = {**WORLD, "kind": "character", "title": "白鹭", "track_knowledge": True}
+    parent = repo.create("1", character["id"], "启航", creative={**CONFIG, "settings": [card]})
+    line = "青竹打电话通知白鹭带木桌。"
+    turn = repo.commit_turn(parent, "one", line, "嗯。", "test")
+    parent = repo.get("1", parent["id"])
+    marker = dict(turn_id=turn["id"], method="转述", role="user", start=0, end=len(line))
+    segment = dict(summary="道具有变。", source_session_id=parent["id"],
+                   knowledge=[dict(marker, character_id=character["id"]),
+                              dict(marker, cast_id=parent["state"]["cast_ids"][card["id"]])],
+                   sources=[dict(turn_id=turn["id"], fingerprint=fingerprint(turn))])
+    last = repo.commit_turn(parent, "two", "风起了。", "嗯。", "test",
+                            state={**parent["state"], "summaries": [segment]})
+    child = repo.create("1", character["id"], "子分支", source_session_id=parent["id"],
+                        source_revision=parent["revision"] + 1, source_turn_id=last["id"])
+    for sid in (parent["id"], child["id"]):
+        for full in (True, False):
+            response = client.get(f"/api/character-chats/{sid}", params={"include_turn_states": full})
+            assert "recipient_spans" not in response.text
+            view = response.json()["session"]["state"]
+            clue, = view["summaries"][0]["knowledge_clues"]
+            assert clue["setting_id"] == card["id"] and clue["quote"] == line
+        session, turns = repo.snapshot("1", sid)
+        path = [(t,) for t in [*session["baseline"]["history"], *turns]]
+        assert session["state"]["summaries"] == [segment]
+        assert not knowledge_hints([segment], path, character["id"], session["character_revision"],
+                                   session=session, start_states=repo.story_start_states)
+
+
 def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_api):
     from db.character_chat_history import fingerprint
     from services.character_chat_summary import author_story_state, knowledge_hints

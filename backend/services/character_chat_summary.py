@@ -17,10 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed
 from character.memory_llm import OpenAICompatibleMemoryCompletion
 from character.story import (
+    cast_titles,
     contradicts_knowledge,
     find_excerpt,
     has_actor_card,
+    inherited_recipient,
     name_key,
+    notice_recipient,
+    other_recipient,
     plot_line,
     unique_excerpt_offset,
 )
@@ -246,32 +250,46 @@ def _verified_knowledge(summaries, turns, revision):
 def _visible_knowledge(summaries, turns, revision, session, start_states):
     """Drop contradictory actor clues only when the identity at writing is unambiguous."""
     name = (session or {}).get("character", {}).get("settings", {}).get("name")
+    actor = name_key(name) if name else ""
     pending = []
     for item in _verified_knowledge(summaries, turns, revision):
         marker, turn, quote, _ = item
-        if (not name or marker.get("character_id") != session["character_id"]
-                or not contradicts_knowledge(quote, name, marker["method"])):
+        if not name or marker.get("character_id") != session["character_id"]:
+            yield item
+            continue
+        denial = contradicts_knowledge(quote, name, marker["method"])
+        notice = marker["method"] == "转述" and actor not in name_key(quote) and notice_recipient(quote)
+        if not denial and not notice:
             yield item
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.
-            if marker["role"] in turn.get("namesake_roles", ("user", "assistant")):
+            role = marker["role"]
+            if denial and role not in turn.get("namesake_roles", ("user", "assistant")):
+                continue
+            recipient = inherited_recipient(turn, role, quote)
+            if not recipient or not other_recipient(quote, actor, {recipient}):
                 yield item
         elif start_states:
-            pending.append(item)
+            pending.append((item, denial))
         else:
             yield item
     if not pending:
         return
     # Revisions can change the card roster independently for input and reply.
-    local = list({turn["id"]: turn for _, turn, *_ in pending}.values())
+    local = list({turn["id"]: turn for (_, turn, *_), _ in pending}.values())
     starts = {}
     for i in range(0, len(local), 100):
         starts.update(start_states(session, local[i:i + 100]))
-    for item in pending:
-        marker, turn, *_ = item
+    for item, denial in pending:
+        marker, turn, quote, _ = item
         state = starts.get((turn["id"], marker["role"]))
-        if state is None or has_actor_card(state["creative"]["settings"], name):
-            yield item
+        if state is not None:
+            titles = cast_titles(state["creative"]["settings"])
+            if denial and actor not in titles:
+                continue
+            if titles and other_recipient(quote, actor, titles):
+                continue
+        yield item
 
 
 def knowledge_hints(summaries, path, character_id, revision, *, session=None, start_states=None):
