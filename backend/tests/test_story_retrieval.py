@@ -1336,6 +1336,30 @@ def test_paired_deliveries_cannot_exchange_evidence(scope, link, swap):
         _selected([scope, last, first], pool, "夜子")
 
 
+@pytest.mark.parametrize("third_speaker", [False, True])
+@pytest.mark.parametrize("link", ["随后", "同时"])
+def test_same_sentence_checks_all_three_facts_by_speaker(third_speaker, link):
+    from services.character_chat_selection import _selected
+
+    clauses = ["小满打电话通知夜子八点出发", "青竹当面通知夜子去白塔"]
+    if third_speaker:
+        clauses.append("小兰发短信通知夜子带蓝票")
+    else:
+        clauses[0] += "并带蓝票"
+    pool = [dict(role="user", quote=("，" + link).join(clauses) + "。")]
+    time = ["转述", "成立", [1, 1], "八点", "小满", "电话"]
+    place = ["转述", "成立", [1, 1], "白塔", "青竹", "当面"]
+    ticket = ["转述", "成立", [1, 1], "蓝票", "小兰" if third_speaker else "小满", "短信" if third_speaker else "电话"]
+    result = _selected(["含来源", ticket, place, time], pool, "夜子")
+    ranks = [1, 2, 3] if third_speaker else [1, 1, 2]
+    assert [item.get("获知顺序") for item in result] == (ranks if link == "随后" else [None] * 3)
+    for field in (3, 5):
+        wrong, other = ticket.copy(), place.copy()
+        wrong[field], other[field] = other[field], wrong[field]
+        with pytest.raises(ValueError, match="different speaker"):
+            _selected(["仅结果", wrong, other, time], pool, "夜子")
+
+
 def test_parallel_deliveries_can_share_a_channel_without_an_order():
     from services.character_chat_selection import _selected
 

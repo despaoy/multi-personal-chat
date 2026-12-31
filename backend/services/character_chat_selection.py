@@ -322,39 +322,36 @@ def _share_answer(item, position):
 
 
 def _receipt_order(events, selected, candidates, relays):
-    """Verify paired reports even when their order or attribution won't be shown."""
+    """Verify reports by speaker, including multiple facts in a single delivery."""
     order = {key: (key[3], 0) for key in events}
     for delivery in {key[3] for key in events}:
         group = [key for key in events if key[3] == delivery]
-        if len(group) != 2:
+        if len(group) < 2 or not all("传递方式" in relays[key] for key in group):
             continue
         text = candidates[delivery - 1]["quote"]
         clauses = re.split(r"[，,；;]\s*(?:随后|接着|然后)", text)
-        sequential = len(clauses) == 2
-        if len(clauses) == 1:
+        sequential = len(clauses) > 1
+        if not sequential:
             clauses = re.split(r"[，,；;]\s*(?:同时)?", text)
-        if len(clauses) != 2:
+        # A later recollection can mention an earlier messenger. Require a
+        # one-to-one match between unambiguous speakers and clauses, not facts.
+        senders = {relays[key]["传话人"] for key in group}
+        if len(clauses) < 2 or len(clauses) != len(senders):
             continue
-        positions = {}
+        positions = {sender: i for sender in senders for i, clause in enumerate(clauses)
+                     if clause.lstrip().startswith(sender) and sum(sender in part for part in clauses) == 1}
+        if len(set(positions.values())) != len(clauses):
+            continue
+        shared_channel = len({relays[key]["传递方式"] for key in group}) == 1
         for key in group:
-            sender = relays[key].get("传话人")
-            channel = relays[key].get("传递方式")
-            if sender and channel:
-                for i, clause in enumerate(clauses):
-                    # A later recollection can mention an earlier messenger.
-                    if clause.lstrip().startswith(sender) and sender not in clauses[1 - i]:
-                        positions[i] = key
-        if len(positions) == 2:
-            shared_channel = relays[group[0]]["传递方式"] == relays[group[1]]["传递方式"]
-            for i, key in positions.items():
-                item = selected[key]
-                # An earlier dispatch supplies its own content. Direct reports
-                # must keep both the channel and the answer with their speaker.
-                if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])
-                        or (key[0] == delivery and _find_excerpt(clauses[i], item["quote"]) < 0)):
-                    raise ValueError("Relay evidence belongs to a different speaker")
+            i = positions[relays[key]["传话人"]]
+            # An earlier dispatch supplies its own content. Direct reports
+            # must keep both the channel and the answer with their speaker.
+            if ((not shared_channel and relays[key]["传递方式"] not in clauses[i])
+                    or (key[0] == delivery and _find_excerpt(clauses[i], selected[key]["quote"]) < 0)):
+                raise ValueError("Relay evidence belongs to a different speaker")
             if sequential:
-                order[positions[1]] = (delivery, 1)
+                order[key] = (delivery, i)
     return order
 
 
