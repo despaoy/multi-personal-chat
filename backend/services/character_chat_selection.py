@@ -406,7 +406,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             notice, reaction = i
             if (original and results_only and notice in candidates[reaction - 1].get("同轮输入", ())
                     and notice in _report_parts(original) and len(excerpt) in (1, 3)
-                    and all(isinstance(word, str) and word in candidates[notice - 1]["quote"] for word in excerpt)):
+                    and all(isinstance(word, str) and word in original[notice - 1]["quote"] for word in excerpt)):
                 # The reaction confirms receipt. Only the audible notice supplies the answer.
                 i = notice
                 if len(excerpt) == 3:
@@ -434,13 +434,20 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             # never reassign its words to an earlier, private account.
             i, delivery = _relay_sources(original or candidates, i, span, relay)
             if original and any(_find_excerpt(candidates[delivery - 1]["quote"], word) < 0 for word in relay.values()):
-                raise ValueError("Relay outside received text")
+                # A direct announcement may be identified by its heading even when only
+                # the second clause was heard. Never expose that heading as attribution.
+                front, _ = report_clauses(original[delivery - 1]["quote"])
+                heading, separator, _ = front.partition("：")
+                if not (results_only and i == delivery and separator
+                        and all(_find_excerpt(heading, word) >= 0 for word in relay.values())):
+                    raise ValueError("Relay outside received text")
+                relay = {}
             if expected and expected != (i, delivery):
                 raise ValueError("Relay references do not match the verified sources")
             # A quotation with its own introduction may address a different listener.
             if not expected and i > delivery and attributed_speech(candidates[i - 1]["quote"]):
                 raise ValueError("Quoted continuation requires explicit fact and delivery IDs")
-            if len(excerpt) == 3:
+            if "传递方式" in relay:
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
         sources.update((i, delivery))
         candidate = candidates[i - 1]
