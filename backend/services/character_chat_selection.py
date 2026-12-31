@@ -436,11 +436,21 @@ def _explicitly_unknown(text, actor, start, end):
     for sentence in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;\n]?", text):
         if sentence.end() <= start or sentence.start() >= end:
             continue
-        statement = name_key(sentence[0].rstrip("。！!；;\n"))
-        if statement.endswith(("？", "?", "吗")):
+        statement = sentence[0].rstrip("。！!；;\n")
+        if name_key(statement).endswith(("？", "?", "吗")):
             continue
-        if re.fullmatch(rf"(?:{subject}道[^，,]+|[^，,]+[，,]\s*{subject}情)", statement):
-            return True
+        # Keep offsets in the original text. A trailing “不知情” qualifies
+        # the preceding clause, while “不知道…” carries its own object.
+        previous = None
+        for clause in re.finditer(r"[^，,]+", statement):
+            current = sentence.start() + clause.start()
+            words = name_key(clause[0])
+            left = current if re.fullmatch(subject + "道.+", words) else None
+            if re.fullmatch(subject + "情", words):
+                left = previous
+            if left is not None and start < sentence.start() + clause.end() and end > left:
+                return True
+            previous = current
     return False
 
 

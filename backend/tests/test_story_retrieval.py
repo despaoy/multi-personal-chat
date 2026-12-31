@@ -2368,6 +2368,24 @@ def test_explicit_ignorance_is_scoped_to_the_character_and_statement(text):
     assert select(text + "青竹后来告诉夜子母亲叫银狐。", "母亲叫银狐")
 
 
+@pytest.mark.parametrize("line", [
+    "夜子不知道母亲是银狐，夜子知道父亲是青狐。",
+    "夜子知道父亲是青狐，夜子不知道母亲是银狐。",
+    "夜子知道父亲是青狐，母亲是银狐，夜子并不知情。",
+    "母亲是银狐，夜子还不知情，夜子知道父亲是青狐。",
+])
+def test_explicit_ignorance_does_not_cross_independent_clauses(line):
+    from services.character_chat_selection import _selected
+
+    def select(span):
+        return _selected(["仅结果", ["资料", 1, span]], [], "夜子", references=[dict(content=line)])
+
+    assert select("青狐")[0]["quote"] == "青狐"
+    for excerpt in ("银狐", line):
+        with pytest.raises(ValueError, match="withheld"):
+            select(excerpt)
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 
