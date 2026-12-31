@@ -1890,11 +1890,15 @@ def test_manual_address_follows_the_matching_opening(scope, after, expected):
 @pytest.mark.parametrize("after,expected", [
     ("父分支开场后", ["紫衣", "小兰", "青竹"]),
     ("当前分支开场后", ["紫衣", "青竹", "小兰"]),
+    ("剧情阶段1开场后", ["紫衣", "小兰", "青竹"]),
+    ("剧情阶段10开场后", ["紫衣", "青竹", "小兰"]),
 ])
 def test_manual_address_keeps_its_stage_without_quoting_the_opening(scope, after, expected):
     from services.character_chat_selection import _selected
 
     openings = {"父开场": ("旧开场", "剧情阶段1"), "开场": ("新开场", "剧情阶段2")}
+    if after.startswith("剧情阶段"):
+        openings = {}
     notes = [{"kind": "相处背景", "调整于": after, "content": "称呼玩家小兰。"}]
     pool = [{"quote": "称呼玩家紫衣。", "阶段": "剧情阶段0"}, {"quote": "称呼玩家青竹。", "阶段": "剧情阶段1"}]
     prefix = [] if scope == "沿革" else ["目睹", "成立"]

@@ -320,12 +320,17 @@ def _story_order(records, openings):
             backgrounds.setdefault(anchor, []).extend(backgrounds.pop(source))
     for source, items in sorted(backgrounds.items(), reverse=True):
         pivot = 0
+        stages = [event.get("获知阶段", event.get("阶段")) for event in selected]
         if source in (0, -1):
-            stages = {items[0].get("阶段")}
+            targets = {items[0].get("阶段")}
             if source == -1 and "开场" in openings:
-                stages.add(openings["开场"][1])
-            pivot = next((i for i, event in enumerate(selected)
-                          if event.get("获知阶段", event.get("阶段")) in stages), len(selected))
+                targets.add(openings["开场"][1])
+            pivot = next((i for i, stage in enumerate(stages) if stage in targets), len(selected))
+        elif after := re.fullmatch(r"剧情阶段(\d+)开场后", items[0].get("调整于", "")):
+            # Empty forks can leave a numbered adjustment with no quoted opening or same-stage event.
+            target = int(after[1])
+            pivot = next((i for i, stage in enumerate(stages)
+                          if stage and int(stage.removeprefix("剧情阶段")) >= target), len(selected))
         selected[pivot:pivot] = items
     return selected
 
