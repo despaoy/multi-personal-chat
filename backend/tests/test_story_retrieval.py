@@ -575,7 +575,8 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
     ["仅结果", ["转述", "成立", 4, "三号栈桥"]],
     ["含来源", ["目睹", "成立", 4, "三号栈桥"]],
 ])
-@pytest.mark.parametrize("denial", ["夜子没听见‘三号栈桥’", "夜子捂住耳朵，夜子没听到‘请到三号栈桥！’",
+@pytest.mark.parametrize("denial", ["夜子没听见‘三号栈桥’", "我没听清楚‘三号栈桥’",
+                                    "夜子捂住耳朵，夜子没听到‘请到三号栈桥！’",
                                     "夜子没听清‘六点’和‘三号栈桥’", "夜\u200b子没听清‘六点’和‘三号栈桥’"])
 def test_missed_report_cannot_be_quoted_from_its_denial(evidence, denial):
     from services.character_chat_selection import _selected
@@ -589,6 +590,12 @@ def test_missed_report_cannot_be_quoted_from_its_denial(evidence, denial):
 
     with pytest.raises(ValueError, match="withheld"):
         select(evidence)
+    # Broadcasts in separate branches have independent reception histories.
+    separate = [{**item, "阶段": i // 2} for i, item in enumerate(pool)]
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(evidence, separate, "夜子")
+    separate[-1]["quote"] = "青竹说：“我没听见。”夜子亲眼看到三号栈桥。"
+    assert _selected(evidence, separate, "夜子")[0]["quote"] == "三号栈桥"
     assert select(["沿革", [4, "四号栈桥"]])[0]["quote"] == "四号栈桥"
     reaction["quote"] = "夜子没听见‘六点’，后来亲眼看见‘三号栈桥’的路牌。"
     assert select(evidence)[0]["quote"] == "三号栈桥"

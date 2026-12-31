@@ -345,17 +345,22 @@ def _disclosure_context(candidates, original, source, character, *spans):
     """Validate excerpts against both sides of a partially received report."""
     item = candidates[source - 1]
     visible = item["quote"]
-    if not original:
+    if not character:
         return visible
-    if visible and original[source - 1]["quote"] != visible:
+    if original and visible and original[source - 1]["quote"] != visible:
         full = original[source - 1]["quote"].lstrip()
         if full.startswith(visible):
             return full
     # A reaction may quote the very words the listener missed. Only reject
     # overlapping excerpts of the denied quote, not a later observation.
     inputs = item.get("同轮输入", ())
-    denial = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(name_key(character))}(?:没(?:有)?|未)听(?:见|到|清)"
-    if not inputs or not re.search(denial, name_key(visible)):
+    if not inputs:
+        return visible
+    subject = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(name_key(character))}"
+    if item["role"] == "assistant":
+        subject = rf"(?:{subject}|^我)"
+    denial = subject + r"(?:没(?:有)?|未)听(?:见|到|清楚?)"
+    if not re.search(denial, name_key(visible)):
         return visible
     masked, quotes = masked_quotes(visible)
     # Masking preserves offsets and lets a denial cover a list of quoted words
@@ -364,8 +369,9 @@ def _disclosure_context(candidates, original, source, character, *spans):
         if not re.search(denial + r"[\s、和及与]*$", name_key(masked[:start])):
             continue
         words = words.strip().rstrip(REPORT_ENDINGS)
-        if not words or not any(find_excerpt(original[i - 1]["quote"], words) >= 0
-                                and find_excerpt(candidates[i - 1]["quote"], words) < 0 for i in inputs):
+        # A single notice has no separate reception mask. Its denial is still
+        # not evidence that the speaker heard the quoted words.
+        if not words or not any(find_excerpt((original or candidates)[i - 1]["quote"], words) >= 0 for i in inputs):
             continue
         for span in spans:
             offset = find_excerpt(visible, span)
