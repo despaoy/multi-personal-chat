@@ -106,10 +106,10 @@ def _paired_order(hits, indices, budget, scores, documents):
     # If repeated exchanges fill the window, keep a strong independent hit
     # (e.g. a later correction) in place of the most redundant reaction pair.
     if len(reports) != 1 or len(pairs) < 3 or set(order[:budget]) != set(range(budget)):
-        return order
+        return order, pairs
     leaders = [i for i in indices[:budget] if i >= budget and scores[i] >= 0.45]
     if not leaders:
-        return order
+        return order, pairs
 
     def redundancy(i):
         # Even one distinct sentence can change what the listener understood.
@@ -118,7 +118,7 @@ def _paired_order(hits, indices, budget, scores, documents):
 
     drop = max(reversed(pairs), key=redundancy)
     remaining = (i for i in order if i != drop and i not in pairs[drop])
-    return list(dict.fromkeys([*leaders[:1 + len(pairs[drop])], *remaining]))
+    return list(dict.fromkeys([*leaders[:1 + len(pairs[drop])], *remaining])), pairs
 
 
 def _spare_vector_slots(hits, window, protected):
@@ -136,7 +136,7 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
-def _cover_distinct_hits(question, hits, indices, direct, protected):
+def _cover_distinct_hits(question, hits, indices, direct, protected, pairs):
     """Spend redundant middle slots on different query terms, then one connecting turn."""
     limit = STORY_READER_LIMIT
     window = indices[:limit]
@@ -153,9 +153,11 @@ def _cover_distinct_hits(question, hits, indices, direct, protected):
     for i in window:
         if i < direct:
             groups.setdefault(signature(i), []).append(i)
-    middle = {i for group in groups.values() if len(group) > 2
+    middle = {i: len(group) for group in groups.values() if len(group) > 2
               for i in sorted(group, key=lambda j: story_position(hits[j]))[1:-1]}
     turns = Counter(hits[i][0]["position"] for i in window)
+    linked = {i: (notice, *replies) for notice, replies in pairs.items() for i in (notice, *replies)}
+    protected = protected.union(linked)
     slots = []
     for slot in range(limit // 2, limit):
         i = window[slot]
@@ -165,12 +167,18 @@ def _cover_distinct_hits(question, hits, indices, direct, protected):
     if not slots:
         return indices
 
+    # Prefer a crowded group over the middle of a three-step correction.
+    slots.sort(key=lambda slot: middle[window[slot]])
     covered = set(groups)
     for i in range(limit // 2, limit):
         key = signature(i)
-        if slots and key[1] and key not in covered:
-            window[slots.pop()] = i
-            covered.add(key)
+        if not key[1] or key in covered:
+            continue
+        missing = [j for j in linked.get(i, (i,)) if j not in window]
+        if len(missing) <= len(slots):
+            for j in missing:
+                window[slots.pop()] = j
+                covered.add(signature(j))
     if slots:
         selected = {(scope(i), hits[i][0]["position"]) for i in window if i < direct}
         for i in indices[limit:]:
@@ -228,9 +236,10 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             if marked:
                 ranked = _diverse_fact_order(indices[:limit] + marked, scores, documents, limit)
                 indices = list(dict.fromkeys([*ranked, *indices]))
-            indices = _cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]))
         if roleplay and len(hits) > limit:
-            indices = _paired_order(hits, indices, budget, scores, documents)
+            indices, pairs = _paired_order(hits, indices, budget, scores, documents)
+            if not scenes and direct > limit:
+                indices = _cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]), pairs)
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.

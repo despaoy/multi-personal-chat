@@ -451,11 +451,49 @@ def test_crowded_reader_preserves_direct_coverage_and_only_bridges_matching_turn
         bridge[0]["position"] = 35
     hits.append(bridge)
     ranked = [*range(8), *range(10, 18), 8, 9, 18]
-    result = _cover_distinct_hits("名单上写着入场和退场有什么要求？", hits, ranked, 18, {16})
+    result = _cover_distinct_hits("名单上写着入场和退场有什么要求？", hits, ranked, 18, {16}, {})
     assert sorted(result) == list(range(len(hits)))
     assert result[:8] == ranked[:8]
     assert {8, 9, 13, 14, 15, 16, 17} <= set(result[:16])
     assert (18 in result[:16]) == (change == "none")
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_vector_coverage_preserves_existing_exchanges_and_middle_change(monkeypatch, paired):
+    from unittest.mock import Mock
+
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    def hit(pos, quote, role="user"):
+        return dict(position=pos, session_id="s", sequence=0), dict(role=role, quote=quote)
+
+    hits = [hit(i + 20, f"夜子核对码头第{i}页摘要。") for i in range(20 if paired else 17)]
+    if paired:
+        for i, reply in [(8, "夜子听清了。"), (10, "夜子没听清。")]:
+            hits[i] = hit(i, "渡船开航时间是六点。")
+            hits[i + 1] = hit(i, reply, "assistant")
+        hits[19] = hit(38, "夜子当面通知我改在七点。", "assistant")
+        leaders = list(range(12, 20))
+        expected = [8, 9, 18, 19]
+    else:
+        for pos, i in enumerate([13, 15, 16]):
+            hits[i] = hit(pos, f"渡船开航时间是{'六八七'[pos]}点。")
+        hits[8] = hit(10, "钟楼大钟敲了几点？")
+        leaders = [9, 10, 11, 12, 13, 14, 16, 15]
+        expected = [13, 15, 16]
+
+    order = list(dict.fromkeys([*leaders, *range(len(hits))]))
+    vectors = np.array([[1, 0], *[[0.7 - 0.01 * order.index(i), 0.5] for i in range(len(hits))]])
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", lambda: Mock(embed_texts=lambda _: vectors))
+    sources = []
+    result = _shortlist("夜子，渡船几点开？", hits, True, roleplay=True, sources=sources)
+    assert len(result) == 16
+    for i in expected:
+        loc, item = hits[i]
+        assert (loc["position"], item["role"], item["quote"]) in sources
 
 
 def test_mixed_shortlist_leaves_room_for_distinct_vector_matches(monkeypatch):
