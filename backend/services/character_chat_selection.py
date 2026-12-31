@@ -784,10 +784,10 @@ def _ordered_spans(fields, spans, character, longer=()):
 
 
 def _question_fragments(records, question, scope):
-    """Keep labels separate from evidence. Each reader validates the numbered gaps."""
+    """Return question labels and the ordinals independently located in a compound question."""
     labels = [(i, r) for i, r in enumerate(records) if isinstance(r, list) and len(r) == 3 and r[0] == "不明"]
     if not labels:
-        return {}
+        return {}, set()
     outside, _ = masked_quotes(question)
     # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
     outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
@@ -823,10 +823,11 @@ def _question_fragments(records, question, scope):
         del records[first:]
         for position in sorted(located):
             records.insert(position - 1, ["不明", position])
-    return fragments
+    return fragments, located if len(parts) > 1 else set()
 
 
-def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None):
+def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None,
+              located_gaps=frozenset()):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -868,7 +869,8 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
     # Equal text alone cannot distinguish two turns from two excerpts of one utterance.
-    if sources and len(records) == len(by_source) == 2 and selected[0]["quote"] == selected[1]["quote"]:
+    if (sources and not unnumbered and gaps == located_gaps and len(selected) == len(by_source) == 2
+            and selected[0]["quote"] == selected[1]["quote"]):
         earlier, later = (sources[i - 1] for i in sorted(by_source))
         if earlier[0] < later[0] and earlier[1:] == later[1:]:
             selected[0]["记录顺序"] = "较早一轮"
@@ -973,10 +975,10 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         if items == ["续写"] and not parts:
             return []
         scope, *records = items or ["不明"]
-        fragments = _question_fragments(records, question, scope)
+        fragments, located = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
-                                 sources=None if parts else sources, character=character, names=names)
+                                 sources=None if parts else sources, character=character, names=names, located_gaps=located)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character, names=names)

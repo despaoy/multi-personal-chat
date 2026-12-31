@@ -305,6 +305,29 @@ async def test_repeated_timeline_excerpts_only_mark_proven_distinct_turns(case):
         assert all("记录顺序" not in item for item in evidence)
 
 
+@pytest.mark.parametrize("gap,marked", [
+    (["不明", 2, "最终排班能确定吗"], True),
+    (["不明", 2], False),
+    (["不明"], False),
+    (["不明", 2, "两次看到谁"], False),
+])
+def test_repeated_turns_do_not_settle_an_unknown_outcome(gap, marked):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    line = "夜子看见值班册上写着小满。"
+    sources = [(pos, "user", line) for pos in (2, 39)]
+    decision = ["沿革", [2, "小满"], [1, "小满"], gap]
+    evidence = _selected(decision, [dict(quote=line)] * 2, "夜子", sources=sources,
+                         question="两次看到谁？最终排班能确定吗？")
+    assert [e.get("记录顺序") for e in evidence] == (["较早一轮", "较晚一轮"] if marked else [None, None])
+    boundary = CreativeTask.answer_boundary(evidence)
+    assert "不拿旧值代答现状" in boundary and "问现在就说最近一次记的值" not in boundary
+    if marked:
+        assert evidence[0]["未知问句"] == {2: "最终排班能确定吗"}
+        assert "未知的第2项" in boundary and "不推断期间经过或事件次数" in boundary
+
+
 def test_numbered_orders_cannot_crowd_out_an_update_before_embedding():
     from services.character_chat_recall import story_candidates
 
