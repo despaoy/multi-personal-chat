@@ -1113,13 +1113,16 @@ def _question_fragments(records, question, scope):
         end = start + len(label)
         slot = next((i for i, part in enumerate(parts, 1)
                      if part.start() <= start and end <= part.end() and re.search(r"\w", outside[start:end])), None)
-        # A timeline can use one excerpt for several questions. A comma can
-        # corroborate a label, but cannot establish the order of repeated events.
-        parallel = (scope == "沿革" and len(parts) > 1 and slot and slot < position
-                    and _parallel_question_slot(parts, slot, start) == position)
+        # A comma can corroborate an in-place label, never reorder the answers.
+        # Timeline records count excerpts, so their indices need not match questions.
+        ordinal = slot
+        if slot and len(parts) > 1 and (scope == "沿革" or story_question_text(outside[start:end], perspective=True)):
+            ordinal = _parallel_question_slot(parts, slot, start)
+        parallel = (slot and slot < position == ordinal and
+                    (scope == "沿革" or scope in ("含来源", "仅结果") and index + 1 == position))
         if slot and len(parts) == len(records) and slot != position and not parallel:
             raise ValueError("Unknown answer labelled with a different question")
-        if slot == position:
+        if slot == position and (scope == "沿革" or ordinal == slot):
             located.add(position)
         # Timeline entries count excerpts, not questions. Retain the gap but
         # don't attach wording that points to a different question.

@@ -792,6 +792,26 @@ def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_parallel_unknown_before_a_shared_followup_keeps_its_question_number(scope):
+    from services.character_chat_selection import _selected
+
+    def review(prefix, label, position=2):
+        return _selected([scope, ["目睹", "成立", 1, "星桥"], ["不明", position, label]],
+                         [{"quote": "夜子看见了集合地点是星桥。"}], "夜子",
+                         question=f"{prefix}，{label}？你分别是听谁说的？")
+
+    prefix = "夜子，剧团今晚在哪儿集合"
+    label = "道具又换成了什么"
+    answer, = review(prefix, label)
+    assert answer["quote"] == "星桥" and answer["未知问句"] == {2: label}
+    with pytest.raises(ValueError):
+        review(prefix, label, 1)
+    for first, second in [("夜子", label), ("夜子，今晚在星桥集合", label), (prefix, "道具换了")]:
+        with pytest.raises(ValueError, match="different question"):
+            review(first, second)
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_unknown_question_uses_the_original_span_before_stripping_punctuation(scope):
     from services.character_chat_selection import _selected
 
