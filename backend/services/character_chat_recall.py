@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from difflib import SequenceMatcher
 from itertools import islice, pairwise
 from math import fsum, log
 from statistics import median
@@ -960,6 +961,25 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             keys = [*leading, *tail]
         hits.extend(extra[key] for key in keys)
     return hits[:limit]
+
+
+def split_word_match(question, line, indexed, primary, folded):
+    """Rescue a unique bigram hit missed by segmentation, never a rejected word hit."""
+    terms = recall_terms(question, None)
+    if (any(word in line.casefold() for word in terms) or _story_event_filter(question, terms)
+            or _different_subject_statement(line, question)):
+        return False
+    blocks = SequenceMatcher(None, question, line, autojunk=False).get_matching_blocks()
+    if sum(n >= 2 and question[i:i + n].isalnum() for i, _, n in blocks) < 2:
+        return False
+    # An overlapping phrase in visible dialogue can already supply a newer answer.
+    cues = terms | grams(question)
+    for turn, _, compacted, index in indexed:
+        if index >= (folded if compacted else primary):
+            text = (turn["message"] + "\n" + turn["reply"]).casefold()
+            if any(cue in text for cue in cues):
+                return False
+    return True
 
 
 def paired_evidence(candidates, quotes):

@@ -639,6 +639,21 @@ def test_story_quote_recovery_respects_unrelated_recall_boundaries(long_story, g
     assert (earlier in plan.messages[-1]["content"]) == (gate == "sensitive")
 
 
+def test_split_word_recovery_defers_to_a_visible_update(long_story):
+    session, turns = long_story
+    original = "我舅舅在家附近的社区合唱团里唱男低音。"
+    turns[0]["message"] = original
+
+    def evidence():
+        request = prepare_request(session, turns, "你舅在街坊的合唱队里属于哪个声部？", complete_path=True)
+        plan = build_generation_request(replace(request, context_window_tokens=4800, max_tokens=512))
+        return plan.messages[-1]["content"]
+
+    assert original in evidence()
+    turns[-1]["message"] = "我舅舅在社区合唱团里改唱高音了。"
+    assert original not in evidence()
+
+
 def test_repeated_description_does_not_crowd_out_an_earlier_transfer():
     from services.character_chat_recall import story_candidates
 

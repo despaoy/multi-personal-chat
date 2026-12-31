@@ -49,6 +49,7 @@ from services.character_chat_recall import (
     paired_evidence,
     parallel_terms,
     requests_original_words,
+    split_word_match,
     story_candidates,
     story_question_text,
     trimmed_dialogue_quotes,
@@ -704,6 +705,10 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             quotes = trimmed_dialogue_quotes(message, eligible, available, primary, folded, dates=dates, creative=prose)
             if choose_story and (primary or folded) and len(quotes) < 2:
                 direct = [hit for hit in candidates(primary, folded) if not hit[0].get("semantic_only")]
+                if not (quotes or roleplay or story_vectors) and len(direct) == 1:
+                    item = direct[0][1]
+                    if split_word_match(message, item["quote"], eligible, primary, folded):
+                        return [item]
                 return paired_evidence(direct, quotes)
             return quotes
 
