@@ -2252,13 +2252,26 @@ def test_private_correction_cannot_be_sent_as_report_attribution(sender, channel
         _selected(["含来源", report], [dict(quote=text)], "夜子")
 
 
-def test_public_dispatch_can_repeat_a_private_sender_and_channel():
+@pytest.mark.parametrize("text", [
+    "夜子不知道青竹已到；青竹电话告诉夜子渡船八点离港。",
+    "夜子不知道青竹的电话；青竹电话告诉夜子渡船八点离港。",
+    "青竹电话通知船长渡船九点开，没通知夜子，随后青竹电话通知夜子渡船八点开。",
+])
+def test_public_dispatch_can_repeat_a_private_sender_and_channel(text):
     from services.character_chat_selection import _selected
 
-    text = "青竹电话通知船长渡船九点开，没通知夜子，随后青竹电话通知夜子渡船八点开。"
     report = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
     item, = _selected(["含来源", report], [dict(quote=text)], "夜子")
     assert (item["quote"], item["传话人"], item["传递方式"]) == ("八点", "青竹", "电话")
+
+
+def test_an_unrelated_mention_does_not_confirm_a_private_messenger():
+    from services.character_chat_selection import _selected
+
+    text = "夜子不知道青竹已到；白鹭电话告诉夜子渡船八点离港；青竹在画室。"
+    report = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["含来源", report], [dict(quote=text)], "夜子")
 
 
 @pytest.mark.asyncio

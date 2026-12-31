@@ -332,16 +332,20 @@ def _addresses_actor(match, character, longer):
             and not recipient.startswith(tuple(longer)))
 
 
-def _direct_delivery(text, relay, character, longer, *, context):
-    """Only a direct dispatch can override an earlier explicit denial of receipt."""
-    clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
-    notice = clauses[0] if len(clauses) == 1 else ""
-    _check_disclosure(context, notice or text, character, text.find(notice), longer=longer)
+def _addressed_delivery(notice, relay, character, longer):
     sender = re.escape(relay["传话人"])
     channel = re.escape(relay.get("传递方式", ""))
     route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
     direct = re.match(rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_ADDRESS}", notice.strip())
     return bool(direct and _addresses_actor(direct, character, longer))
+
+
+def _direct_delivery(text, relay, character, longer, *, context):
+    """Only a direct dispatch can override an earlier explicit denial of receipt."""
+    clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
+    notice = clauses[0] if len(clauses) == 1 else ""
+    _check_disclosure(context, notice or text, character, text.find(notice), longer=longer)
+    return _addressed_delivery(notice, relay, character, longer)
 
 
 def _disclosure_context(candidates, original, source, character, *spans):
@@ -832,10 +836,20 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     # Attribution is also passed to the writer. Check only fields that survived projection.
     for key in verified:
         delivery = key[3]
+        longer = names.get(delivery, ())
+        # An earlier private mention of the messenger is not the dispatch.
+        # Bind both fields to the direct address containing the verified fact.
+        if key[0] == delivery and "传话人" in selected[key]:
+            text = candidates[delivery - 1]["quote"]
+            prefix = re.split(r"[，,。；;！？!?\n]", text[:key[1]])[-1]
+            if _addressed_delivery(prefix, relays[key], character, longer):
+                context = _disclosure_context(candidates, original, delivery, character, *relays[key].values())
+                _check_disclosure(context, prefix, character, key[1] - len(prefix), longer=longer)
+                continue
         for field in ("传话人", "传递方式"):
             if word := selected[key].get(field):
                 _check_disclosure(_disclosure_context(candidates, original, delivery, character, word), word, character,
-                                  longer=names.get(delivery, ()))
+                                  longer=longer)
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
