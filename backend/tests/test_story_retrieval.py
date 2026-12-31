@@ -2004,11 +2004,26 @@ async def test_roleplay_traces_a_short_topic_only_across_contiguous_turns(story_
     assert ("四十六元" in str(result.plan.messages)) == (not gap)
 
 
-def test_mixed_review_keeps_decimal_values_and_sentence_boundaries():
+@pytest.mark.parametrize("dialogue", [False, True])
+def test_review_keeps_decimal_values_and_sentence_boundaries(dialogue):
     from services.character_chat_recall import quote_lines
 
     text = "上次重21.5千克。今天重22.3千克.差0.8千克！"
-    assert list(quote_lines(text, dialogue=True)) == ["上次重21.5千克。", "今天重22.3千克.", "差0.8千克！"]
+    assert list(quote_lines(text, dialogue=dialogue)) == ["上次重21.5千克。", "今天重22.3千克.", "差0.8千克！"]
+
+
+def test_decimal_survives_candidate_search_and_direct_history_recovery():
+    from services.character_chat_recall import story_candidates, trimmed_dialogue_quotes
+
+    question = "红布是多少？"
+    line = "红布用量是3.75米。"
+    turn = dict(id="a", session_id="s", position=0, message=line + "稍后打包。", reply="好。")
+    rows = [(turn, True, False, 0)]
+    hit, = story_candidates(question, rows, 1, 0, {}, limit=16)
+    assert hit[1]["quote"] == line
+    for creative in (False, True):
+        quote, = trimmed_dialogue_quotes(question, rows, {None: []}, 1, 0, creative=creative)
+        assert quote["quote"] == line
 
 
 def test_adjacent_attributed_speeches_can_be_verified_for_different_listeners():

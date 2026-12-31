@@ -46,8 +46,8 @@ def quote_spans(original, *, dialogue=False):
         masked, quotes = masked_quotes(original)
     except ValueError:
         return
-    if dialogue:
-        # Keep decimal measurements in one excerpt without shifting original offsets.
+    # Decimal points never end a sentence, including in unreviewed history.
+    if "." in masked:
         masked = re.sub(r"(?<=\d)\.(?=\d)", "·", masked)
     # Keep each introduction with its speech. Two speeches can have different
     # listeners even if both fit in a single excerpt.
