@@ -44,8 +44,18 @@ _HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八
 # A compound verb can end immediately before a count, e.g. 背负一只行囊.
 _NEGATIVE_PREFIX = re.compile(rf"(?:零下|(?<![背身肩担辜])负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
 _ITEM_UNITS = "台只枚把架套箱辆瓶盏双袋页幅"
-_VALUE_UNIT = re.compile(rf"{_MEASURE}|[{_ITEM_UNITS}件张根份本位人个次年月日号点时分秒]")
+_COUNT_UNIT = rf"{_MEASURE}|[{_ITEM_UNITS}件张根份本位人个次]"
+_VALUE_UNIT = re.compile(rf"{_COUNT_UNIT}|[年月日号点时分秒]")
+_ASKED_UNIT = re.compile(rf"(?:几|多少)\s*({_COUNT_UNIT})")
+_STATED_UNIT = re.compile(rf"(?!{_MEASURE})[\d{_HAN_DIGITS}]\s*({_COUNT_UNIT})")
 _RANGE_LEFT = re.compile(rf"(?:[a-zA-Zａ-ｚＡ-Ｚ℃℉%％]|[\d{_HAN_DIGITS}](?:{_VALUE_UNIT.pattern})?)\Z")
+
+
+def count_units(text, *, question=False):
+    """Match explicit measures across digit and Han spellings, excluding clock and calendar units."""
+    if question:
+        return set(_ASKED_UNIT.findall(masked_quotes(text)[0]))
+    return set(_STATED_UNIT.findall(text))
 
 
 def _number_cuts(text):

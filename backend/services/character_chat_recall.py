@@ -9,7 +9,7 @@ from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
-from character.story import direct_speaker, name_key, notice_headers, plot_line
+from character.story import contains_knowledge_denial, count_units, direct_speaker, name_key, notice_headers, plot_line
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines, quote_spans
 from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -1357,6 +1357,23 @@ def _linked_speech(hits, actor):
     return match
 
 
+def _count_candidate(question, hits, actor):
+    """Offer a unique actor-linked measurement for review, without inferring ownership."""
+    units = count_units(question, question=True)
+    if not actor or not units:
+        return None
+    match = None
+    for hit in hits:
+        loc, item = hit
+        text = item["quote"]
+        if actor not in text or not units.intersection(count_units(text)):
+            continue
+        if match or not loc.get("semantic_only") or contains_knowledge_denial(text, name_key(actor)):
+            return None
+        match = hit
+    return match
+
+
 def matched_exchange(question, hits, actor, relay_path=None):
     """Filter the existing shortlist for roleplay review without a vector ranker."""
     direct = [hit for hit in hits if not hit[0].get("semantic_only")]
@@ -1372,8 +1389,8 @@ def matched_exchange(question, hits, actor, relay_path=None):
     scoped = [(loc, item) for loc, item in hits if (loc["session_id"], item.get("阶段")) in scopes]
     parts = story_subquestions(question)
     supplements = [hit for part in parts for hit in _fragment_matches(part, scoped, actor)]
-    if parts and len(scopes) == 1 and len(hits) < STORY_READER_LIMIT and (speech := _linked_speech(scoped, actor)):
-        supplements.append(speech)
+    if parts and len(scopes) == 1 and len(hits) < STORY_READER_LIMIT:
+        supplements.extend((_linked_speech(scoped, actor), _count_candidate(question, scoped, actor)))
     return [hit for hit in hits if hit is relay or hit in supplements
             or hit[0].get("continuation") or hit[0]["position"] in anchors
             or any(term in hit[1]["quote"].casefold() for term in terms)]

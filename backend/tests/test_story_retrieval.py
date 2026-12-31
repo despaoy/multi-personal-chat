@@ -333,10 +333,9 @@ def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
 
     first = "小纪告诉谢棠昨晚守到天亮。"
     weight = "谢棠给幼鸟称重，四十二克。"
-    other = "他今天从工地出来。"
 
-    def review(question, line, allowed=True, **changes):
-        lines = [line, *(["风吹过树梢。"] * 8), first, other]
+    def review(question, line, allowed=True, extra=(), **changes):
+        lines = [line, *extra, *(["风吹过树梢。"] * 8), first, "他今天从工地出来。"]
         path = [(dict(session_id="s", position=i, message=t, reply="另一件私事。" if not i else "嗯。"),
                  i > 0 or allowed, False, i) for i, t in enumerate(lines)]
         path[0][0].update(changes)
@@ -352,6 +351,21 @@ def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
         assert weight not in review(question, weight, **change)
     unrelated = "他从后门来拿密函，暗号是青鸟。"
     assert unrelated not in review("昨晚守到天亮的是谁？他们后来怎么安排？", unrelated)
+
+    question = "昨晚守到天亮的是谁？幼鸟有多少克？"
+    for value in ("四十二", "４２", "42.5 "):
+        count = f"谢棠盯着电子秤，读数是{value}克。"
+        selected = review(question, count)
+        assert {first, count} <= set(selected)
+        assert "另一件私事。" not in selected
+    for change in (dict(session_id="parent"), dict(plot_stage="以前"), dict(input_kind="discussion"), dict(allowed=False)):
+        assert count not in review(question, count, **change)
+    for distractor in ("谢棠不知道实际是八克。", "谢棠买了八件外套。", "小纪看见秤上写着八克。",
+                       "谢棠看过秤，单位是千克。"):
+        assert distractor not in review(question, distractor)
+    assert count not in review("昨晚守到天亮的是谁？谁问过“多少克”？", count)
+    other = "谢棠买了八克茶叶。"
+    assert not {count, other}.intersection(review(question, count, extra=[other]))
 
 
 @pytest.mark.parametrize("actor", ["小画", "小云"])
