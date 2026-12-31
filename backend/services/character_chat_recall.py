@@ -9,7 +9,7 @@ from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
-from character.story import name_key, notice_headers, plot_line
+from character.story import direct_speaker, name_key, notice_headers, plot_line
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines, quote_spans
 from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -1337,6 +1337,26 @@ def _fragment_matches(part, hits, actor):
     return [hit for _, hit in candidates[:2]]
 
 
+def _linked_speech(hits, actor):
+    """Recover one direct statement linked to a neighboring lexical hit."""
+    mentions = [(loc, item) for loc, item in hits if actor in item["quote"]]
+    anchors = [(loc["position"], grams(item["quote"].replace(actor, " "))) for loc, item in mentions
+               if not loc.get("semantic_only") and not loc.get("continuation")]
+    match = None
+    for loc, item in mentions:
+        if not loc.get("semantic_only"):
+            continue
+        heading, body = report_heading(item["quote"])
+        if not direct_speaker(heading, actor):
+            continue
+        terms = grams(body.replace(actor, " "))
+        if any(abs(loc["position"] - pos) == 1 and terms & words for pos, words in anchors):
+            if match:
+                return None
+            match = (loc, item)
+    return match
+
+
 def matched_exchange(question, hits, actor, relay_path=None):
     """Filter the existing shortlist for roleplay review without a vector ranker."""
     direct = [hit for hit in hits if not hit[0].get("semantic_only")]
@@ -1350,7 +1370,10 @@ def matched_exchange(question, hits, actor, relay_path=None):
     relay = _fork_relay_candidate(hits, relay_path, actor) if relay_path is not None else None
     scopes = {(loc["session_id"], item.get("阶段")) for loc, item in direct if not loc.get("continuation")}
     scoped = [(loc, item) for loc, item in hits if (loc["session_id"], item.get("阶段")) in scopes]
-    supplements = [hit for part in story_subquestions(question) for hit in _fragment_matches(part, scoped, actor)]
+    parts = story_subquestions(question)
+    supplements = [hit for part in parts for hit in _fragment_matches(part, scoped, actor)]
+    if parts and len(scopes) == 1 and len(hits) < STORY_READER_LIMIT and (speech := _linked_speech(scoped, actor)):
+        supplements.append(speech)
     return [hit for hit in hits if hit is relay or hit in supplements
             or hit[0].get("continuation") or hit[0]["position"] in anchors
             or any(term in hit[1]["quote"].casefold() for term in terms)]

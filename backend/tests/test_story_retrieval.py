@@ -377,6 +377,31 @@ def test_fragment_ranking_excludes_actor_names_and_out_of_scope_matches(actor, b
     assert not any("东墙" in quote for quote in selected)
 
 
+def test_compound_questions_keep_an_addressed_report_with_its_correction():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    question = "灯一共几盏，是谁送到哪的？最初改到哪天，谁托谁告诉你的？后来你收到的最新安排呢？"
+    count = "林夏到仓库核对了三盏摄影灯。"
+    report = "制片人小何对林夏说：“昨天我把灯送去西棚了，是导演托我通知你开机改在周六。”"
+    update = "导演后来当面告诉林夏，开机推迟到下周一。"
+
+    def review(*lines):
+        path = [(dict(session_id="room", position=i, message=line, reply="嗯。"), True, False, i)
+                for i, line in enumerate(lines)]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="林夏")
+        return {item["quote"] for _, item in matched_exchange(question, hits, "林夏")}
+
+    assert {count, report, update} <= review(count, report, update)
+    assert report not in review(count, report, "夜幕降临。", update)
+    secret = "林夏不知道暗号是白鸽。"
+    assert secret not in review(secret, report, update)
+    diary = "小何对林夏说：“昨天我把日记还给你了。”"
+    assert diary not in review("林夏把暗号写在日记里。", diary, update)
+    elsewhere = report.replace("对林夏说", "对小云说")
+    assert elsewhere not in review(count, elsewhere, update)
+
+
 def test_lexical_review_uses_spare_space_for_related_neighbors_only():
     from services.character_chat_recall import matched_exchange, story_candidates
 
@@ -3324,6 +3349,26 @@ def test_relay_can_identify_the_speaker_without_inventing_a_channel():
     for ids, relay in [([1, 1], ["裁判", "当面"]), ([1, 2], ["裁判"]), ([1, 1], ["领队"])]:
         with pytest.raises(ValueError):
             select(ids, *relay)
+
+
+def test_timeline_preserves_a_selected_address_but_never_rebuilds_a_hidden_name():
+    from services.character_chat_selection import _selected
+
+    speech = "昨天我把灯送去西棚了，是导演托我通知你开机改在周六"
+    report = f"制片人小何对林夏说：“{speech}。”"
+    update = "导演当面告诉林夏改到下周一。"
+    rows = [dict(role="user", quote=text) for text in (report, update)]
+
+    def select(span, **kwargs):
+        return _selected(["沿革", [1, span], [2, update]], rows, "林夏", **kwargs)[0]
+
+    assert select(report)["quote"] == report
+    anonymous = select(speech)
+    assert "身份关系不明" in anonymous["说话人"]
+    assert "小何" not in str(anonymous) and "role" not in anonymous
+    assert "说话人" not in select(speech, namesakes=[1])
+    rows[0]["quote"] = "制片人小何对林夏说：“导演说『我把灯送去西棚了』。”"
+    assert "说话人" not in select("导演说『我把灯送去西棚了』")
 
 
 def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():

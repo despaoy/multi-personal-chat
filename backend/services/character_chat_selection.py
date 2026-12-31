@@ -84,7 +84,7 @@ _REFERENCE_ONLY = """
 资料1只写“小安不知道门牌是十号。”返回 ["仅结果",["不明"],["不明"]]。"""
 
 _TIMELINE = """
-沿革格式：["沿革",来源条目,...]。只有 candidates 用 [原有id,已知原文]，不能按事件重新编号。按时间逐字摘本人获悉的原值、变更和其他答案的最短依据。问多次记录，即使相同也分别取证，保留重播或更正等限定。同句多摘不重叠。委托句只摘传达给本人的内容，不带私下委托过程。问到来源，同句通知用 [原有id,从传话人到事实的完整连续原文]，保留谁用什么方式告诉谁。分句送达另摘实际送达原话。
+沿革格式：["沿革",来源条目,...]。仅 candidates 用 [原有id,已知原文]，不重编号。按时间逐字摘本人获悉的原值、变更及其他答案的最短依据。同句多摘不重叠。问多次记录，即使相同也分别取证，保留重播、更正等限定。只摘实际传达的内容，排除私下委托。问谁做、谁托谁或来源时，直接引语须从完整说话人称谓连续摘到事实，不能只摘“我…”；保留谁用什么方式告诉谁。分句送达另摘送达原话。
 原值和调整足以算出答案就只摘依据。缺原值不能凭增减量或“照旧”猜。
 所有格式通用：同一问中能答的照常取证。只有部分不明时，最后追加一项 ["待核实","未知部分的问句原文",...]。每个片段逐字摘自 question，唯一可定位，最多24字，不写序号，不含已知部分。禁止摘录解释未知原因的秘密。
 例：1「场馆原定开放六个展厅」2「阿林发短信告诉小安，少开两个展厅」3「经理私下决定闭馆」。问依通知开放几个、谁告诉你、最终是否开放，返回 ["沿革",[1,"开放六个展厅"],[2,"阿林发短信告诉小安，少开两个展厅"],["待核实","最终是否开放"]]。"""
@@ -868,8 +868,16 @@ def _first_person_start(quotes, start, span):
     _, end, inner = quotes[0]
     words = inner.lstrip()
     # The excerpt may preserve the quote marks or start at the first word.
-    return (words.startswith("我") and start in (0, end - 1 - len(words))
-            and start + len(span) <= end and "我" in span)
+    if start not in (0, end - 1 - len(words)) or start + len(span) > end or "我" not in span:
+        return False
+    if words.startswith("我"):
+        return True
+    # A time or place may precede the speaker's pronoun. Ignore embedded speakers.
+    try:
+        _, nested = masked_quotes(words)
+    except ValueError:
+        return False
+    return not nested and not report_heading(words)[0]
 
 
 def _bind_speaker(item, source, offset, method, character):
@@ -1297,7 +1305,7 @@ def _question_fragments(records, question, scope):
 
 
 def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None,
-              located_gaps=frozenset(), original=None, withheld=()):
+              located_gaps=frozenset(), original=None, withheld=(), namesakes=()):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -1335,7 +1343,12 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         context = _disclosure_context(candidates, original, source, character, *by_source[source])
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
                                    context=context):
-            records_in_order.append((source, {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}))
+            item = {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}
+            if source not in namesakes and "我" in span:
+                offset = unique_excerpt_offset(candidate["quote"], span)
+                if offset >= 0:
+                    _bind_speaker(item, candidate["quote"], offset, None, character)
+            records_in_order.append((source, item))
     for source, (fields, item, spans) in backgrounds.items():
         recipients = _setting_recipients(fields, references, character)
         for span in _ordered_spans(fields, spans, character, recipients):
@@ -1455,7 +1468,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
                                  sources=sources, character=character, names=names,
-                                 located_gaps=located, original=original, withheld=withheld)
+                                 located_gaps=located, original=original, withheld=withheld, namesakes=namesakes)
             # An unpunctuated question may ask for several things. Preserve
             # uncertainty without presenting an unsupported ordinal as fact.
             if possible is not None and "未知项" in selected[0]:
