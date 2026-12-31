@@ -559,7 +559,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         return [{"知情范围": "不明", "事实状态": "未知"}]
     if not infer_scope and scope not in ("全部", "部分", "不知", "不明"):
         raise ValueError("Invalid knowledge scope")
-    if not 1 <= len(facts) - len(gaps) <= MAX_RECOVERED_QUOTES:
+    # Four answers can share three citations. Count only exact repeats once, but
+    # validate every record below so each answer keeps its own question position.
+    claims = [fact for i, fact in enumerate(facts, 1) if i not in gaps]
+    shared_citation = (infer_scope and len(claims) == MAX_RECOVERED_QUOTES + 1
+                       and any(fact in claims[:i] for i, fact in enumerate(claims)))
+    if not shared_citation and not 1 <= len(claims) <= MAX_RECOVERED_QUOTES:
         raise ValueError("Invalid knowledge scope")
 
     selected = {}

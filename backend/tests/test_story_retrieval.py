@@ -2263,6 +2263,28 @@ def test_delivery_order_is_independent_of_original_fact_and_question_order(delay
     assert result[0]["未知项"] == [2] and "十点" not in str(result)
 
 
+@pytest.mark.parametrize("scope", ["含来源", "仅结果"])
+def test_four_answers_can_share_three_verified_excerpts(scope):
+    from services.character_chat_selection import _selected
+
+    pool = [dict(quote="小满当面告诉夜子，去白沙岛的船改到南码头出发。"),
+            dict(quote="夜子看到船票上写着七点半开船，票价十二元。"),
+            dict(quote="青竹短信告诉夜子，登船要带身份证。")]
+    pier = ["转述", "成立", [1, 1], "南码头", "小满", "当面"]
+    time = ["目睹", "成立", 2, "七点半"]
+    document = ["转述", "成立", [3, 3], "身份证", "青竹", "短信"]
+
+    def select(third):
+        return _selected([scope, pier, time, third, document], pool, "夜子")
+
+    result = select(pier.copy())
+    assert [(r["quote"], r["提问顺序"]) for r in result] == [("南码头", [1, 3]), ("七点半", 2), ("身份证", 4)]
+    for extra in (["目睹", "成立", 2, "十二元"], ["目睹", "不明", 2, "十二元"],
+                  [*pier[:3], "南码头出发", *pier[4:]], [*pier[:-1], "电话"]):
+        with pytest.raises(ValueError):
+            select(extra)
+
+
 def test_shared_opening_answer_requires_a_unique_excerpt():
     from services.character_chat_selection import _selected
 
