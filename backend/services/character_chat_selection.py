@@ -7,7 +7,7 @@ from collections import Counter
 from itertools import pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
-from character.story import find_excerpt, unique_excerpt_offset
+from character.story import find_excerpt, name_key, unique_excerpt_offset
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -318,11 +318,15 @@ def _field_offset(fields, span, start=0, *, character="", longer=()):
     return -1
 
 
-def _address(character, longer):
-    actor = re.escape(character)
-    if longer:
-        actor = rf"(?!(?i:{'|'.join(map(re.escape, sorted(longer)))})){actor}"
-    return rf"(?:(?:通知|告诉|告知|转告)了?\s*{actor}|(?:跟|对|向)\s*{actor}说)"
+_ADDRESS = r"(?:(?:通知|告诉|告知|转告)了?|(?P<speech>跟|对|向))\s*"
+
+
+def _addresses_actor(match, character, longer):
+    """Use the card identity comparison without shifting offsets in the evidence."""
+    recipient = name_key(match.string[match.end():])
+    actor = name_key(character)
+    return (bool(actor) and recipient.startswith(actor + ("说" if match["speech"] else ""))
+            and not recipient.startswith(tuple(longer)))
 
 
 def _direct_delivery(text, relay, character, longer, *, context):
@@ -333,8 +337,8 @@ def _direct_delivery(text, relay, character, longer, *, context):
     sender = re.escape(relay["传话人"])
     channel = re.escape(relay.get("传递方式", ""))
     route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
-    direct = rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_address(character, longer)}"
-    return bool(re.match(direct, notice.strip()))
+    direct = re.match(rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_ADDRESS}", notice.strip())
+    return bool(direct and _addresses_actor(direct, character, longer))
 
 
 def _disclosure_context(candidates, original, source, character, *spans):
@@ -372,7 +376,7 @@ def _disclosure_context(candidates, original, source, character, *spans):
 
 def _check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
-    if not character or character not in text:
+    if not character or name_key(character) not in name_key(text):
         return
     # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
     anchored = offset is not None
@@ -380,9 +384,11 @@ def _check_disclosure(text, span, character, offset=None, *, longer=()):
         offset = find_excerpt(text, span)
         if offset < 0:
             raise ValueError("Invalid relay excerpt")
-    actor = re.escape(character)
-    withheld = rf"(?:没(?:有)?人?|未){_address(character, longer)}"
+    actor = re.escape(name_key(character))
+    withheld = rf"(?:没(?:有)?人?|未){_ADDRESS}"
     for denial in re.finditer(withheld, text):
+        if not _addresses_actor(denial, character, longer):
+            continue
         # Keep independent clauses separate. A trailing “尚未公布，也没通知…” refers
         # to the preceding fact even when the excerpt omits the qualification.
         prefix = text[:denial.start()]
@@ -392,7 +398,7 @@ def _check_disclosure(text, span, character, offset=None, *, longer=()):
         end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
         if offset >= end or offset + len(span) <= start:
             continue
-        if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", fact):
+        if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", name_key(fact)):
             continue
         if anchored or (offset := find_excerpt(text, span, end)) < 0:
             raise ValueError("Evidence explicitly withheld from character")

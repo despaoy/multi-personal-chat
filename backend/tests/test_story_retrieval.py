@@ -2298,7 +2298,8 @@ def test_withheld_excerpt_checks_actor_and_later_recipient():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("delivery", [False, True])
-async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, delivery):
+@pytest.mark.parametrize("recipient", ["夜子晴", "夜子\u200b晴", "夜子\ufeff晴"])
+async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, delivery, recipient):
     from services.character_chat_selection import StorySelectionError
 
     repo, session = story_session
@@ -2308,7 +2309,7 @@ async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, deli
     if delivery:
         repo.commit_turn(session, "secret", "裁判把对手改成林澈，没通知夜子。", "嗯。", "test")
     session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
-    line = "青竹打电话通知夜子晴新对手。" if delivery else "夜子看到对手是林澈，没通知夜子晴。"
+    line = f"青竹打电话通知{recipient}新对手。" if delivery else f"夜子看到对手是林澈，没通知{recipient}。"
     repo.commit_turn(session, "notice", line, "嗯。", "test")
     repo.update_creative("1", sid, repo.current_revision("1", sid), config)
     session, turns = repo.snapshot("1", sid, include_active_states=False)
@@ -2322,7 +2323,9 @@ async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, deli
         if stream:
             assert "林澈" in str(messages)
             return "林澈。"
-        assert "同名卡" not in json.loads(messages[-1]["content"])
+        body = json.loads(messages[-1]["content"])
+        assert "同名卡" not in body
+        assert body["candidates"][-1]["quote"] == line
         if delivery:
             return '["含来源",["转述","成立",[1,2],"林澈","青竹","电话"]]'
         return '["沿革",[1,"林澈"]]'
