@@ -167,6 +167,37 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
 
+@pytest.mark.parametrize("change", ["none", "folded", "excluded", "missing", "source", "repeat", "scene", "single", "weak"])
+def test_complete_exchanges_need_independent_support_but_not_mutual_similarity(monkeypatch, change):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "原价多少？实际付了多少？" if change != "single" else "实际付了多少？"
+    lines = ["小安挑的围巾标价一百六十元。", "收银员给小安按八五折结了账。"]
+    if change == "repeat":
+        lines[1] = lines[0].rstrip("。") + "呢。"
+    history, hits = [], []
+    for i, text in enumerate(lines):
+        turn = dict(session_id=str(i), position=i, message=text, reply="嗯。")
+        history.append((turn, i != 0 or change != "excluded", i == 0 and change == "folded", i))
+        loc = dict(session_id=str(i), position=i, sequence=0, semantic_only=True)
+        hits.append((loc, dict(role="user", quote=text)))
+    if change == "missing":
+        hits.pop()
+    if change == "source":
+        hits[0][0]["session_id"] = "other"
+
+    class Vectors:
+        def embed_texts(self, texts):
+            return np.array([[1, 0, 0], [0.35, 0.94, 0], [0 if change == "weak" else 0.3, 0, 0.95]][:len(texts)])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    result = _shortlist(question, hits, True, roleplay=True, actor="小安", history=history, mixed_scene=change == "scene")
+    assert [item["quote"] for item in result] == (lines if change == "none" else [])
+
+
 @pytest.mark.parametrize("change", ["none", "topic", "actor", "role", "gap", "single", "weak"])
 def test_small_semantic_pool_checks_both_related_turns_without_reviving_turn_mates(monkeypatch, change):
     import numpy as np

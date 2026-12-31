@@ -205,7 +205,31 @@ def _include_linked_notice(hits, indices, actor):
             return
 
 
-def _paired_matches(question, actor, hits, query, documents, scores):
+def _statement(text):
+    from jieba.posseg import cut
+
+    # Preserve internal signs, decimals, negation and changes of tense.
+    tokens = list(cut(text.rstrip(REPORT_ENDINGS), HMM=False))
+    while tokens and tokens[-1].flag == "y":
+        tokens.pop()
+    return "".join(token.word for token in tokens)
+
+
+def _complete_exchange(actor, hits, history):
+    """One distinct actor-linked excerpt per authorized, unfolded turn."""
+    if len(hits) != len(history):
+        return False
+    turns = {(turn["session_id"], turn["position"]) for turn, allowed, folded, _ in history if allowed and not folded}
+    return (
+        len(turns) == len(history)
+        and {(loc["session_id"], loc["position"]) for loc, _ in hits} == turns
+        and all(actor in item["quote"] for _, item in hits)
+        and len({item["role"] for _, item in hits}) == 1
+        and len({_statement(item["quote"]) for _, item in hits}) == len(hits)
+    )
+
+
+def _paired_matches(question, actor, hits, query, documents, scores, history=()):
     """Use an adjacent utterance to contextualize an otherwise weak compound question."""
     from jieba.posseg import cut
 
@@ -214,27 +238,26 @@ def _paired_matches(question, actor, hits, query, documents, scores):
     parts = story_subquestions(question)
     if not parts:
         return
+    # If the whole exchange independently matches, let the reader resolve
+    # implicit references without requiring the two answers to resemble each other.
+    supported = {i for i, score in enumerate(scores) if score >= 0.15}
+    if len(supported) == len(hits) and _complete_exchange(actor, hits, history):
+        yield from range(len(hits))
+        return
     words = cut(" ".join(parts).replace(actor, " "), HMM=False)
     topic = {c for word, tag in words if tag.startswith(("n", "v", "m")) for c in word} - set("是在有")
-
-    def statement(text):
-        # Preserve internal signs, decimals, negation and changes of tense.
-        tokens = list(cut(text.rstrip(REPORT_ENDINGS), HMM=False))
-        while tokens and tokens[-1].flag == "y":
-            tokens.pop()
-        return "".join(token.word for token in tokens)
 
     for i, j in combinations(range(len(hits)), 2):
         left, a = hits[i]
         right, b = hits[j]
         # Each line needs independent query support before its neighbor can boost it.
-        if min(scores[i], scores[j]) < 0.15 or abs(left["position"] - right["position"]) != 1:
+        if i not in supported or j not in supported or abs(left["position"] - right["position"]) != 1:
             continue
         if a["role"] != b["role"] or actor not in a["quote"] or actor not in b["quote"]:
             continue
         if topic.isdisjoint((a["quote"] + b["quote"]).replace(actor, " ")):
             continue
-        if statement(a["quote"]) == statement(b["quote"]):
+        if _statement(a["quote"]) == _statement(b["quote"]):
             continue
         # Do not revive an old value alone if the possible update fails the same check.
         weak = [(k, peer) for k, peer in ((i, j), (j, i)) if scores[k] < 0.45]
@@ -242,7 +265,8 @@ def _paired_matches(question, actor, hits, query, documents, scores):
             yield from (k for k, _ in weak)
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, history=(), actor=None):
+def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, history=(), actor=None,
+               mixed_scene=False):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -275,7 +299,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             elif small:
                 leaders = {i for i in order if scores[i] >= 0.45}
                 if roleplay and actor and not scenes and len(hits) > 1:
-                    paired.update(_paired_matches(question, actor, hits, query, documents, scores))
+                    paired.update(_paired_matches(question, actor, hits, query, documents, scores,
+                                                  history=() if mixed_scene else history))
                     leaders.update(paired)
             else:
                 leaders = {order[0]}
@@ -387,7 +412,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         try:
             candidates = await asyncio.to_thread(
                 _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes, sources=sources,
-                history=history, actor=character,
+                history=history, actor=character, mixed_scene=mixed_scene,
             )
             if identity_for and sources:
                 historical, namesakes = await asyncio.to_thread(identity_for, sources)
