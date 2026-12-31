@@ -110,7 +110,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         # An explicit conversation date distinguishes even identical embeddings.
         dated = ()
         if roleplay and not scenes:
-            dated = tuple(requested_day_leaders((i, hits[i][0]) for i in order if scores[i] > 0))
+            dated = tuple(requested_day_leaders((i, hits[i]) for i in order if scores[i] > 0))
         small = len(order) <= MAX_RECOVERED_QUOTES
         if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
             if roleplay and (direct or not small):

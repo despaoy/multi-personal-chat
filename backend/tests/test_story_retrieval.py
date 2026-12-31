@@ -2374,6 +2374,22 @@ def test_semantic_leader_can_be_the_envelope_instead_of_its_contents(monkeypatch
     assert [item["quote"] for item in _shortlist(question, hits, True)] == lines[:1]
 
 
+def test_same_day_gifts_share_reserved_slots_without_crowding_out_another_day():
+    from datetime import datetime, timezone
+
+    from services.character_chat_recall import story_candidates
+
+    gifts = ["夜子收到一枚银哨。", "夜子收到一朵蓝花。", "夜子收到一条围巾。"]
+    lines = [*gifts, gifts[-1], *(f"夜子收到第{i}件礼物。" for i in range(80))]
+    rows = [(dict(id=str(i), session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    dates = {str(i): f"2025-01-{1 if i == 0 else 2 if i < 4 else 3:02}" for i in range(len(lines))}
+    question = "按聊天记录，前天和昨天夜子收到的礼物分别是什么？"
+    hits = story_candidates(question, rows, len(rows), 0, dates, limit=16, semantic=True, perspective=True,
+                            record_clock=datetime(2025, 1, 3, tzinfo=timezone.utc))
+    assert {item["quote"] for _, item in hits[:3]} == set(gifts)
+
+
 def test_marked_paraphrase_keeps_requested_day_between_repeated_endpoints(monkeypatch):
     import numpy as np
 

@@ -428,15 +428,20 @@ def _requested_day(day, requested):
 
 
 def requested_day_leaders(ranked):
-    """Reserve one clue per requested date, in the caller's ranking order."""
-    seen = set()
-    for key, location in ranked:
+    """Cover requested days first, then use spare slots for distinct same-day facts."""
+    days = {}
+    clues = {}
+    for key, row in ranked:
+        location, item = row[:2]
         day = location.get("requested_day")
-        if day and day not in seen:
-            yield key
-            seen.add(day)
-            if len(seen) == MAX_RECOVERED_QUOTES:
-                break
+        if not day:
+            continue
+        days.setdefault(day, key)
+        if len(days) == MAX_RECOVERED_QUOTES:
+            break
+        if len(clues) < MAX_RECOVERED_QUOTES:
+            clues.setdefault((day, item["role"], item["quote"]), key)
+    return list(dict.fromkeys([*days.values(), *clues.values()]))[:MAX_RECOVERED_QUOTES]
 
 
 def _between_matches(hits, omitted, dates, query):
@@ -781,7 +786,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             ranked = list(dict.fromkeys([*ranked[:prefix], *disclosures, *related, *ranked]))
 
     if record_clock and requested and len(ranked) > fact_budget:
-        leaders = requested_day_leaders((i, rows[i][0]) for i in ranked)
+        leaders = requested_day_leaders((i, rows[i]) for i in ranked)
         ranked = list(dict.fromkeys([*leaders, *ranked]))
 
     # Diverse passages get first choice under pressure. Preserve repeated events when they fit.
@@ -970,7 +975,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if hinted:
             marked = [key for key in hinted if key not in direct]
             if requested:
-                leaders = requested_day_leaders((key, extra[key][0]) for key in marked)
+                leaders = requested_day_leaders((key, extra[key]) for key in marked)
                 marked = list(dict.fromkeys([*leaders, *marked]))
             reserve = min(len(marked), MAX_RECOVERED_QUOTES, limit - STORY_READER_LIMIT)
             hits = hits[:limit - reserve]
