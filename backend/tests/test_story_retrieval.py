@@ -649,6 +649,31 @@ def test_crowded_reader_reclaims_one_repeated_slot_for_a_separate_question(monke
     assert {*lines[:8], lines[10], lines[15]} <= quotes
 
 
+@pytest.mark.parametrize("direct", [15, 16, 17])
+def test_subquestion_winner_already_in_window_leaves_room_for_another(monkeypatch, direct):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "饮用水备了多少升？几点验收？"
+    water, time = "矿泉水是七升。", "主任说下午三时。"
+    notes = [f"验收档案第{i}页。" for i in range(direct)]
+    hits = [(dict(position=i, sequence=0, semantic_only=i >= direct), dict(role="user", quote=line))
+            for i, line in enumerate([*notes, water, time])]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            vectors = {question: [1, 0, 0], water: [0.95, 1, 0], time: [0, 0, 0.8],
+                       "饮用水备了多少升": [0, 1, 0], "几点验收": [0, 0, 1]}
+            return np.array([vectors.get(t, [0.9, 0, 0]) for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    selected = _shortlist(question, hits, True, roleplay=True)
+    assert len(selected) == 16
+    assert {water, time, *notes[:8]} <= {item["quote"] for item in selected}
+
+
 def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monkeypatch):
     import numpy as np
 

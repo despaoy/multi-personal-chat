@@ -64,7 +64,7 @@ def cover_distinct_hits(question, hits, indices, direct, protected, pairs, extra
                 if not limit <= i < direct or scope(window[slot]) == scope(i)]
 
     covered = set(groups)
-    for i in range(limit // 2, direct if shared else limit):
+    for i in range(limit // 2, direct if shared else min(direct, limit)):
         key = signature(i)
         if not key[1] or key in covered:
             continue

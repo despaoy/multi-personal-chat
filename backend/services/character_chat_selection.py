@@ -215,7 +215,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         # Reuse vectors only. Identical wording can have different dates, speakers and receipts.
         quotes = [item["quote"] for _, item in hits]
         unique = list(dict.fromkeys(quotes))
-        parts = story_subquestions(question) if roleplay and not scenes and limit < direct < len(hits) else []
+        crowded = len(hits) > limit and limit // 2 < direct < len(hits)
+        parts = story_subquestions(question) if roleplay and not scenes and crowded else []
         query, *documents = get_default_embedding_provider().embed_texts([question, *unique, *parts])
         subqueries = documents[len(unique):]
         documents = documents[:len(unique)]
@@ -258,12 +259,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 indices = list(dict.fromkeys([*ranked, *indices]))
         if roleplay and len(hits) > limit:
             indices, pairs = _paired_order(hits, indices, budget, scores, documents)
-            if not scenes and direct > limit:
-                # A separate question may share no terms with its answer.
-                matches = ((i, documents[i] @ v) for i in range(direct, len(hits)) for v in subqueries)
-                extra, score = max(matches, key=lambda match: match[1], default=(None, 0))
+            if not scenes and (direct > limit or (parts and len(indices) >= limit)):
+                # An already selected winner for one question must not mask another's.
+                extra, best = None, 0.45
+                for vector in subqueries:
+                    scores_by_hit = {i: documents[i] @ vector for i in range(direct, len(hits))}
+                    winner = max(scores_by_hit, key=scores_by_hit.get)
+                    if winner not in indices[:limit] and scores_by_hit[winner] >= best:
+                        extra, best = winner, scores_by_hit[winner]
                 indices = cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]),
-                                              pairs, extra if score >= 0.45 else None)
+                                              pairs, extra)
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.
