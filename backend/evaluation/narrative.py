@@ -122,12 +122,14 @@ def score(rows):
         output = {"total": len(items)}
         for name, (field, eligible) in metrics.items():
             probes = [r for r in items if eligible(r)]
-            labelled = [r for r in probes if isinstance(r.get("labels", {}).get(field), bool)]
-            successes = sum(
-                bool(r["labels"][field])
-                and not (field in {"correct", "provenance_correct"} and r["labels"].get("abstained") is True)
-                for r in labelled
-            )
+            labelled = []
+            for probe in probes:
+                labels = probe.get("labels", {})
+                if field in {"correct", "provenance_correct"} and labels.get("abstained") is True:
+                    labelled.append(False)
+                elif isinstance(labels.get(field), bool):
+                    labelled.append(labels[field])
+            successes = sum(labelled)
             output[name] = {
                 "value": successes / len(labelled) if labelled else None,
                 "numerator": successes,

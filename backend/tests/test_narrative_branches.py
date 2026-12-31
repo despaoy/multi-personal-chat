@@ -264,6 +264,23 @@ def test_eval_strong_baseline_and_unknown_labels():
     assert result["abstention_rate"]["value"] == 1
 
 
+@pytest.mark.parametrize("scope,accuracy", [("canonical", "canonical_accuracy"), ("branch", "branch_consistency_rate")])
+def test_reviewed_refusal_counts_as_failure_even_without_correctness_labels(scope, accuracy):
+    from evaluation.narrative import score
+
+    labels = [
+        dict(correct=True, provenance_correct=True, abstained=False),
+        dict(correct=None, abstained=True),
+        dict(abstained=False),
+    ]
+    metrics = score([dict(arm="D", scope=scope, labels=label) for label in labels])["D"]
+    for metric in (accuracy, "provenance_accuracy"):
+        assert metrics[metric] == dict(value=0.5, numerator=1, denominator=2, eligible=3, unknown=1)
+    assert metrics["abstention_rate"]["value"] == 1 / 3
+    assert metrics["canonical_contamination_rate"]["value"] is None
+    assert metrics["cross_branch_leakage_rate"]["value"] is None
+
+
 def test_no_model_write_on_failure(repo):
     branch = create(repo)
 
