@@ -731,7 +731,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     hypothesis = "\n后续调整：".join(parts) if parts else voice + session["hypothesis"]
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
-                                            identity_for=identity_for,
+                                            identity_for=identity_for, today=today,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
                                             references=review_notes, background=background if character else (),
                                             persona=settings["persona"] if character else None)

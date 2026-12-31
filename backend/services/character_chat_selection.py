@@ -177,7 +177,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=(),
-                       persona=None):
+                       persona=None, today=None):
     candidates = []
     namesakes = ()
     if hits or scenes:
@@ -204,7 +204,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         background = (*background, dict(kind="角色设定", content=persona))
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
-                                 openings=openings, references=(*references, *background))
+                                 openings=openings, references=(*references, *background), today=today)
 
 
 _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
@@ -728,7 +728,7 @@ def _selected(items, candidates, character, *, openings=None, timeline_limit=MAX
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=(), namesakes=()):
+                          scene=False, openings=None, references=(), namesakes=(), today=None):
     body = {} if character else {"question": question}
     timeline_limit = MAX_RECOVERED_QUOTES + int(bool(character and scene))
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
@@ -742,6 +742,9 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "其余各问分别核对知情范围。"
             )
         body["character"] = character
+        if today and any(c.get("dialogue_date") for c in candidates):
+            body["本轮提问日期（今天）"] = today
+            instruction += "\ndialogue_date 是该轮记录日期。按记录问昨天时以本轮提问日期为准，剧情时间以原文为准。"
         if requests_original_words(question):
             instruction += "\n问原话时，直接引语保留原有引号和标点。只有转述时摘已知大意，不补引号或措辞。"
         if identity:

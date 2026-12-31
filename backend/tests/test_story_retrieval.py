@@ -778,6 +778,34 @@ def story_session(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("day", [2, 3])
+async def test_review_uses_the_same_record_clock_as_the_answer(story_session, monkeypatch, day):
+    from datetime import datetime, timezone
+
+    _, session = story_session
+    # Just after midnight in the dialogue timezone, still the previous day in UTC.
+    clock = datetime(2025, 1, day - 1, 16, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("services.character_chat.observation_clock", lambda: clock)
+    turns = [dict(id=str(i), session_id=session["id"], message=f"夜子收到{color}色票根。", reply="嗯。",
+                  created_at=f"2025-01-0{i}T08:00:00Z") for i, color in enumerate("蓝红", 1)]
+    request = prepare_request(session, turns, "按聊天记录，昨天收到的票根是什么颜色？", complete_path=True)
+    today = f"2025-01-0{day}"
+    seen = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert today in str(messages)
+            return "记不清了。"
+        data = json.loads(messages[-1]["content"])
+        seen.append(data["本轮提问日期（今天）"])
+        assert {c["dialogue_date"] for c in data["candidates"]} == {"2025-01-01", "2025-01-02"}
+        return '["不明"]'
+
+    await generate_character_response(request, generate)
+    assert seen == [today]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("before_fork", [True, False])
 async def test_mixed_question_preserves_when_the_manual_relationship_changed(story_session, before_fork):
     repo, parent = story_session
