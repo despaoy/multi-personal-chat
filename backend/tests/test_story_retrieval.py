@@ -1780,6 +1780,38 @@ async def test_manual_relationship_does_not_replace_the_current_opening(story_se
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fact", ["渡船何时开", "渡船几时开", "渡船是不是改点了", "渡船改没改时间"])
+@pytest.mark.parametrize("location_first", [False, True])
+async def test_mixed_question_order_cannot_restore_excluded_personal_history(story_session, fact, location_first):
+    repo, root = story_session
+    parent = repo.create("1", root["character_id"], "旧港")
+    sid = parent["id"]
+    private = "馆长私下通知青竹渡船改为九点开，没有告诉夜子。"
+    repo.commit_turn(parent, "old", private, "嗯。", "test")
+    saved = repo.manage_memory("1", sid, repo.current_revision("1", sid), content=private)
+    deleted = repo.manage_memory("1", sid, saved["revision"], memory_id=saved["state"]["memories"][0]["id"])
+    pivot = repo.commit_turn(deleted, "pivot", "夜子收到一张蓝色船票。", "谢谢。", "test")
+    child = repo.create("1", root["character_id"], "等船", creative=root["state"]["creative"],
+                        source_session_id=sid, source_revision=repo.current_revision("1", sid),
+                        source_turn_id=pivot["id"], hypothesis="我们在码头等船。")
+    question = f"我们现在在哪里，{fact}？" if location_first else f"{fact}，我们现在在哪里？"
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "九点" not in str(messages)
+        if stream:
+            return "我们在码头，船期我不清楚。"
+        place = ["开场", "我们在码头等船。"]
+        return json.dumps(["仅结果", place, ["不明"]] if location_first else ["仅结果", ["不明"], place])
+
+    request = prepare_request(child, [], question, complete_path=True)
+    result = await generate_character_response(request, generate)
+    assert calls == [False, True]
+    assert _answer_evidence(result)[0]["未知项"] == [2 if location_first else 1]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["discussion", "source", "story"])
 @pytest.mark.parametrize("blocked", [True, False])
 @pytest.mark.parametrize("mixed", [True, False])

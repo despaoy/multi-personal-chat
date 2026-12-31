@@ -186,7 +186,7 @@ def asks_mixed_scene(message, character):
             subjects.add(check["person"])
         elif _LANDMARK.match(clause) or _seeks_person(clause):
             implicit_location = True
-        elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause)):
+        elif not other and (_OTHER_QUESTION.search(part.rstrip()) or _spoken_question(clause, mixed_scene=True)):
             other = True
     return len(subjects) > 1 or ((bool(subjects) or implicit_location) and other)
 

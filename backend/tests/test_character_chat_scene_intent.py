@@ -182,6 +182,10 @@ def test_named_location_subject_survives_a_clause_break():
     "你现在在哪儿？旁边有什么好认的东西？",
     "楼下商店附近有什么地标？门票多少钱？",
     "小满问我你现在在哪儿，我说我也不知道。",
+    "我还不知道渡船何时开，我们现在在哪里？",
+    "我问她渡船几时开，我们现在在哪里？",
+    "不管渡船改没改时间，我们现在在哪里？",
+    "她时不时看表，我们现在在哪里？",
 ])
 def test_location_mentions_do_not_create_a_second_request(message):
     assert not asks_mixed_scene(message, "夜子")

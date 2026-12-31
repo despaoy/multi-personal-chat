@@ -354,7 +354,7 @@ def _context_order(rows, question):
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
 
 
-def _spoken_question(outside):
+def _spoken_question(outside, *, mixed_scene=False):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
     clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…啊呀"))[-1].strip()
     if clause.endswith("吗"):
@@ -364,7 +364,13 @@ def _spoken_question(outside):
     if re.search(r"了没(?:有)?$|([\u3400-\u9fff])[不没]\1$", clause):
         return True
     # A report like 我问她几点走的 embeds a question without asking it.
-    if re.search(r"[不没]|[问说][了过我他她]", clause):
+    if re.search(r"[问说][了过我他她]", clause):
+        return False
+    # In a compound question the final question mark may belong to the location.
+    if (mixed_scene and not re.search(r"不管|无论", clause)
+            and re.search(r"何时|几时|([是能会要该])不\1|([\u3400-\u9fff])没\2", clause)):
+        return True
+    if re.search(r"[不没]", clause):
         return False
     if clause.endswith("来着"):
         return bool(re.search(r"[几哪啥]|多少|多久", clause))
