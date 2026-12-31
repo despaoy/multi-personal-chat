@@ -12,12 +12,12 @@ from character.story import (
     addressed_messages,
     addresses_actor,
     check_disclosure,
+    disclosure_context,
     find_excerpt,
     missed_notice,
     missed_receipt,
     name_key,
     receipt_clause,
-    receipt_context,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, quote_spans
@@ -155,24 +155,24 @@ def _excerpt(item, quote=None):
 
 
 def _receipt_contexts(history, locations, candidates, character):
-    """Bind a missed call to its original sentence even if the receipt was not retrieved."""
+    """Check local denials in the same utterance even when they were not retrieved."""
     contexts = {}
-    turns = None
+    wanted = {(loc.get("session_id"), loc["position"]) for loc in locations}
+    turns = {key: t for t, allowed, *_ in history
+             if allowed and (key := (t["session_id"], t["position"])) in wanted}
     for index, loc in enumerate(locations):
         item = candidates[index]
         line = item["quote"]
-        if "电话" not in line and "短信" not in line:
-            continue
-        if turns is None:
-            turns = {(t["session_id"], t["position"]): t for t, allowed, *_ in history if allowed}
-        turn = turns.get((loc["session_id"], loc["position"]))
+        turn = turns.get((loc.get("session_id"), loc["position"]))
         if not turn:
             continue
         field = "message" if item["role"] == "user" else "reply"
         text = turn[field]
+        if "电话" not in line and "短信" not in line and "对此" not in text and "这件事" not in text:
+            continue
         span = next(islice(quote_spans(text, dialogue=True), loc["sequence"], None), None)
         if span and text[slice(*span)].strip() == line:
-            context = receipt_context(text, *span, character)
+            context = disclosure_context(text, *span, character)
             if context != line:
                 contexts[index] = context
     return contexts

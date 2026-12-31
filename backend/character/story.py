@@ -188,6 +188,13 @@ _UNSEEN = r"(?:没(?:有)?|未)看[到见]"
 _UNHEARD = r"(?:没(?:有)?|未)听[到见说]"
 
 
+def _denial_suffix(character):
+    """Match only an explicit reference back to the immediately preceding assertion."""
+    actor = re.escape(name_key(character))
+    denial = rf"(?:这件事(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}|{actor}对此(?:并|还|仍)?不知情)"
+    return re.compile(rf"。([^\S\n]*{denial}[^\S\n]*)(?=[。，,；;！!]|\Z)", re.I)
+
+
 def _explicitly_unknown(text, actor, start, end, *, whole=False):
     """Check only assertions overlapping the excerpt, not later disclosures or questions."""
     if "不知" not in text and not ("看" in text and "听" in text):
@@ -208,7 +215,7 @@ def _explicitly_unknown(text, actor, start, end, *, whole=False):
             current = sentence.start() + clause.start()
             words = name_key(clause[0])
             left = current if re.fullmatch(subject + "道.+", words) else None
-            if re.fullmatch(subject + "情", words) or re.fullmatch(neither, words):
+            if re.fullmatch(rf"{actor}(?:对此)?(?:并|还|仍)?不知情", words) or re.fullmatch(neither, words):
                 left = previous
             right = sentence.start() + clause.end()
             if (left is not None and start < right and end > left
@@ -317,6 +324,13 @@ def receipt_context(text, start, end, character):
     return line
 
 
+def disclosure_context(text, start, end, character):
+    """Only extend local validation to a clause explicitly referring back to this line."""
+    if end > start and text[end - 1] == "。" and (match := _denial_suffix(character).match(text, end - 1)):
+        return text[start:match.end()].strip()
+    return receipt_context(text, start, end, character)
+
+
 def addressed_messages(text, character, longer, *, whole=False):
     """Yield each phone or SMS notice's range and explicit failure, preserving source offsets."""
     try:
@@ -368,6 +382,9 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
                 raise ValueError("Evidence explicitly withheld from character")
     if name_key(character) not in name_key(text):
         return
+    if "这件事" in text or "对此" in text:
+        # Reuse the same clause checks without changing the offsets of any evidence.
+        text = _denial_suffix(character).sub(r"，\1", text)
     # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
     anchored = offset is not None
     if not anchored:

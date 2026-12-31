@@ -2899,6 +2899,37 @@ async def test_receipt_outside_the_shortlist_is_local_to_the_speaker(role, recei
     assert result[0]["quote"] == "南浦" and receipt not in str(result)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial,blocked", [
+    ("这件事没告诉夜子。", True), ("夜子对此不知情。", True),
+    ("这件事没告诉夜子吗？", False), ("白鹭对此不知情。", False),
+    ("站长换了班。这件事没告诉夜子。", False),
+])
+async def test_adjacent_denial_only_qualifies_the_preceding_fact(denial, blocked):
+    from services.character_chat_selection import StorySelectionError, select_story
+
+    line = "夜子看到蓝旗，裁判改成黄旗。"
+    loc = dict(session_id="s", position=1)
+    turn = dict(loc, message=line + denial, reply="这件事没告诉夜子。")
+    hits = [(dict(loc, sequence=0), dict(role="user", quote=line))]
+
+    async def select(word):
+        async def review(*, messages, **kwargs):
+            assert denial not in str(messages)
+            return json.dumps(["沿革", [1, word]])
+
+        return await select_story("旗子是什么颜色？", hits, review, 8192, False,
+                                  character="夜子", history=[(turn, True, False, 0)])
+
+    assert (await select("蓝旗"))[0]["quote"] == "蓝旗"
+    if blocked:
+        with pytest.raises(StorySelectionError) as exc:
+            await select("黄旗")
+        assert "withheld" in str(exc.value.__cause__)
+    else:
+        assert (await select("黄旗"))[0]["quote"] == "黄旗"
+
+
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
     from services.character_chat_selection import _selected
 
