@@ -522,8 +522,11 @@ def _verified_route(notice, sender, channel):
     """Parse the dispatch before comparing the reader's untrusted excerpts."""
     from jieba.posseg import cut
 
-    heading = re.split(ADDRESS_PATTERN, notice.strip(), maxsplit=1)[0]
-    if not any(word in heading for word in ("电话", "短信")):
+    heading = notice.strip()
+    start = heading.find(sender) + len(sender)
+    if address := re.compile(ADDRESS_PATTERN).search(heading, start):
+        heading = heading[:address.start()]
+    if not any(word in heading or word in (channel or "") for word in ("电话", "短信")):
         return True
     route = re.match(
         rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))",
@@ -551,12 +554,50 @@ def _dispatch_channel(channel):
     return medium + re.escape(channel)
 
 
-def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
+def _message_boundary(tail):
+    """A name prefix alone cannot prove receipt when the cast is incomplete."""
+    from jieba.posseg import cut
+
+    tail = tail.lstrip()
+    if not tail or tail[0] in "、和与及：:“「『\"":
+        return True
+    tokens = cut(tail, HMM=False)
+    word, tag = next(tokens)
+    # A bare noun before a colon or time can complete the addressee
+    # (小安妈妈：…); a descriptive message can itself introduce a quote.
+    if tag == "n":
+        following, kind = next(tokens, ("", ""))
+        if following in ("：", ":") or kind == "t":
+            return False
+    if len(word) > 1:
+        return tag not in ("nr", "ns", "nz")
+    if tag == "a" and tail[1:].startswith("的"):
+        return True
+    # Give the segmenter a pronoun in place of the ambiguous name. Without
+    # sentence context it can label the first verb in 换到南门 as a proper name.
+    words = cut("告诉我" + tail)
+    if next(words).word != "告诉" or not (pronoun := next(words, None)) or pronoun.word != "我":
+        return False
+    verb, action = next(words, ("", ""))
+    noun, kind = next(words, ("", ""))
+    if action == "a" and kind == "n":
+        return tail[len(verb + noun):].startswith("的")
+    while action in ("d", "v") and kind == "v":
+        tail = tail[len(verb):]
+        verb, action = noun, kind
+        noun, kind = next(words, ("", ""))
+    return (action in ("v", "p") and kind in ("n", "ns")
+            and not tail[len(verb + noun):].startswith("的"))
+
+
+def _addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False):
     sender = re.escape(relay["传话人"])
     route = sender + _dispatch_channel(relay.get("传递方式"))
     direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
-    if not direct or not longer:
-        return bool(direct and addresses_actor(direct, character, longer))
+    if not direct or not name_key(character):
+        return False
+    if not longer and not proof:
+        return addresses_actor(direct, character, longer)
     recipient = name_key(direct.string[direct.end():])
     # Match a whole card before splitting a joint address (e.g. 夜子和美).
     actor = name_key(character) + ("说" if direct["speech"] else "")
@@ -575,7 +616,9 @@ def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
             header = tail[1:].lstrip()
         elif header.startswith(actor):
             # An ambiguous list cannot override an earlier denial of receipt.
-            return not unknown_seen
+            return not unknown_seen and (
+                not proof or direct["speech"] is not None or _message_boundary(header[len(actor):])
+            )
         else:
             if not header_only and header == recipient and not other_seen:
                 return False
@@ -624,7 +667,11 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
     addressed = _addressed_delivery(notice, relay, character, longer)
     if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
-    return addressed and (context is None or _verified_route(notice, relay["传话人"], relay.get("传递方式")))
+    if context is None or not addressed:
+        return addressed
+    # Weak matches can establish failure, but cannot overturn a prior denial.
+    return (_verified_route(notice, relay["传话人"], relay.get("传递方式"))
+            and _addressed_delivery(notice, relay, character, longer, proof=True))
 
 
 def _setting_recipients(fields, references, character):
@@ -916,7 +963,8 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     if not _verified_route(clauses[index], sender, route):
         return False
     if re.search(ADDRESS_PATTERN, notice):
-        return _addressed_delivery(clauses[index], {"传话人": sender, "传递方式": route}, character, others)
+        relay = {"传话人": sender, "传递方式": route}
+        return _addressed_delivery(clauses[index], relay, character, others, proof=True)
     for other in sorted(others, key=len, reverse=True):
         notice = notice.replace(other, " ")
         following = following.replace(other, " ")

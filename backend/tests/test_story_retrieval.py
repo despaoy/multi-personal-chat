@@ -3459,8 +3459,37 @@ def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, rec
             select()
 
 
+@pytest.mark.parametrize("other", [set(), {"白鹭"}, {"小安宁"}])
+def test_recipient_prefix_is_not_proof_of_delivery_even_without_a_matching_card(other):
+    from services.character_chat_selection import _selected
+
+    def select(recipient, facts):
+        lines = ["馆长私下定了木桌，没告诉小安。"] if len(facts) == 1 else facts
+        notice = f"青竹打电话告诉{recipient}道具的安排。"
+        pool = [dict(role="user", quote=line) for line in [*lines, notice]]
+        sources = [(i, "user", item["quote"]) for i, item in enumerate(pool)]
+        records = [["转述", "成立", [i, len(pool)], word, "青竹", "电话"] for i, word in enumerate(facts, 1)]
+        return _selected(["仅结果", *records], pool, "小安", sources=sources, other_names={sources[-1]: other})
+
+    for facts in (["木桌"], ["木桌", "蓝灯", "红伞"]):
+        assert [item["quote"] for item in select("小安", facts)] == facts
+        with pytest.raises(ValueError, match="withheld|Too many story sources"):
+            select("小安宁", facts)
+
+
+def test_recipient_can_be_followed_by_an_instruction_without_punctuation():
+    from services.character_chat_selection import _addressed_delivery
+
+    relay = {"传话人": "青竹", "传递方式": "电话"}
+    for message in ("把雨伞带来", "换到南门", "先去搬道具", "别带道具", "新道具的事"):
+        assert _addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
+    for message in ("妈妈：道具换了", "妈妈明天开会"):
+        assert not _addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
+
+
 @pytest.mark.parametrize("header,sender,channel", [
     ("青竹准备打电话", "青竹准备", "电话"),
+    ("向阳准备打电话", "向阳准备", "电话"),
     ("青竹准备打电话", "青竹准备打电", "话"),
     ("青竹准备打电话", "青竹", "准备打电话"),
     ("青竹打电话请阿文", "青竹", "打电话请阿文"),
