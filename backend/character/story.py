@@ -90,13 +90,21 @@ def unique_excerpt_offset(text, span):
 _NOTIFY = r"(?:通知|告诉|告知|转告)了?"
 ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
 _RECIPIENT = re.compile(_NOTIFY + r"[^\S\n]*([^，,。；;：:！？!?\n]+)")
-_SPOKEN_TO = re.compile(r"[对跟向][^\S\n]*([\w·]+?)说(?=[：:])")
+_SPOKEN_ADDRESS = r"[对跟向][^\S\r\n]*([\w·]+?)[^\S\r\n]*说"
+_SPOKEN_TO = re.compile(_SPOKEN_ADDRESS + r"[^\S\r\n]*(?=[：:])")
+_DIRECT_HEADING = re.compile(r"([\w·]+)[^\S\r\n]*" + _SPOKEN_ADDRESS)
+
+
+def direct_speaker(heading, character):
+    """Use the same recipient boundary as the inherited address offsets."""
+    match = _DIRECT_HEADING.fullmatch(heading)
+    return match[1] if match and name_key(match[2]) == name_key(character) else ""
 
 
 def notice_headers(text):
     """Resolve independently addressed clauses, leaving nested instructions ambiguous."""
     headers = [m for m in _RECIPIENT.finditer(text) if not re.search(_NOTIFY, m[1])]
-    if "说：" in text or "说:" in text:
+    if "说" in text and ("：" in text or ":" in text):
         headers.extend(_SPOKEN_TO.finditer(text))
         headers.sort(key=lambda match: match.start())
     return headers

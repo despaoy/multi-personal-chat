@@ -12,6 +12,7 @@ from character.story import (
     addressed_messages,
     addresses_actor,
     check_disclosure,
+    direct_speaker,
     disclosure_context,
     find_excerpt,
     missed_notice,
@@ -858,15 +859,15 @@ def _bind_speaker(item, source, offset, method, character):
     sender = item.get("传话人")
     # A speaker can describe a separate call inside their own statement.
     # Only the address establishes who spoke to the actor and how.
-    address = re.fullmatch(rf"(\w+)[对跟向]{re.escape(character)}说", heading)
-    if (sender and address and not report_heading(body)[0] and not notice_headers(body)
-            and (sender not in address[1] or item.get("传递方式", "") not in heading)):
+    speaker = direct_speaker(heading, character)
+    if (sender and speaker and not report_heading(body)[0] and not notice_headers(body)
+            and (sender not in speaker or item.get("传递方式", "") not in heading)):
         raise ValueError("Relay attribution outside direct address")
     if not item["quote"].startswith("我") or offset != len(source) - len(body):
         return
     if heading == character and method in ("亲历", "目睹"):
         item["说话人"] = character
-    elif sender and (heading == sender or (address and address[1] == sender)):
+    elif sender and sender in (heading, speaker):
         item["说话人"] = sender
 
 

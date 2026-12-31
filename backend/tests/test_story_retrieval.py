@@ -3012,7 +3012,7 @@ def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():
         assert "说话人" not in _selected(["含来源", facts[0]], rows, "青竹")[0]
 
 
-@pytest.mark.parametrize("verb", ["对", "跟", "向"])
+@pytest.mark.parametrize("verb", ["对", "跟", "向", " 对 ", "跟　"])
 def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
     from services.character_chat_selection import _selected
 
@@ -3028,6 +3028,24 @@ def test_direct_speech_does_not_borrow_the_senders_own_contact(verb):
     for relay in (["老师"], ["青竹", "电话"]):
         with pytest.raises(ValueError, match="outside direct address"):
             select("两点", *relay)
+
+
+@pytest.mark.parametrize("address", ["对沈遥 说：", "对沈遥说 ：", " 向 沈遥　说 :"])
+def test_direct_recipient_survives_spacing_and_inheritance(address):
+    from character.story import inherited_recipients, recipient_spans
+    from services.character_chat_selection import _selected
+
+    line = f"陈默{address}我打电话问过主编，书评交八百字。"
+    rows = [dict(role="user", quote=line)]
+    spans = recipient_spans(line, {"沈遥"}, "夜子")
+    turn = dict(message=line, recipient_spans={"user": spans})
+    names = inherited_recipients(turn, "user", line)
+    assert names == {"沈遥"}
+    source = (0, "user", line)
+    with pytest.raises(ValueError):
+        _selected(["仅结果", ["目睹", "成立", 1, "八百字"]], rows, "夜子", sources=[source], other_names={source: names})
+    with pytest.raises(ValueError, match="outside direct address"):
+        _selected(["含来源", ["转述", "成立", [1, 1], "八百字", "主编"]], rows, "沈遥")
 
 
 def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
