@@ -770,16 +770,14 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                             repeats.add(key)
                     extra[key] = ({**location, "semantic_only": True}, _quote(turn, role, line, dates))
 
-    if len(rows) > STORY_READER_LIMIT and (not semantic or limit > STORY_READER_LIMIT):
+    # Both rankers protect lexical leaders before the reader sees the final shortlist.
+    if semantic and perspective and not mixed_scene and len(rows) > min(limit, STORY_READER_LIMIT):
+        rows = _context_order(rows, question, set("".join(terms)))
+    elif len(rows) > STORY_READER_LIMIT and (not semantic or limit > STORY_READER_LIMIT):
         rows = _context_order(rows, question)
     elif semantic and len(rows) > limit:
         chars = set("".join(terms))
-        # Without vector reranking, use context to distinguish a relay from repeated names.
-        # Mixed questions share a smaller fact budget with a separate location ranking.
-        if perspective and not mixed_scene:
-            rows = _context_order(rows, question, chars)
-        else:
-            rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
+        rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
 
     # Reciprocal ranks avoid comparing unlike scores. Recent mentions win remaining ties.
     scores = [0.0] * len(rows)
