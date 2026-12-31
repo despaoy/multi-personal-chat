@@ -13,6 +13,13 @@ from character.story import name_key, plot_line
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines, quote_spans
 from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
+from services.character_chat_story_ranking import (
+    STORY_CANDIDATE_LIMIT,
+    STORY_READER_LIMIT,
+    cover_distinct_hits,
+    grams,
+    story_position,
+)
 
 REPORT_ENDINGS = "。！!."
 
@@ -240,11 +247,6 @@ def _knowledge_note(anchor, turn):
     return None
 
 
-def story_position(hit):
-    location, item = hit[:2]
-    return location["position"], item["role"] == "assistant", location["sequence"]
-
-
 def _quote(turn, role, line, dates):
     item = {"role": role, "quote": line}
     if dates and turn["id"] in dates:
@@ -254,7 +256,6 @@ def _quote(turn, role, line, dates):
     return item
 
 
-STORY_READER_LIMIT = 16
 MIXED_FACT_BUDGET = STORY_READER_LIMIT // 2
 
 
@@ -408,10 +409,6 @@ def report_key(quote):
     front, back = clauses
     heading, body = report_heading(front)
     return (f"{heading}：{body}" if heading else front), back
-
-
-def grams(text):
-    return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
 
 def _requested_dates(question, record_clock):
@@ -942,6 +939,10 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     exchanges = []
     if perspective and len(ranked) >= 2:
         exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates, requested), fact_budget // 2))
+    # Without embeddings there is no later ranking pass. Keep the same local
+    # pool until we have selected complementary evidence, before truncating.
+    lexical_review = perspective and semantic and not mixed_scene and not exchanges and limit == STORY_READER_LIMIT
+    pool_limit = STORY_CANDIDATE_LIMIT if lexical_review else limit
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
         distinct = []
         seen = {}
@@ -982,7 +983,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 continue
             contexts.setdefault(context, i)
             distinct.append(i)
-            if len(distinct) == limit:
+            if len(distinct) == pool_limit:
                 break
         # Local reports lack the per-speaker identity markers of fork snapshots.
         if repeats_by_actor and identity_for and len(distinct) < fact_budget < len(ranked):
@@ -1007,7 +1008,13 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                 distinct.append(first)
                 restored.append(rows[first][:2])
         ranked = distinct if semantic else list(dict.fromkeys([*distinct, *ranked]))
-    hits = [rows[i][:2] for i in ranked[:limit]]
+    hits = [rows[i][:2] for i in ranked[:pool_limit]]
+    if lexical_review and len(hits) > limit:
+        protected = {i for i, (loc, item) in enumerate(hits)
+                     if (loc["position"], item["role"], item["quote"]) in hints or ranked[i] in endpoints
+                     or _requested_day(item.get("dialogue_date"), requested)}
+        order = cover_distinct_hits(question, hits, list(range(len(hits))), len(hits), protected, {})
+        hits = [hits[i] for i in order[:limit]]
     # Only direct facts can request adjacent context. Never expand a neighbor recursively.
     anchors = hits[:MAX_RECOVERED_QUOTES]
     # A first sentence has no introduction to recover. Reuse only those spare

@@ -26,7 +26,6 @@ from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     REPORT_ENDINGS,
     STORY_READER_LIMIT,
-    grams,
     report_clauses,
     report_heading,
     report_key,
@@ -35,6 +34,7 @@ from services.character_chat_recall import (
     story_position,
     story_question_text,
 )
+from services.character_chat_story_ranking import cover_distinct_hits
 
 
 class StorySelectionError(RuntimeError):
@@ -135,64 +135,6 @@ def _spare_vector_slots(hits, window, protected):
         yield slot
 
 
-def _cover_distinct_hits(question, hits, indices, direct, protected, pairs):
-    """Spend redundant middle slots on different query terms, then one connecting turn."""
-    limit = STORY_READER_LIMIT
-    window = indices[:limit]
-    terms = grams(question)
-
-    def scope(i):
-        loc, item = hits[i]
-        return loc.get("session_id"), item.get("阶段"), item["role"]
-
-    def signature(i):
-        return scope(i), frozenset(terms & grams(hits[i][1]["quote"]))
-
-    groups = {}
-    for i in window:
-        if i < direct:
-            groups.setdefault(signature(i), []).append(i)
-    middle = {i: len(group) for group in groups.values() if len(group) > 2
-              for i in sorted(group, key=lambda j: story_position(hits[j]))[1:-1]}
-    turns = Counter(hits[i][0]["position"] for i in window)
-    linked = {i: (notice, *replies) for notice, replies in pairs.items() for i in (notice, *replies)}
-    protected = protected.union(linked)
-    slots = []
-    for slot in range(limit // 2, limit):
-        i = window[slot]
-        loc = hits[i][0]
-        if i in middle and i not in protected and not loc.get("knowledge_hint") and turns[loc["position"]] == 1:
-            slots.append(slot)
-    if not slots:
-        return indices
-
-    # Prefer a crowded group over the middle of a three-step correction.
-    slots.sort(key=lambda slot: middle[window[slot]])
-    covered = set(groups)
-    for i in range(limit // 2, limit):
-        key = signature(i)
-        if not key[1] or key in covered:
-            continue
-        missing = [j for j in linked.get(i, (i,)) if j not in window]
-        if len(missing) <= len(slots):
-            for j in missing:
-                window[slots.pop()] = j
-                covered.add(signature(j))
-    if slots:
-        selected = {(scope(i), hits[i][0]["position"]) for i in window if i < direct}
-        for i in indices[limit:]:
-            if i < direct:
-                continue
-            position = hits[i][0]["position"]
-            neighbors = {position - 1, position + 1}
-            if all((scope(i), p) in selected for p in neighbors):
-                slot = next((s for s in reversed(slots) if hits[window[s]][0]["position"] not in neighbors), None)
-                if slot is not None:
-                    window[slot] = i
-                    break
-    return list(dict.fromkeys([*window, *indices]))
-
-
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -244,7 +186,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if roleplay and len(hits) > limit:
             indices, pairs = _paired_order(hits, indices, budget, scores, documents)
             if not scenes and direct > limit:
-                indices = _cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]), pairs)
+                indices = cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]), pairs)
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.

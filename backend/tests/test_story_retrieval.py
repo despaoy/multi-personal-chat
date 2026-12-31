@@ -427,9 +427,37 @@ def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monk
     assert "knowledge_hint" not in str(selected)
 
 
+@pytest.mark.parametrize("vectors", [False, True])
+def test_crowded_story_keeps_each_change_and_its_shared_notice(monkeypatch, vectors):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "夜子，南窑的烧成温度最初定多少，中间调到多少，最后又改成多少？谁告诉你的？"
+    changes = ["南窑的烧成温度初定为一千二百度。", "南窑因釉料更换，下调至一千一百八十度。",
+               "南窑试片合格后，最终改为一千一百九十度。", "工长告诉夜子南窑这三次烧成温度的安排。"]
+    notes = [f"夜子看到南窑烧成温度档案第{i}页贴在窗边。" for i in range(24)]
+    lines = notes[:12] + changes + notes[12:] + ["北窑的烧成温度调整了。"]
+    path = [(dict(id=str(i), session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[0.8 if t in notes else 0.3] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48 if vectors else 16,
+                            semantic=True, perspective=True, actor="夜子")
+    pool = _shortlist(question, hits, vectors, roleplay=True)
+    assert len(pool) == 16
+    assert [item["quote"] for item in pool if item["quote"] in changes] == changes
+
+
 @pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])
 def test_crowded_reader_preserves_direct_coverage_and_only_bridges_matching_turns(change):
-    from services.character_chat_selection import _cover_distinct_hits
+    from services.character_chat_story_ranking import cover_distinct_hits
 
     def hit(position, quote):
         return dict(position=position, sequence=0, session_id="a"), dict(role="user", quote=quote, 阶段="剧情阶段1")
@@ -451,7 +479,7 @@ def test_crowded_reader_preserves_direct_coverage_and_only_bridges_matching_turn
         bridge[0]["position"] = 35
     hits.append(bridge)
     ranked = [*range(8), *range(10, 18), 8, 9, 18]
-    result = _cover_distinct_hits("名单上写着入场和退场有什么要求？", hits, ranked, 18, {16}, {})
+    result = cover_distinct_hits("名单上写着入场和退场有什么要求？", hits, ranked, 18, {16}, {})
     assert sorted(result) == list(range(len(hits)))
     assert result[:8] == ranked[:8]
     assert {8, 9, 13, 14, 15, 16, 17} <= set(result[:16])
@@ -4346,10 +4374,13 @@ def test_marked_notice_does_not_displace_a_later_unmarked_correction(distractor)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("question", ["夜子，红布订了多少米？", "夜子，你现在在哪儿，红布订了多少米？"])
-async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session, question):
+@pytest.mark.parametrize("question,original,recalled", [
+    ("夜子，红布订了多少米？", "在最后那天收工时小满告诉夜子，红布订了七米。", True),
+    ("夜子，红布订了多少米？", "夜子，红布订了米色款，长度七米。", False),
+    ("夜子，你现在在哪儿，红布订了多少米？", "在最后那天收工时小满告诉夜子，红布订了七米。", False),
+])
+async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session, question, original, recalled):
     _, session = story_session
-    original = "在最后那天收工时小满告诉夜子，红布订了七米。"
     lines = [f"夜子，红布订了米色款{i}。" for i in range(45)]
     lines[7] = original
     lines.extend(f"夜子走进{place}。" for place in
@@ -4394,7 +4425,8 @@ async def test_disclosure_hint_only_promotes_a_verified_candidate(story_session,
     turns[7].pop("character_revision")
     turns[7]["reply"] = "已经更正。"
     await review(knowledge=[marker])
-    assert seen == [False, True, False, False, False, False, False]
+    # Invalid hints must leave the independent lexical result unchanged.
+    assert seen == [recalled, True, recalled, recalled, recalled, recalled, recalled]
 
 
 @pytest.mark.asyncio

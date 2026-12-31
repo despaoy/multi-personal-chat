@@ -53,7 +53,6 @@ from services.character_chat_policy import (
     require_local_provider,
 )
 from services.character_chat_recall import (
-    STORY_READER_LIMIT,
     matched_exchange,
     paired_evidence,
     requests_original_words,
@@ -71,6 +70,7 @@ from services.character_chat_scene import (
     select_scene,
 )
 from services.character_chat_selection import StorySelectionError, select_story
+from services.character_chat_story_ranking import STORY_CANDIDATE_LIMIT, STORY_READER_LIMIT
 from services.character_chat_summary import (
     RECENT_TURNS,
     SEGMENT_SIZE,
@@ -785,7 +785,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 start -= 1
             scoped = indexed[max(start, len(indexed) - len(eligible)):]
         character = task.character if review_role else None
-        limit = STORY_READER_LIMIT * 3 if story_vectors else STORY_READER_LIMIT
+        limit = STORY_CANDIDATE_LIMIT if story_vectors else STORY_READER_LIMIT
 
         @lru_cache(maxsize=2)
         def candidates(primary, folded):
