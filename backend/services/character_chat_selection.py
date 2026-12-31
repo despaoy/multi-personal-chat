@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from itertools import islice, pairwise, permutations
+from itertools import combinations, islice, pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
 from character.story import (
@@ -205,6 +205,32 @@ def _include_linked_notice(hits, indices, actor):
             return
 
 
+def _paired_matches(question, actor, hits, query, documents, scores):
+    """Use an adjacent utterance to contextualize an otherwise weak compound question."""
+    from jieba.posseg import cut
+
+    from knowledge.retrieval_core.embedding import normalized_vector
+
+    parts = story_subquestions(question)
+    if not parts:
+        return
+    words = cut(" ".join(parts).replace(actor, " "), HMM=False)
+    topic = {c for word, tag in words if tag.startswith(("n", "v", "m")) for c in word} - set("是在有")
+    for i, j in combinations(range(len(hits)), 2):
+        left, a = hits[i]
+        right, b = hits[j]
+        if min(scores[i], scores[j]) <= 0 or abs(left["position"] - right["position"]) != 1:
+            continue
+        if a["role"] != b["role"] or actor not in a["quote"] or actor not in b["quote"] or a["quote"] == b["quote"]:
+            continue
+        if topic.isdisjoint((a["quote"] + b["quote"]).replace(actor, " ")):
+            continue
+        # Do not revive an old value alone if the possible update fails the same check.
+        weak = [(k, peer) for k, peer in ((i, j), (j, i)) if scores[k] < 0.45]
+        if all(documents[k] @ normalized_vector(query + documents[peer]) >= 0.45 for k, peer in weak):
+            yield from (k for k, _ in weak)
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, history=(), actor=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -230,12 +256,16 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if roleplay and not scenes:
             dated = tuple(requested_day_leaders((i, hits[i]) for i in order if scores[i] > 0))
         small = len(order) <= MAX_RECOVERED_QUOTES
+        paired = set()
         if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
             if roleplay and (direct or not small):
                 # A strong match may identify only the topic, not its answer.
                 leaders = {i for i in order[:MAX_RECOVERED_QUOTES] if scores[i] > 0}
             elif small:
                 leaders = {i for i in order if scores[i] >= 0.45}
+                if roleplay and actor and not scenes and len(hits) > 1:
+                    paired.update(_paired_matches(question, actor, hits, query, documents, scores))
+                    leaders.update(paired)
             else:
                 leaders = {order[0]}
             order = [i for i in order if i < direct or i in leaders]
@@ -295,8 +325,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
             _include_linked_notice(hits, indices, actor)
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
-            positions = {hits[i][0]["position"] for i in indices}
-            hits = [hit for hit in hits if hit[0]["position"] in positions]
+            positions = {hits[i][0]["position"] for i in indices if i not in paired}
+            hits = [hit for i, hit in enumerate(hits) if i in paired or hit[0]["position"] in positions]
         else:
             hits = [hits[i] for i in indices[:limit]]
 

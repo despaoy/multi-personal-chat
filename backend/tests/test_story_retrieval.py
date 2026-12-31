@@ -167,6 +167,37 @@ async def test_roleplay_reader_keeps_context_only_from_matched_turns(monkeypatch
     assert await select_story(question, hits[:1], None, 8192, True, character="夜子") is None
 
 
+@pytest.mark.parametrize("change", ["none", "topic", "actor", "role", "gap", "single", "weak"])
+def test_small_semantic_pool_checks_both_related_turns_without_reviving_turn_mates(monkeypatch, change):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    question = "这次轮到你吹什么？之前呢？"
+    first = "小安原本负责吹长笛。"
+    second = "指挥让小安改用单簧管。"
+    if change == "actor":
+        second = second.replace("小安", "阿南")
+    if change == "topic":
+        question = "你选了哪幅画？原来呢？"
+    if change == "single":
+        question = question.split("？")[0] + "？"
+    hits = [(dict(position=pos, sequence=0, semantic_only=True), dict(role=role, quote=text))
+            for pos, role, text in [(0, "user", first), (0, "assistant", "小安不知道的事。"),
+                                    (2 if change == "gap" else 1, "assistant" if change == "role" else "user", second)]]
+
+    class Vectors:
+        def embed_texts(self, texts):
+            vectors = {question: [1, 0, 0], first: [0.3, 0.95, 0],
+                       second: [0.2, 0.45 if change == "weak" else 0.8, 0.5]}
+            return np.array([vectors.get(t, [0, 0, 1]) for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    selected = _shortlist(question, hits, True, roleplay=True, actor="小安")
+    assert [item["quote"] for item in selected] == ([first, second] if change == "none" else [])
+
+
 @pytest.mark.parametrize("noise", [[], ["桌上有一支笔。"]])
 def test_roleplay_keeps_weaker_update_for_review_after_strong_match(monkeypatch, noise):
     import numpy as np
