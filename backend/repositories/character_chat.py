@@ -750,8 +750,8 @@ class CharacterChatRepository:
                 raise ValueError("创作分支只能独立创建或从消息节点分叉")
             if "creative" in state and state["creative"] != creative:
                 raise ValueError("请先继承分叉点的创作设定，再在新分支修改")
-        if creative is not None or "creative" in state:
-            # Neither the child's settings nor its job status belong to the parent checkpoint.
+        if source_session_id or creative is not None:
+            # Jobs stay with the source session. Preserve the historical checkpoint.
             state = _with_creative(state, creative) if creative is not None else state.copy()
             finish_pending_processing(state, "skipped")
             baseline["state"] = state

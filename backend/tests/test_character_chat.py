@@ -61,6 +61,29 @@ def test_enrichment_wait_reads_only_the_current_owners_revision(repo, monkeypatc
         assert not result["enrichment_pending"] and len(result["turns"]) == 1
 
 
+@pytest.mark.parametrize("branch", [False, True])
+def test_child_snapshot_does_not_inherit_parent_enrichment_job(repo, branch):
+    from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
+
+    jobs = CharacterChatEnrichmentRepository(repo.database)
+    parent = repo.create("1", character(repo)["id"], "整理中")
+    fields = ("memory_processing", "relationship_processing", "summary_processing")
+    pending = {**parent["state"], **dict.fromkeys(fields, "pending")}
+    turn = repo.commit_turn(parent, "request", "你好", "已保存", "test", state=pending, enqueue_enrichment=True)
+    parent, original = jobs.load(turn["id"])
+    child = repo.create("1", parent["character_id"], "副本", source_session_id=parent["id"],
+                        source_revision=parent["revision"], source_turn_id=turn["id"] if branch else None)
+
+    assert jobs.is_pending(parent) and not jobs.is_pending(child)
+    assert repo.get("1", parent["id"])["state"] == pending
+    assert child["baseline"]["history"][-1]["state_after"] == pending
+    assert child["state"] == child["baseline"]["state"] == {**pending, **dict.fromkeys(fields, "skipped")}
+
+    repo.delete_sessions("1", [parent])
+    assert not jobs.commit(parent, original, {**pending, **dict.fromkeys(fields, "completed")})
+    assert repo.get("1", child["id"])["state"] == child["state"]
+
+
 def test_sharing_preserves_pending_work_and_retry_until_enrichment_completes(repo):
     from repositories.character_chat_enrichment import CharacterChatEnrichmentRepository
 
