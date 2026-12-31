@@ -1231,15 +1231,36 @@ async def test_ancestor_setting_order_requires_visible_evidence_and_adjacent_sna
         data = json.loads(messages[-1]["content"])
         if case != "visible":
             assert "设置调整前的候选条数" not in str(data)
+            assert all(row.get("kind") != "相处设置" for row in data["candidates"])
             return '["不明"]'
-        assert data["references"][0]["设置调整前的候选条数"] == 2
-        return '["沿革",["资料",1,"小鹿"],["父开场","紫衣"],[2,"星星"]]'
+        rows = data["candidates"]
+        assert [row["id"] for row in rows] == [1, 2, 4, 5, 3, 6]
+        assert rows[2]["kind"] == "相处设置" and str(data).count("小鹿") == 1
+        assert rows[3]["quote"] == "夜子叫玩家紫衣。"
+        return '["沿革",[4,"小鹿"],[5,"紫衣"],[2,"星星"]]'
 
     question = "我们现在在哪里，我先后叫什么名字？" if case == "mixed" else "夜子，我先后叫什么名字？"
     request = prepare_request(child, [], question, complete_path=True)
     result = await generate_character_response(request, generate)
     if case == "visible":
         assert [item["quote"] for item in _answer_evidence(result)] == ["星星", "小鹿", "紫衣"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", [[2, "80元"], [3, "125元"], [2, "25元"], [4, "80元"]])
+async def test_numbered_settings_require_the_original_source_and_exact_value(record):
+    from services.character_chat_selection import StorySelectionError, select_evidence
+
+    candidates = [{"role": "user", "quote": "夜子看过报价。"}]
+    notes = [{"kind": "相处背景", "content": "约好付125元。", "设置调整前的候选条数": 1}]
+    openings = {"父开场": ("改付80元。", "剧情阶段2")}
+
+    async def generate(**kwargs):
+        return json.dumps(["沿革", record])
+
+    with pytest.raises(StorySelectionError):
+        await select_evidence("先后付多少？", candidates, generate, 8192, character="夜子",
+                              references=notes, openings=openings, branch_hypothesis={"父开场": "改付80元。"})
 
 
 @pytest.mark.asyncio
