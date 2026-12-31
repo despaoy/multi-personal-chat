@@ -822,16 +822,32 @@ def test_unknown_question_can_only_quote_the_question(scope):
             review(invalid)
 
 
+@pytest.mark.parametrize("questions", ["东厅几点开，谁带队？西厅几点开", "东厅几点开、谁带队？西厅几点开",
+                                      "东厅几点开？谁带队，西厅几点开", "东厅几点开，谁带队，西厅几点开"])
 @pytest.mark.parametrize("spans", [["东厅八点开，西厅九点开"], ["东厅八点开", "西厅九点开"]])
-def test_timeline_gap_survives_parallel_questions_and_shared_evidence(spans):
+def test_timeline_gap_survives_parallel_questions_and_shared_evidence(spans, questions):
     from services.character_chat_selection import _selected
 
     pool = [dict(quote="东厅八点开，西厅九点开。")]
     records = [[1, span] for span in spans]
-    evidence = _selected(["沿革", *records, ["不明", 2, "谁带队"]], pool, "夜子",
-                         question="夜子，东厅几点开，谁带队？西厅几点开？")
-    assert evidence[0]["未知问句"] == {2: "谁带队"}
-    assert [item["quote"] for item in evidence] == spans
+    for label in ("谁带队", "西厅几点开", "东厅几点开"):
+        evidence = _selected(["沿革", *records, ["不明", 2, label]], pool, "夜子",
+                             question=f"夜子，{questions}？")
+        assert evidence[0]["未知项"] == [2]
+        assert evidence[0].get("未知问句") == ({2: label} if label == "谁带队" else None)
+        assert [item["quote"] for item in evidence] == spans
+
+
+def test_timeline_keeps_unresolved_gap_when_one_sentence_asks_for_multiple_details():
+    from services.character_chat_selection import _selected
+
+    facts = ["周四她主持、陆星导播，周六两人对调", "两天节目原定都在一号棚"]
+    question = "周四还是你拿话筒吧？我两天都来找你，分别去哪间棚，你各干什么？周六台里最后定了直播还是录播？"
+    result = _selected(["沿革", [1, facts[0]], [2, facts[1]], ["不明", 4, "周六台里最后定了直播还是录播"]],
+                       [dict(quote=text) for text in facts], "周遥", question=question)
+    assert [row["quote"] for row in result] == facts
+    assert result[0]["未知项"] == [4]
+    assert "未知问句" not in result[0]
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])

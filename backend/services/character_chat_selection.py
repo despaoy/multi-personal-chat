@@ -1089,11 +1089,10 @@ def _ordered_spans(fields, spans, character, longer=(), *, context=None):
 
 
 def _parallel_question_breaks(parts):
-    """Only an explicit question before a comma can separate two answers."""
-    return [part.start() + clause.end()
-            for part in parts
-            for clause in re.finditer(r"([^，,；;]+)[，,；;]", part[0])
-            if story_question_text(clause[1].strip(), perspective=True)]
+    """Separate possible clause boundaries from confirmed questions."""
+    clauses = {part.start() + clause.end(): clause[1].strip()
+               for part in parts for clause in re.finditer(r"([^，,；;、]+)[，,；;、]", part[0])}
+    return clauses.keys(), [cut for cut, text in clauses.items() if story_question_text(text, perspective=True)]
 
 
 def _question_fragments(records, question, scope):
@@ -1115,7 +1114,7 @@ def _question_fragments(records, question, scope):
     # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
     outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
     parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
-    breaks = _parallel_question_breaks(parts)
+    separators, breaks = _parallel_question_breaks(parts)
     fragments = {}
     located = set()
     for index, record in labels:
@@ -1131,24 +1130,27 @@ def _question_fragments(records, question, scope):
         end = start + len(label)
         slot = next((i for i, part in enumerate(parts, 1)
                      if part.start() <= start and end <= part.end() and re.search(r"\w", outside[start:end])), None)
-        # A comma can corroborate an in-place label, never reorder the answers.
-        # Timeline records count excerpts, so their indices need not match questions.
         records[index] = record[:2]
         if not slot:
             continue
         ordinal = slot + sum(cut <= start for cut in breaks)
+        # A timeline counts excerpts, not answers. Use the question itself to
+        # check parallel labels without letting a disputed label move a gap.
+        if scope == "沿革" and (breaks or len(parts) < position <= slot + sum(cut <= start for cut in separators)):
+            if ordinal == position and not any(start < cut < end for cut in breaks):
+                fragments[position] = fragment
+                located.add(position)
+            continue
         # An object alone ("西厅") can share a question with another object.
         explicit = numbered and story_question_text(outside[start:end], perspective=True)
-        parallel = slot < position == ordinal and (scope == "沿革" or (explicit and index + 1 == position))
+        parallel = slot < position == ordinal and explicit and index + 1 == position
         if explicit and len(parts) + len(breaks) == len(records) and ordinal != position:
             raise ValueError("Unknown answer labelled with a different question")
         if len(parts) == len(records) and slot != position and not parallel:
             raise ValueError("Unknown answer labelled with a different question")
-        if slot == position and (scope == "沿革" or ordinal == slot):
+        if slot == position == ordinal:
             located.add(position)
-        # Timeline entries count excerpts, not questions. Retain the gap but
-        # don't attach wording that points to a different question.
-        if scope != "沿革" or len(parts) <= 1 or slot == position or parallel:
+        if scope != "沿革" or slot == position:
             fragments[position] = fragment
     # Some readers append all gaps after the known answers. Restore only a fully
     # located suffix, preserving the order of the answers and chronological evidence.
