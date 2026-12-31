@@ -393,11 +393,11 @@ def test_repeated_turns_do_not_settle_an_unknown_outcome(gap, marked):
     evidence = _selected(decision, [dict(quote=line)] * 2, "夜子", sources=sources,
                          question="两次看到谁？最终排班能确定吗？")
     assert [e.get("记录顺序") for e in evidence] == (["较早一轮", "较晚一轮"] if marked else [None, None])
-    boundary = CreativeTask.answer_boundary(evidence)
+    boundary = CreativeTask.answer_boundary(CreativeTask.answer_evidence(evidence))
     assert "不拿旧值代答现状" in boundary and "问现在就说最近一次记的值" not in boundary
     if marked:
         assert evidence[0]["未知问句"] == {2: "最终排班能确定吗"}
-        assert "未知的第2项" in boundary and "不推断期间经过或事件次数" in boundary
+        assert "未知问句" in boundary and "不推断期间经过或事件次数" in boundary
     else:
         assert "未知问句" not in evidence[0]
         if len(gap) > 1:
@@ -951,6 +951,7 @@ def test_unknown_label_must_belong_to_its_parallel_question(scope, separator):
 
 
 def test_source_followup_is_part_of_the_fact_before_an_unknown_answer():
+    from inference.creative_task import CreativeTask
     from services.character_chat_selection import _selected
 
     question = "肖棠叫你带什么？怎么通知你的？她让芸舟带的又是什么？"
@@ -964,6 +965,13 @@ def test_source_followup_is_part_of_the_fact_before_an_unknown_answer():
     result, = review(["不明", fragment])
     assert result["未知项"] == [2] and result["未知问句"] == {2: fragment}
     assert (result["quote"], result["传递方式"]) == ("白手套", "短信")
+    projected = CreativeTask.answer_evidence([result])
+    assert projected[0]["未知问句"] == [fragment] and "未知项" not in projected[0]
+    boundary = CreativeTask.answer_boundary(projected)
+    assert "第2项" not in boundary and "1项结果" not in boundary and fragment not in boundary
+    assert result["未知项"] == [2]
+    mixed = CreativeTask.answer_evidence([{**result, "未知项": [2, 3]}])
+    assert mixed[0]["未知项"] == [3] and mixed[0]["未知问句"] == [fragment]
     for gap in (["不明", 3, fragment], ["不明", "没有问过的事"]):
         with pytest.raises(ValueError):
             review(gap)

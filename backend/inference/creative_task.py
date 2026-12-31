@@ -43,6 +43,20 @@ class CreativeTask:
         return _HISTORY_LABELS.get(self.kind, label) + message
 
     @staticmethod
+    def answer_evidence(evidence):
+        """A fact and its source share a slot even when asked in separate questions."""
+        first = evidence[0]
+        labels = first.get("未知问句")
+        if not labels:
+            return evidence
+        gaps = first["未知项"]
+        display = {**first, "未知问句": [labels[i] for i in gaps if i in labels]}
+        display["未知项"] = [i for i in gaps if i not in labels]
+        if not display["未知项"]:
+            del display["未知项"]
+        return [display, *evidence[1:]]
+
+    @staticmethod
     def answer_boundary(evidence):
         scope = evidence[0]["知情范围"]
         delivery = ""
@@ -53,18 +67,20 @@ class CreativeTask:
                 delivery += "同序的通知之间不能确定先后。"
         elif sum("传话人" in item for item in evidence) > 1:
             delivery = "若问谁先通知，说明不能确定先后，不按摘录排列猜测。"
-        uncertain = "没把握的那一项"
+        targets = []
+        if "未知问句" in evidence[0]:
+            targets.append("未知问句所指的内容")
         if gaps := evidence[0].get("未知项"):
             positions = "、".join(map(str, gaps))
-            uncertain = f"未知的第{positions}项要点明对象，别用第几问代称"
-        uncertain += "，只说不清楚，不解释原因，也不推断谁没说过什么。"
-        if "未知问句" in evidence[0]:
-            uncertain += "未知问句只标明哪部分无法确认，不用已知安排替它作答。"
+            targets.append(f"未知的第{positions}项")
+        uncertain = "和".join(targets) or "没把握的那一项"
+        uncertain += "要点明对象，只说不清楚，不报序号，也不推断谁没说过什么。"
         if scope == "沿革":
             receipt = ""
             if any(item.get("dialogue_date") for item in evidence):
                 receipt = "按记录问获悉日期，只用明确送达的记录日。不要提及私下委托或其日期。晚收到旧消息不算新变更。"
-            unknown = "已知的安排照答。实际结果标为未知时，不拿旧值代答现状。" + uncertain if "未知项" in evidence[0] else ""
+            partial = "未知项" in evidence[0] or "未知问句" in evidence[0]
+            unknown = "已知的安排照答。实际结果标为未知时，不拿旧值代答现状。" + uncertain if partial else ""
             if "记录顺序" in evidence[0]:
                 current = unknown or "问现在就说最近一次记的值，不用问句里的猜测替代。"
                 return "\n两轮摘录内容相同，分别答出前后记录的值。" + current + "不推断期间经过或事件次数。" + receipt
@@ -89,9 +105,9 @@ class CreativeTask:
                     "若要对照，先在心里核实两边指的是不是同一对象和时点。缺少关联证据时，"
                     "用一句话点明还不能确认什么就停，不据此肯定或推翻整件事。"
                 )
-            elif delivery:
+            elif delivery or "转述" in methods:
                 reply = (
-                    "\n按问题逐项答结果，问到来源才讲来历。问变更后的值时，合并同一安排的原值和明确变更，"
+                    "\n逐项答结果，同一事实的来源和方式可以回答多个追问，问到才讲。问变更后的值时，合并同一安排的原值和明确变更，"
                     "算清后直接报结果，照旧的沿用原值。别把推算说成原话，也别用摘录条数推断总次数。"
                 )
             else:

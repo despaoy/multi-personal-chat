@@ -641,6 +641,10 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
         chronological = all("剧情事件" in quote for quote in quotes)
         for count in range(len(quotes), 0, -1):
             selected = quotes[-count:] if chronological else quotes[:count]
+            perspective = "知情范围" in selected[0]
+            task = request.creative_task
+            if perspective:
+                selected = task.answer_evidence(selected)
             evidence = dialogue_evidence_block(json.dumps(selected, ensure_ascii=False))
             content = current["content"]
             events = any("剧情事件" in quote for quote in selected)
@@ -654,8 +658,6 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
                     "\n请根据标注 scene 的原话核对两人的位置。开场地点和物品所在地点不能代替两人后来实际抵达的地点。"
                     "只有之后已发生的移动或更正能再次改变位置。"
                 )
-            perspective = "知情范围" in selected[0]
-            task = request.creative_task
             story_recall = task and task.kind == "story" and task.mode != "roleplay" and not scene
             if story_recall:
                 # Folded turns can be interleaved with the retained dialogue.
@@ -670,7 +672,7 @@ def _restore_dialogue(request: GenerationRequest, plan: GenerationPlan) -> Gener
             else:
                 content = evidence + "\n\n" + content
             if perspective:
-                content += request.creative_task.answer_boundary(selected)
+                content += task.answer_boundary(selected)
             candidate = {**current, "content": content}
             available = limit - _message_cost((*fixed, candidate))
             if available >= 0:
