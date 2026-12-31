@@ -352,6 +352,9 @@ def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None,
     selected = []
     for summary in summaries:
         evidence = list(summary.get("evidence", []))
+        if story:
+            # One excerpt must not fill both slots. A later repetition is a separate event.
+            evidence = list({(e["turn_id"], e["role"], e["quote"]): e for e in evidence}.values())
         if matches:
             source_ids = {source["turn_id"] for source in summary["sources"]}
             seen = {(item["role"], item["quote"]) for item in evidence}

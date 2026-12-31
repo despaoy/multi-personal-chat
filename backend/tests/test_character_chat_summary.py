@@ -813,6 +813,20 @@ def test_story_quote_order_ignores_partial_numeric_matches(reply):
     assert [item["quote"] for item in result[0]["evidence"]] == ["50元", "25元"]
 
 
+@pytest.mark.parametrize("second", ["开会时间是九点。", "开会时间是八点。"])
+def test_story_quotes_keep_later_notices_when_the_writer_repeats_an_excerpt(second):
+    first = dict(turn_id="a", role="user", quote="开会时间是八点。")
+    later = dict(turn_id="b", role="user", quote=second)
+    segment = {"summary": "开会安排。", "evidence": [first, first.copy(), later]}
+    story = [dict(id=item["turn_id"], message=item["quote"]) for item in (first, later)]
+    dates = {"a": "2026-01-01", "b": "2026-01-02"}
+    result = summaries_for_prompt([segment], "开会时间？", story_turns=story, dates=dates)
+    assert [(q["dialogue_date"], q["quote"]) for q in result[0]["evidence"]] == [
+        (dates["a"], first["quote"]), (dates["b"], second),
+    ]
+    assert len(segment["evidence"]) == 3
+
+
 @pytest.mark.parametrize("repeated", [False, True])
 def test_story_quotes_in_one_reply_need_unique_positions(repeated):
     before = {"role": "assistant", "quote": "她还不知道。"}
