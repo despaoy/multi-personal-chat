@@ -856,6 +856,23 @@ def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
     assert other not in quotes
 
 
+@pytest.mark.parametrize("intro", ["", "小梅来到戏院，"])
+def test_repeated_broadcast_leaves_space_for_a_continuation_without_a_new_subject(intro):
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    notice = "广播提醒夜子，茶水在西边领取。"
+    next_line = intro + "她陪修复师把其中两只送进了隔离室，其余的留在原处。"
+    turns = [("夜子签收了六只装古籍的恒湿箱，暂存在北库。", "嗯。"), (next_line, "好。"),
+             (notice, "我拿到茶了。"), (notice, "我不想喝茶。")]
+    path = [(dict(session_id="s", position=i, message=m, reply=r), True, False, i)
+            for i, (m, r) in enumerate(turns)]
+    question = "夜子，那些恒湿箱刚到时放在哪个库，送走一部分后那儿还剩几只？"
+    hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor="夜子")
+    quotes = [item["quote"] for _, item in matched_exchange(question, hits, "夜子")]
+    assert (next_line in quotes) == (not intro)
+    assert quotes.count(notice) == 2 and {"我拿到茶了。", "我不想喝茶。"} <= set(quotes)
+
+
 def _answer_evidence(result):
     current = result.plan.messages[-1]["content"]
     block = current.split("<dialogue_evidence", 1)[1].split(">", 1)[1].split("</dialogue_evidence>", 1)[0]

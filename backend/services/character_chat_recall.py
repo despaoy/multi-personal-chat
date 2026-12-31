@@ -481,6 +481,18 @@ def requested_day_leaders(ranked):
     return list(dict.fromkeys([*days.values(), *clues.values()]))[:MAX_RECOVERED_QUOTES]
 
 
+def _continues_subject(previous, line):
+    """A newly introduced person can be the pronoun's nearer antecedent."""
+    from jieba.posseg import cut
+
+    for word, tag in cut(line):
+        if tag.startswith("nr") and word not in previous:
+            return False
+        if word in {"她", "他", "它", "他们", "她们", "它们", "其中"}:
+            return True
+    return False
+
+
 def _continuation(hits, omitted, dates, question, actor):
     """Rank one pronominal follow-up on the authorized path, not as proof of receipt."""
     topic = {c for c in question if c.isalnum()} - set(actor + "你我的是了在有")
@@ -502,10 +514,10 @@ def _continuation(hits, omitted, dates, question, actor):
         if not 3 <= len(line) <= STORY_QUOTE_CHARS or line.endswith(("?", "？")):
             continue
         overlap = topic.intersection(line)
-        if not overlap or actor in line or not re.search(r"[她它]|(?<!其)他|其中", line):
+        if not overlap or actor in line:
             continue
         relevance = len(anchor | overlap)
-        if relevance >= coverage and relevance > score:
+        if relevance >= coverage and relevance > score and _continues_subject(item["quote"], line):
             score = relevance
             best = (dict(session_id=after["session_id"], position=position + 1, sequence=0, continuation=True),
                     _quote(after, role, line, dates))
@@ -1036,7 +1048,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     hits.extend(pair for pair in deferred if pair not in hits and exchange_key(pair[0]) not in paired)
     if perspective and semantic and len(hits) == 2 and (middle := _between_matches(hits, omitted, dates, query)):
         hits.append(middle)
-    if perspective and semantic and actor and limit == STORY_READER_LIMIT and not mixed_scene and not exchanges:
+    if (perspective and semantic and actor and limit == STORY_READER_LIMIT and not mixed_scene
+            and (not exchanges or len(hits) < limit)):
         continuation = _continuation(hits, omitted, dates, question, actor)
         if continuation and not any(story_position(hit) == story_position(continuation) for hit in hits[:limit]):
             hits.insert(min(len(hits), limit - 1), continuation)
