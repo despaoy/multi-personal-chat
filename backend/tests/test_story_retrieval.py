@@ -1126,6 +1126,39 @@ async def test_nested_relationship_has_one_citable_source(story_session, edited_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("restore", [False, True])
+async def test_blank_forks_keep_the_stage_of_a_manual_address(story_session, restore):
+    repo, root = story_session
+    first = repo.create("1", root["character_id"], "起点", hypothesis="夜子叫玩家青竹。",
+                        creative=root["state"]["creative"])
+
+    def fork(session, premise=""):
+        turn = repo.commit_turn(session, "one", "风吹过树林。", "好。", "test")
+        return repo.create("1", root["character_id"], "分叉", hypothesis=premise, source_session_id=session["id"],
+                           source_revision=session["revision"] + 1, source_turn_id=turn["id"])
+
+    def rename(session, name):
+        return repo.update_relationship("1", session["id"], session["revision"], "familiar", f"夜子叫玩家{name}。")
+
+    second = fork(rename(first, "阿紫"), "夜子叫玩家小红。")
+    if restore:
+        second = rename(rename(second, "青竹"), "阿紫")
+    branch = fork(fork(second))
+    reviews = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            assert not any(name in str(messages) for name in ("青竹", "小红", "阿紫"))
+            return "不清楚。"
+        reviews.append(json.loads(messages[-1]["content"]))
+        return '["不明"]'
+
+    await generate_character_response(prepare_request(branch, [], "夜子，我叫什么名字？", complete_path=True), generate)
+    review, = reviews
+    assert review["references"][0]["调整于"] == ("剧情阶段2开场后" if restore else "剧情阶段1开场后")
+
+
+@pytest.mark.asyncio
 async def test_namesake_identity_disambiguates_without_becoming_a_citable_source(story_session):
     from services.character_chat_selection import StorySelectionError
 

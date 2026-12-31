@@ -151,6 +151,9 @@ def _branch_premise_for_prompt(session, branch_edits):
     return premise, edits
 
 
+_OPENING_SEPARATOR = "\n后续调整："
+
+
 def _branch_openings(session, turns, premise, edits):
     """Locate each new premise from the inherited snapshots, never by splitting user text."""
     if not premise or session["mode"] != "branch":
@@ -162,14 +165,14 @@ def _branch_openings(session, turns, premise, edits):
         current = snapshot.get("hypothesis", "")
         if current == previous:
             continue
-        prefix = previous + "\n后续调整：" if previous else ""
+        prefix = previous + _OPENING_SEPARATOR if previous else ""
         if not current.startswith(prefix):
             return ()
         # Manual changes belong after their original premise, even if its text repeats.
         text = current[len(prefix):] + "".join(change for offset, change in sorted(edits.values()) if offset == len(current))
         openings.append((len(inherited) + len(turns) - i, text))
         previous = current
-    if "\n后续调整：".join(text for _, text in openings) != premise:
+    if _OPENING_SEPARATOR.join(text for _, text in openings) != premise:
         return ()
     # A new child can have inherited openings before its first local turn.
     return tuple(openings) if openings and (openings[0][0] or inherited) else ()
@@ -575,13 +578,24 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
         # Keep perspective next to each opening, even when it moves back into history.
         voice = f"【已生效的开场，玩家陈述，我指玩家，你指{settings['name']}】" if in_character else "【已生效的开场】"
         openings = tuple((back, voice + text) for back, text in openings)
-        premise = "\n后续调整：".join(text for _, text in openings) if openings else voice + premise
+        premise = _OPENING_SEPARATOR.join(text for _, text in openings) if openings else voice + premise
     review_notes = ()
     identity = None
     reviewed_reference = {}
+    numbered = bool(starts) and len(openings) == len(review_parts)
     if review_role:
         if has_actor_card(creative["settings"], settings["name"]):
             identity = settings["persona"]
+        if numbered and not (updated_after or mixed_scene or recall_start) and "summary" in edits:
+            # Empty forks can leave the last numbered premise several generations back.
+            # Only reference a stage already visible to this review, never its private text.
+            end = 0
+            for i, (_, text) in enumerate(review_parts, 1):
+                end += len(text)
+                if end == edits["summary"][0]:
+                    updated_after = f"剧情阶段{i}"
+                    break
+                end += len(_OPENING_SEPARATOR)
         # A scoped review may omit inherited premises. Keep the timing on the
         # relationship itself without copying it into the citable opening.
         review_notes = _roleplay_references(
@@ -732,7 +746,6 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                 if character and not mixed_scene and not hits and (recall_start or sensitive):
                     return StoryView([{"知情范围": "不明", "事实状态": "未知"}], reference_context([], reviewed=True))
                 # Only raw openings can be cited. Manual relationship text belongs to references.
-                numbered = starts and len(openings) == len(review_parts)
                 parts = [voice + (f"【剧情阶段{i}】" if numbered else "") + text
                          for i, (_, text) in enumerate(review_parts, 1)]
                 hypothesis = ""
@@ -746,7 +759,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     # The combined premise also contains inherited openings outside the allowed path.
                     hypothesis = voice + opening if opening else ""
                 elif character and session["hypothesis"]:
-                    hypothesis = "\n后续调整：".join(parts) if parts else voice + session["hypothesis"]
+                    hypothesis = _OPENING_SEPARATOR.join(parts) if parts else voice + session["hypothesis"]
                 quotes = await select_story(message, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity,
                                             identity_for=identity_for, today=today,
