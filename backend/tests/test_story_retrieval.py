@@ -490,6 +490,30 @@ def test_unknown_question_can_only_quote_the_question(scope):
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
+    from services.character_chat_selection import _selected
+
+    known = "东厅七点开"
+    full = known + "，票价二十元那一栏阿言没看清"
+    pool = [{"quote": full + "。"}]
+    fact = ["目睹", "成立", 1, known]
+
+    def select(span):
+        unknown = ["目睹", "不明", 1, span]
+        facts = [fact, unknown]
+        return _selected([scope, *(facts[::-1] if reverse else facts)], pool, "阿言")
+
+    item, = select(full)
+    assert item["quote"] == known and "二十元" not in str(item)
+    assert item["知情范围"] == "部分"
+    assert item["提问顺序"] == (2 if reverse else 1)
+    assert item["未知项"] == ([1] if reverse else [2])
+    with pytest.raises(ValueError, match="Invalid story excerpt"):
+        select(full.replace("二十元", "三十元"))
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_trailing_unknown_requires_an_independently_located_question(scope):
     from services.character_chat_selection import _selected
 

@@ -441,6 +441,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         raise ValueError("Invalid knowledge scope")
 
     selected = {}
+    inconclusive = {}
     relays = {}
     sources = set()
     deliveries = set()
@@ -518,6 +519,14 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                   if relay and i == delivery else _find_excerpt(candidate["quote"], span))
         if offset < 0:
             raise ValueError("Invalid story excerpt")
+        # Check uncertain spans against the source, but never merge them into
+        # an answer. They can repeat a known fact before a separate clause.
+        if status == "不明":
+            if (i, offset) in inconclusive:
+                raise ValueError("Duplicate story fact")
+            inconclusive[i, offset] = span
+            gaps.add(position)
+            continue
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -532,7 +541,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                     and {method, prior_method} == {"亲历", "目睹"} and _distinct_events(previous["quote"], span)):
                 raise ValueError("Duplicate story fact")
         if key in selected:
-            if not ordered or status == "不明" or relay != relays[key]:
+            if not ordered or relay != relays[key]:
                 raise ValueError("Duplicate story fact")
             shared = selected[key]
             if shared["quote"] != span:
@@ -544,7 +553,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             if shared["事实状态"] != status:
                 shared["事实状态"] = "以原文为准"
             continue
-        relays[key] = relay if status != "不明" else None
+        relays[key] = relay
         # Verify the delivery path even when the answer only needs the result.
         item = {**candidate, "quote": span, "事实状态": status}
         # Arrival is part of the timeline even when the messenger is omitted.
@@ -562,17 +571,18 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         selected[key] = item
     if len(sources) > MAX_RECOVERED_QUOTES:
         raise ValueError("Too many story sources")
-    if not selected:
-        raise ValueError("Partial knowledge requires evidence")
-    # A separate answer to "who?" can shift the channel into the speaker slot.
-    # Keep its question position, but never attribute the same delivery to its channel.
     for key, item in selected.items():
+        unknown = inconclusive.get(key[:2])
+        if unknown and not (ordered and item["事实状态"] == "成立" and len(item["quote"]) < len(unknown)
+                            and _distinct_events(item["quote"], unknown)):
+            raise ValueError("Duplicate story fact")
+        # A separate answer to "who?" can shift the channel into the speaker slot.
+        # Keep its question position, but never attribute the same delivery to its channel.
         if "传话人" not in item or "传递方式" in item:
             continue
         if (key[3], item["quote"], item["传话人"]) in deliveries:
             del item["传话人"]
-    # Verify even inconclusive excerpts, but never expose them as answer evidence.
-    verified = [key for key in sorted(selected) if selected[key]["事实状态"] != "不明"]
+    verified = sorted(selected)
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
@@ -599,17 +609,14 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     if scope in ("不知", "不明") or (scope == "全部" and len(known) != len(facts)):
         raise ValueError("Inconsistent knowledge scope")
     if infer_scope:
-        scope = "部分" if gaps or len(known) < len(selected) else "全部"
+        scope = "部分" if gaps else "全部"
     for item in known:
         item["知情范围"] = scope
         # Compare deliveries before interpreting a denial as a correction of the player's premise.
         if ordered and item["事实状态"] == "否定":
             item["事实状态"] = "以原文为准"
-    if ordered and scope == "部分":
-        # Keep unknown positions even after removing inconclusive excerpts.
-        gaps.update(item["提问顺序"] for item in selected.values() if item["事实状态"] == "不明")
-        if gaps:
-            known[0]["未知项"] = sorted(gaps)
+    if ordered and scope == "部分" and gaps:
+        known[0]["未知项"] = sorted(gaps)
     return known
 
 
