@@ -573,7 +573,7 @@ class CharacterChatRepository:
                 if name in titles:
                     roles.append(role)
                 elif verified and not roles and not denial:
-                    denial = contains_knowledge_denial(turn[field], name)
+                    denial = contains_knowledge_denial(turn[field], name, titles)
                 if spans := recipient_spans(turn[field], titles, name):
                     turn.setdefault("recipient_spans", {})[role] = spans
             # Missing roles on legacy snapshots mean "consult the previous checkpoint".

@@ -500,6 +500,12 @@ async def test_numeric_marker_uses_the_same_complete_value_on_write_and_read(bra
     ("司书不知道母亲是银狐。", False),
     ("馆员把门票改成八元，没通知司书。", False),
     ("馆员把门票改成八元，司书不知情。", False),
+    ("青竹通知白鹭带木桌，司书不知情。", False),
+    ("馆员打电话通知司书门票改成八元，电话却没接通。", False),
+    ("馆员发短信告诉司书，门票改成八元，司书没收到。", False),
+    ("馆员打电话通知司书门票改成八元，白鹭没接电话。", True),
+    ("馆员打电话通知司书门票改成八元，电话没接通，后来当面说了。", True),
+    ("司书先看到价目表，馆员打电话通知司书门票改成八元，电话没接通。", True),
     ("馆员把门票改成八元，没通知司书晴。", True),
     ("司书看到蓝旗，司书不知道母亲是银狐。", True),
     ("司书不知道母亲是银狐，后来青竹告诉了司书。", True),
@@ -512,9 +518,10 @@ def test_actor_clue_filter_uses_source_cards_and_preserves_summary(branch, line,
     sid = session["id"]
     card = dict(id="other", kind="character", title="司书", content="琴师", enabled=True, locked=False)
     config = session["state"]["creative"]
-    with_card = {**config, "settings": [card]}
-    if namesake:
-        session = repo.update_creative("1", sid, session["revision"], with_card)
+    recipient = dict(card, id="recipient", title="白鹭")
+    with_card = {**config, "settings": [card, recipient]}
+    session = repo.update_creative("1", sid, session["revision"],
+                                   with_card if namesake else {**config, "settings": [recipient]})
     turn = repo.commit_turn(session, "first", line, "风起了。", "test")
     session = repo.update_creative("1", sid, session["revision"] + 1, config if namesake else with_card)
     marker = dict(turn_id=turn["id"], character_id=session["character_id"], role="user",

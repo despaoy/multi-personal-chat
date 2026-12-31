@@ -252,6 +252,12 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
     name = (session or {}).get("character", {}).get("settings", {}).get("name")
     actor = name_key(name) if name else ""
     pending = []
+
+    def hidden(marker, quote, denial, titles):
+        if denial and (not titles or contradicts_knowledge(quote, name, marker["method"], titles)):
+            return True
+        return bool(titles and other_recipient(quote, actor, titles))
+
     for item in _verified_knowledge(summaries, turns, revision):
         marker, turn, quote, _ = item
         if not name or marker.get("character_id") != session["character_id"]:
@@ -265,10 +271,9 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.
             role = marker["role"]
-            if denial and role not in turn.get("namesake_roles", ("user", "assistant")):
-                continue
             recipient = inherited_recipient(turn, role, quote)
-            if not recipient or not other_recipient(quote, actor, {recipient}):
+            identified = role not in turn.get("namesake_roles", ("user", "assistant"))
+            if not hidden(marker, quote, denial and identified, {recipient} if recipient else set()):
                 yield item
         elif start_states:
             pending.append((item, denial))
@@ -281,11 +286,8 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
     for item, denial in pending:
         marker, turn, quote, _ = item
         titles = starts.get((turn["id"], marker["role"]))
-        if titles is not None:
-            if denial and actor not in titles:
-                continue
-            if titles and other_recipient(quote, actor, titles):
-                continue
+        if titles is not None and hidden(marker, quote, denial and actor not in titles, titles):
+            continue
         yield item
 
 

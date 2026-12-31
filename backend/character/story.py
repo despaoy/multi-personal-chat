@@ -212,11 +212,18 @@ def _explicitly_unknown(text, actor, start, end, *, whole=False):
     return False
 
 
-def contradicts_knowledge(quote, character, method):
+def contradicts_knowledge(quote, character, method, titles=()):
     """A clue covers the entire sentence. Retain mixed or ambiguous evidence."""
     text = name_key(quote).rstrip("。！!；;")
     name = name_key(character)
-    if not name or text.count(name) != 1:
+    if not name or name not in text:
+        return False
+    # A missed receipt can name the listener twice. A separate observation or
+    # a later call in the same sentence can still justify a whole-line clue.
+    longer = {t for t in titles if t != name and t.startswith(name)}
+    if method == "转述" and missed_notice(text, name, longer, 0, len(text), whole=True):
+        return True
+    if text.count(name) != 1:
         return False
     actor = re.escape(name)
     if _explicitly_unknown(text, actor, 0, len(text), whole=True):
@@ -226,10 +233,10 @@ def contradicts_knowledge(quote, character, method):
     return bool(re.fullmatch(rf"[^，,。！？!?；;\n]+[，,]\s*(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}", text))
 
 
-def contains_knowledge_denial(text, actor):
+def contains_knowledge_denial(text, actor, titles=()):
     """Check the same complete sentences as summary clues, including undelivered reports."""
     return bool(actor and actor in name_key(text)) and any(
-        contradicts_knowledge(line, actor, "转述") for line in quote_lines(text, dialogue=True)
+        contradicts_knowledge(line, actor, "转述", titles) for line in quote_lines(text, dialogue=True)
     )
 
 
@@ -265,7 +272,7 @@ def missed_receipt(clause, character, channel):
     ))
 
 
-def addressed_messages(text, character, longer):
+def addressed_messages(text, character, longer, *, whole=False):
     """Yield each phone or SMS notice's range and explicit failure, preserving source offsets."""
     try:
         outside, _ = masked_quotes(text)
@@ -274,6 +281,10 @@ def addressed_messages(text, character, longer):
     for address in re.finditer(r"(电话|短信)(?:已|已经)?" + ADDRESS_PATTERN, outside):
         if not addresses_actor(address, character, longer):
             continue
+        if whole:
+            prefix = outside[:address.start()]
+            if name_key(character) in name_key(prefix) or re.search(r"[，,。；;！？!?\n]", prefix):
+                continue
         clauses = re.finditer(r"[^，,。；;！？!?\n]+", outside[address.end():])
         message = next(clauses)
         # “通知夜子，七点开船” separates the address from its message.
@@ -285,16 +296,18 @@ def addressed_messages(text, character, longer):
                 stop = address.end() + body.end()
         missed = False
         if outside.startswith(("，", ","), stop):
-            following = re.split(r"[，,。；;！？!?\n]", outside[stop + 1:], maxsplit=1)[0]
+            following = outside[stop + 1:]
+            if not whole:
+                following = re.split(r"[，,。；;！？!?\n]", following, maxsplit=1)[0]
             missed = missed_receipt(following, character, address[1])
         yield address.start(), stop, missed
 
 
-def missed_notice(text, character, longer, start, end):
+def missed_notice(text, character, longer, start, end, *, whole=False):
     if not re.search("没|未|无法", text):
         return False
     return any(failed and start < right and end > left
-               for left, right, failed in addressed_messages(text, character, longer))
+               for left, right, failed in addressed_messages(text, character, longer, whole=whole))
 
 
 def check_disclosure(text, span, character, offset=None, *, longer=()):
