@@ -1934,6 +1934,78 @@ for (const target of ['keep', 'remove']) test(`deleting a chat only clears its o
   }
 });
 
+test('continuation protects revised relationship text across navigation and preview changes', async () => {
+  const previous = globalThis.window;
+  const prompts = [], submissions = [];
+  let discard = false, revision = 3, renderer;
+  globalThis.window = { location: new URL('http://test/chat?character=copy'), history: { replaceState() {} },
+    confirm(message) { prompts.push(message); return discard; } };
+  const source = { id: 'old', title: '旧旅途', revision, character_id: character.id, mode: 'initial' };
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [source] }),
+    listSharedChatMemories: async () => ({ memories: [] }),
+    getContinuationPreview: async id => ({
+      source_session_id: id, source_revision: revision, character_revision: 2, previous_character_revision: 1,
+      changes: {}, relationship: { stage: 'familiar', summary: '原摘要' + revision }, memories: [],
+    }),
+    createCharacterChat: async body => { submissions.push(body); throw new Error('断线'); },
+  });
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default)); });
+    const input = id => renderer.root.findByProps({ id });
+    const revised = () => input('revised-relationship-summary');
+    const check = async label => {
+      const item = renderer.root.findAllByType('label').find(node => text(node).includes(label));
+      await act(async () => item.findByType('input').props.onChange({ target: { checked: true } }));
+    };
+    const submit = () => act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    await change(input('chat-source'), source.id);
+    await check('修订后带入');
+    await change(revised(), '只保留钥匙');
+    await click(renderer, '刷新继承预览');
+    assert.equal(revised().props.value, '只保留钥匙');
+    assert.equal(prompts.length, 0);
+    await change(input('chat-source'), '');
+    assert.equal(input('chat-source').props.value, source.id);
+    await click(renderer, source.title);
+    assert.equal(prompts.length, 2);
+    assert.equal(revised().props.value, '只保留钥匙');
+
+    await check('保留完整关系');
+    await check('确认使用所展示的新设定');
+    assert.equal(prompts.length, 2);
+    await submit();
+    assert.equal(prompts.length, 3);
+    assert.equal(submissions.length, 0);
+    await check('修订后带入');
+    assert.equal(revised().props.value, '只保留钥匙');
+
+    revision++;
+    await click(renderer, '刷新继承预览');
+    assert.equal(prompts.length, 4);
+    for (const message of prompts) assert.doesNotMatch(message, /只保留钥匙/);
+    assert.equal(revised().props.value, '只保留钥匙');
+    assert.match(text(renderer.root), /原摘要3/);
+    await check('确认使用所展示的新设定');
+    assert.equal(button(renderer, '开始聊天').props.disabled, true);
+    await submit();
+    assert.equal(submissions.length, 0);
+
+    discard = true;
+    await click(renderer, '刷新继承预览');
+    assert.equal(prompts.length, 5);
+    assert.equal(revised().props.value, '原摘要4');
+    await check('确认使用所展示的新设定');
+    await submit();
+    assert.equal(submissions[0].source_revision, revision);
+    assert.equal(submissions[0].revised_relationship_summary, '原摘要4');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
 test('continuation binds a new source edition only after user selection', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = { location: new URL('https://chat.example.invalid/chat'), history: { replaceState() {} } };

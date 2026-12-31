@@ -428,11 +428,14 @@ function ChatWorkspace() {
     unsavedMemory,
   ];
   const branchDraft = branch && (branch.title || branch.hypothesis) ? '未保存的分支名称与剧情前提' : undefined;
+  const summaryDraft = preview && revisionDraft !== undefined && revisionDraft !== (preview.relationship.summary ?? '')
+    ? '未保存的关系摘要修订' : undefined;
   const creationDraft = creation && (creation.premise || creation.config !== DEFAULT_CREATIVE)
-    ? '尚未创建的剧情前提与设定' : undefined;
+    ? '尚未创建的剧情前提与设定' : summaryDraft;
 
   async function createSession(body: CreateCharacterChat) {
-    if (!confirmDiscard(...sessionDrafts, !session ? branchDraft : undefined)) return;
+    if (!confirmDiscard(...sessionDrafts, !session ? branchDraft : undefined,
+      body.revised_relationship_summary === undefined ? summaryDraft : undefined)) return;
     // A summary can advance the parent while a branch receipt is in flight.
     // Replay the original revision until the form changes or the server rejects it.
     const payload = JSON.stringify(body.source_turn_id ? { ...body, source_revision: undefined } : body);
@@ -984,12 +987,19 @@ function ChatWorkspace() {
             setPreviewNeedsRefresh(true);
             const updated = await api.getContinuationPreview(source);
             if (request !== previewRequest.current) return;
+            const changed = updated.source_revision !== preview?.source_revision
+              || updated.character_revision !== preview?.character_revision
+              || updated.relationship.summary !== preview?.relationship.summary;
+            if (changed && revisionDraft !== updated.relationship.summary && !confirmDiscard(summaryDraft)) {
+              setError('来源已更新，已保留当前修订。请先复制需要的内容，再刷新继承预览。');
+              return;
+            }
             setExcludedMemories(updated.memories.filter(memory => selected.get(memory.id) !== memory.content)
               .map(memory => memory.id));
             if (sourceSelection === 'latest' && latestEdition?.id !== updated.latest_source_corpus?.id) {
               setSourceSelection('default');
             }
-            setRevisionDraft(undefined);
+            if (changed) setRevisionDraft(undefined);
             setPreview(updated);
             setPreviewNeedsRefresh(false);
           })}>刷新继承预览</Button>}
