@@ -2218,6 +2218,48 @@ def test_semantic_leader_can_be_the_envelope_instead_of_its_contents(monkeypatch
     assert [item["quote"] for item in _shortlist(question, hits, True)] == lines[:1]
 
 
+def test_marked_paraphrase_keeps_requested_day_between_repeated_endpoints(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            return np.array([[0.9] if "工作" in text else [0.3] for text in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+
+    lines = ["我在南岸书店当过店员。"] * 17
+    lines[1] = "我去了港口的渔具铺当伙计。"
+    rows = [(dict(id=str(i), session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    hints = {(i, "user", line) for i, line in enumerate(lines)}
+    dates = {str(i): f"2025-01-{i + 1:02}" for i in range(len(lines))}
+
+    def candidates(day, *, shortlist=False):
+        question = f"按记录，{day}你提过在哪儿工作吗？"
+        hits = story_candidates(question, rows, len(rows), 0, dates, limit=48, semantic=True,
+                                perspective=True, hints=hints)
+        if shortlist:
+            pool = _shortlist(question, hits, True, roleplay=True)
+            return [q["dialogue_date"] for q in pool if "dialogue_date" in q]
+        return sorted(loc["position"] for loc, _ in hits)
+
+    assert candidates("1月3日") == [0, 1, 2, 16]
+    assert candidates("1月1日") == [0, 1, 16]
+    assert candidates("2024-01-03") == [0, 1, 16]
+    assert candidates("2024-01-03", shortlist=True) == []
+    assert candidates("1月2日", shortlist=True) == ["2025-01-02"]
+    rows.extend((dict(id=str(i), session_id="s", position=i, message=f"我提过在哪儿工作，工作安排编号{i}。",
+                      reply="嗯。"), True, False, i) for i in range(17, 67))
+    assert 2 in candidates("1月3日")
+    assert candidates("1月3日", shortlist=True) == ["2025-01-03"]
+    rows[3] = (rows[3][0], False, False, 3)
+    assert 2 not in candidates("2025-01-03")
+
+
 def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
     from services.character_chat_recall import story_candidates
 

@@ -403,6 +403,10 @@ def _requested_dates(question):
     return dates
 
 
+def _requested_day(day, requested):
+    return day and (day in requested or day[4:] in requested)
+
+
 def _between_matches(hits, omitted, dates, query):
     """Find a unique intervening line linked to each endpoint by a different cue."""
     (start, left), (end, right) = sorted(hits, key=story_position)
@@ -469,7 +473,7 @@ def _repeated_exchanges(rows, ranked, omitted, dates, requested):
                 if requested:
                     for i in indices:
                         day = rows[i][1].get("dialogue_date")
-                        if day and (day in requested or day[4:] in requested):
+                        if _requested_day(day, requested):
                             priority[text, i] = None
         for text, i in priority:
             loc = rows[i][0]
@@ -520,6 +524,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     needles = terms | query | topics
     extra = {}
     diversify = perspective and semantic and limit > STORY_READER_LIMIT
+    requested = _requested_dates(question) if perspective and dates else set()
     hinted_turns = {(pos, role) for pos, role, _ in hints} if diversify else set()
     hinted = []
     hint_patterns = Counter()
@@ -598,7 +603,20 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
                     key = (*identity, None)
                     if check_hint and (turn["position"], role, line) in hints:
                         location["knowledge_hint"] = True
-                        key = (*identity, "earliest" if (*identity, "latest") in extra else "latest")
+                        day = dates.get(turn["id"]) if requested else None
+                        if _requested_day(day, requested):
+                            location["requested_day"] = day
+                        latest = (*identity, "latest")
+                        key = (*identity, "earliest") if latest in extra else latest
+                        # Preserve a requested day only when an older occurrence would displace it.
+                        if requested and key in extra and len(hinted) < limit:
+                            prior = extra[key]
+                            displaced = prior[0].get("requested_day")
+                            dated_key = (*identity, displaced)
+                            if (displaced and displaced != day and dated_key not in extra
+                                    and displaced != extra[latest][0].get("requested_day")):
+                                extra[dated_key] = prior
+                                hinted.append(dated_key)
                         if key not in extra:
                             # Keep recent receipts intact. Older distinct clues may replace
                             # surplus numbered copies before the embedding batch is sealed.
@@ -734,7 +752,6 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     dated = {}
     restored = []
     exchanges = []
-    requested = _requested_dates(question) if perspective and dates else set()
     if perspective and len(ranked) >= 2:
         exchanges = list(islice(_repeated_exchanges(rows, ranked, omitted, dates, requested), fact_budget // 2))
     if exchanges or len(ranked) > fact_budget or (neighbors and len(ranked) > MAX_RECOVERED_QUOTES):
@@ -751,7 +768,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
             location, item = rows[i][:2]
             key = (location["session_id"], item.get("阶段"), item["role"], item["quote"])
             date = item.get("dialogue_date")
-            if not group_dates or (date and (date in requested or date[4:] in requested)):
+            if not group_dates or _requested_day(date, requested):
                 key += (date,)
             mentions_actor = name and name in name_key(item["quote"])
             if mentions_actor:
@@ -914,6 +931,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         # tail slots for verified paraphrases, which must still pass vector ranking.
         if hinted:
             marked = [key for key in hinted if key not in direct]
+            if requested:
+                marked.sort(key=lambda key: "requested_day" not in extra[key][0])
             reserve = min(len(marked), MAX_RECOVERED_QUOTES, limit - STORY_READER_LIMIT)
             hits = hits[:limit - reserve]
             split = max(0, STORY_READER_LIMIT - len(hits))

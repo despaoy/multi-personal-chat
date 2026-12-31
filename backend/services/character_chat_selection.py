@@ -102,6 +102,10 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         query, *documents = get_default_embedding_provider().embed_texts([question, *(q["quote"] for _, q in hits)])
         scores = [doc @ query for doc in documents]
         order = sorted(range(len(hits)), key=lambda i: -scores[i])
+        # An explicit conversation date distinguishes even identical embeddings.
+        dated = []
+        if roleplay and not scenes:
+            dated = [i for i in order if hits[i][0].get("requested_day") and scores[i] > 0][:1]
         small = len(order) <= MAX_RECOVERED_QUOTES
         if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
             if roleplay and (direct or not small):
@@ -120,7 +124,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                        if rank > protected and protected <= i < direct}
             lexical = iter(sorted(product, key=product.get))
             order = [next(lexical) if i in product else i for i in order]
-        indices = list(dict.fromkeys([*range(min(direct, protected)), *order]))
+        indices = list(dict.fromkeys([*range(min(direct, protected)), *dated, *order]))
         budget = MIXED_FACT_BUDGET if scenes else limit
         if scenes and len(hits) > limit and direct >= budget:
             indices = _diverse_fact_order(indices, scores, documents, budget)
