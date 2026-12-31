@@ -4,7 +4,7 @@ import re
 from unicodedata import normalize
 
 from character.quoted_erasure_authority import masked_quotes
-from character.story_quotes import quote_lines
+from character.story_quotes import quote_lines, quote_spans
 
 
 def name_key(text):
@@ -127,8 +127,11 @@ def individual_recipient(header, titles):
     tail = header[len(title):].strip()
     # The card already fixes the name boundary. Guessing new words here can
     # merge a verb and adjective (“带新” in “带新的道具”) into a modifier.
+    # A clock time can span several numeral tokens. Other counts may be
+    # part of a group name (“白鹭三队”), so only skip an explicit time.
+    tail = re.sub(r"^(?:[零〇一二两三四五六七八九十]{1,3}|\d{1,2})点(?:半|钟)?", "", tail)
     words = cut(tail, HMM=False)
-    word, tag = next(words)
+    word, tag = next(words, ("", ""))
     if tag == "t":  # “通知白鹭明早带木桌” still addresses only 白鹭.
         tail = tail[len(word):]
         word, tag = next(words, ("", ""))
@@ -250,7 +253,9 @@ def other_recipient(text, actor, names, start=None, end=None):
     if not match or not (recipient := individual_recipient(name_key(match[1]), names)):
         return False
     # The actor may have witnessed the dispatch or received a separate report.
-    if recipient == actor or actor in name_key(outside).replace(recipient, "") or re.search("[我你]", outside):
+    # An explicit departure sets the time of the dispatch, not a witness.
+    context = re.sub(rf"^{re.escape(actor)}(?:走|离开|离场)(?:之)?后[，,]", "", name_key(outside))
+    if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", outside):
         return False
     right = match.end()
     if name_key(match[1]) == recipient:
@@ -314,8 +319,14 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character:
         return
-    if longer and offset is not None and other_recipient(text, name_key(character), longer, offset, offset + len(span)):
-        raise ValueError("Evidence explicitly withheld from character")
+    if longer and offset is not None:
+        # A mention in another sentence does not make the actor a witness.
+        stop = offset + len(span)
+        for left, right in quote_spans(text, dialogue=True):
+            if left < stop and right > offset and other_recipient(
+                text[left:right], name_key(character), longer, offset - left, stop - left
+            ):
+                raise ValueError("Evidence explicitly withheld from character")
     if name_key(character) not in name_key(text):
         return
     # Facts have an anchored position. Sender and channel can recur in a later public dispatch.

@@ -480,6 +480,15 @@ def _disclosure_context(candidates, original, source, character, *spans):
     return visible
 
 
+def _setting_recipients(fields, references, character):
+    # Only current creative notes have a title. Today's cast cannot establish
+    # who was addressed in an opening, saved memory or relationship summary.
+    if not character or len(fields) != 2 or not fields[0]:
+        return ()
+    return {name_key(ref["title"]) for ref in references
+            if ref.get("kind") == "人物卡" and ref.get("title")} - {name_key(character)}
+
+
 def _background_excerpt(record, openings, references, character):
     """Keep non-dialogue sources separate from positive candidate and relay IDs."""
     if not isinstance(record, list) or not record or record[0] not in ("开场", "父开场", "资料"):
@@ -510,7 +519,8 @@ def _background_excerpt(record, openings, references, character):
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
         if stage:
             context["阶段"] = stage
-    offset = _field_offset(fields, span, character=character)
+    recipients = _setting_recipients(fields, references, character)
+    offset = _field_offset(fields, span, character=character, longer=recipients)
     if offset < 0:
         raise ValueError("Invalid background excerpt")
     return source, fields, offset, {"role": "user", "quote": span, **context, "事实状态": "成立"}
@@ -1144,7 +1154,8 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
                                    context=context):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
     for source, (fields, item, spans) in backgrounds.items():
-        for span in _ordered_spans(fields, spans, character):
+        recipients = _setting_recipients(fields, references, character)
+        for span in _ordered_spans(fields, spans, character, recipients):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
     # Only compare intact sources. Masking an unrelated notice must not erase

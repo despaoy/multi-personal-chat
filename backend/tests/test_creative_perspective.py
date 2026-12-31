@@ -1,14 +1,16 @@
 """Perspective belongs to the active writing task, not every earlier speaker."""
 
+import json
+
 import pytest
 
 from character.library import CharacterSettings
 from db.database import SQLiteDB
 from inference.creative_task import CreativeTask
-from inference.generation_request import build_generation_request
+from inference.generation_request import build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
 from services.character_chat import prepare_request
-from services.character_chat_selection import _selected
+from services.character_chat_selection import StorySelectionError, _selected
 
 
 @pytest.mark.parametrize(("mode", "kind", "label"), [
@@ -47,6 +49,58 @@ def test_perspective_in_compiled_context(tmp_path, mode, kind, label):
     assert ("戏外讨论" in system) == (kind == "discussion")
     assert ("他人心声" in system) == (kind != "discussion")
     assert ("叙述者" in system) == (mode == "novel")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["仅结果", "沿革"])
+@pytest.mark.parametrize("line,known", [
+    ("青竹打电话通知白鹭七点开船。", False),
+    ("青竹打电话通知白鹭，七点开船。", False),
+    ("白鹭是夜子的姐姐。青竹打电话通知白鹭七点开船。", False),
+    ("夜子离场后，青竹打电话通知白鹭七点开船。", False),
+    ("夜子离场后，青竹打电话通知白鹭和夜子七点开船。", True),
+    ("青竹打电话通知白鹭七点开船。之后青竹通知夜子带伞。", False),
+    ("青竹打电话通知白鹭带伞。之后青竹通知夜子七点开船。", True),
+    ("青竹打电话通知白鹭和夜子七点开船。", True),
+    ("青竹打电话通知白鹭三队七点开船。", True),
+    ("夜子亲眼看到青竹打电话通知白鹭七点开船。", True),
+])
+async def test_first_question_checks_the_recipient_in_a_character_card(tmp_path, line, known, scope):
+    db = SQLiteDB(tmp_path / "card.db")
+    try:
+        repo = CharacterChatRepository(db)
+        char = repo.characters.create("1", CharacterSettings(name="夜子", persona="谨慎", greeting="你好。"))
+        card = dict(id="bird", kind="character", title="白鹭", content=line, enabled=True, locked=False)
+        session = repo.create("1", char["id"], "渡口", creative=dict(
+            mode="roleplay", sources="explicit", temperature=0.8, settings=[card],
+        ))
+        request = prepare_request(session, [], "几点开船？", complete_path=True)
+    finally:
+        db.close_connection()
+
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            calls.append("answer")
+            assert "七点" in str(messages)
+            return "七点。"
+        refs = json.loads(messages[-1]["content"])["references"]
+        index = next(i for i, ref in enumerate(refs, 1) if ref["content"] == line)
+        calls.append("review")
+        records = [["资料", index, "七点"]]
+        if scope == "沿革":
+            persona = next(i for i, ref in enumerate(refs, 1) if "谨慎" in ref["content"])
+            records.insert(0, ["资料", persona, "谨慎"])
+        return json.dumps([scope, *records])
+
+    if known:
+        await generate_character_response(request, generate)
+        assert calls == ["review", "answer"]
+    else:
+        with pytest.raises(StorySelectionError):
+            await generate_character_response(request, generate)
+        assert calls == ["review"]
 
 
 @pytest.mark.parametrize("link", ["随后", "同时", "随后阿言想起此前"])
