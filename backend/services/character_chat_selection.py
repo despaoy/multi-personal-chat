@@ -15,6 +15,7 @@ from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
+    REPORT_ENDINGS,
     STORY_QUOTE_CHARS,
     STORY_READER_LIMIT,
     attributed_speech,
@@ -851,7 +852,9 @@ def _received_report(items, original, visible, parts):
             return None
     text = original[source - 1]["quote"]
     heard = visible[source - 1]["quote"]
-    if not heard or heard == text or span.rstrip("。！？") not in (text.rstrip("。！？"), text.partition("：")[2].rstrip("。！？")):
+    endings = REPORT_ENDINGS + "？"
+    announcement = text.rstrip(endings)
+    if not heard or heard == text or span.rstrip(endings) not in (announcement, announcement.partition("：")[2]):
         return None
     # Validate the exact quote, speaker and delivery before projecting the approved part.
     result, = _known_facts(items[0], items[1:], original)

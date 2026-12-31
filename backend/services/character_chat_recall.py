@@ -15,6 +15,7 @@ from character.temporal_expression import resolve_temporal_expression, source_te
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 
 STORY_QUOTE_CHARS = 140
+REPORT_ENDINGS = "。！!."
 _SENTENCE_END = ("。", "！", "？", ".", "!", "?")
 
 
@@ -446,7 +447,7 @@ def report_clauses(quote):
 
 def report_key(quote):
     """Group equivalent notices without using normalized text as evidence."""
-    return report_clauses(quote.rstrip("。！!.")) or quote
+    return report_clauses(quote.rstrip(REPORT_ENDINGS)) or quote
 
 
 def grams(text):

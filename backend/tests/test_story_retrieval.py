@@ -464,9 +464,12 @@ def test_repeated_report_punctuation_does_not_change_what_was_heard(ending):
     with pytest.raises(ValueError):
         select("无", ["转述", "成立", 5, "三号栈桥"])
     pool[2]["quote"] = text + ending
-    report, = select("后", ["转述", "成立", [3, 3], text + ending, "广播", "广播"])
-    assert report["quote"] == "请到三号栈桥" + ending
-    assert "1,200" not in str(report)
+    for excerpt in (text + ending, text, text.partition("：")[2]):
+        report, = select("后", ["转述", "成立", [3, 3], excerpt, "广播", "广播"])
+        assert report["quote"] == "请到三号栈桥" + ending
+        assert "1,200" not in str(report)
+    with pytest.raises(ValueError):
+        select("后", ["转述", "成立", [3, 3], text + "！！", "广播", "广播"])
 
 
 @pytest.mark.parametrize("price", ["125元", "1.25元", "１２５元", "二十五元"])
