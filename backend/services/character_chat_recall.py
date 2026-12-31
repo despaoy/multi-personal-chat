@@ -487,10 +487,16 @@ def requested_day_leaders(ranked):
     return list(dict.fromkeys([*days.values(), *clues.values()]))[:MAX_RECOVERED_QUOTES]
 
 
-def _continues_subject(previous, line):
+def _continues_subject(previous, line, between):
     """A newly introduced person can be the pronoun's nearer antecedent."""
     from jieba.posseg import cut
 
+    if len(between) > STORY_QUOTE_CHARS:
+        return False
+    # A name can also be segmented as a place name or a surname fragment.
+    for word, tag in cut(between):
+        if tag.startswith(("nr", "ns", "ng")) and word not in previous:
+            return False
     for word, tag in cut(line):
         if tag.startswith("nr") and word not in previous:
             return False
@@ -528,7 +534,15 @@ def _continuation(hits, omitted, dates, question, actor, *, include_reply=False)
             if not overlap or actor in line:
                 continue
             relevance = len(anchor | overlap)
-            if relevance >= coverage and relevance > score and _continues_subject(item["quote"], line):
+            if relevance < coverage or relevance <= score:
+                continue
+            # A change of subject can occur after the anchor or in the intervening speaker's text.
+            text = source["message" if role == "user" else "reply"]
+            _, end = next(islice(quote_spans(text, dialogue=True), loc["sequence"], None), (0, 0))
+            between = text[end:]
+            if index != position:
+                between += "\n" + (source["reply"] if role == "user" else after["message"])
+            if _continues_subject(item["quote"], line, between):
                 score = relevance
                 best = (dict(session_id=after["session_id"], position=index, sequence=0, continuation=True),
                         _quote(after, speaker, line, dates))

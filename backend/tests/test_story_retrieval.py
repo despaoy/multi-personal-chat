@@ -856,7 +856,9 @@ def test_pronoun_continuation_keeps_only_one_authorized_line(noise, boundary):
     assert other not in quotes
 
 
-@pytest.mark.parametrize("boundary", ["reply", "next", "gap", "stage", "revision", "session", "author", "denied", "topic"])
+@pytest.mark.parametrize("boundary", [
+    "reply", "next", "gap", "stage", "revision", "session", "author", "denied", "topic", "switch", "suffix",
+])
 def test_full_vector_pool_reserves_one_local_continuation(boundary):
     from services.character_chat_recall import story_candidates
 
@@ -866,6 +868,10 @@ def test_full_vector_pool_reserves_one_local_continuation(boundary):
     lines = [(start, change)] if boundary == "reply" else [(start, "她抬起头。"), (change, "她记下了。")]
     if boundary == "topic":
         lines = [("继续。", start), ("换到小梅的展台。", change)]
+    elif boundary == "switch":
+        lines[0] = (start, "另一边，阿兰也打开自己的纸箱。")
+    elif boundary == "suffix":
+        lines = [(start + "画面切到小梅的工作间。", change)]
     lines.extend((f"夜子在走廊的第{i}个路口。", f"这批东西有{i}台。") for i in range(60))
     turns = [dict(session_id="s", position=i, message=m, reply=r, character_revision=1)
              for i, (m, r) in enumerate(lines)]
