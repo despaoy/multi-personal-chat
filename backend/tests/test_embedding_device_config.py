@@ -1,10 +1,31 @@
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from knowledge.retrieval_core import embedding
+
+
+def test_concurrent_first_reads_compute_one_model_fingerprint(monkeypatch):
+    provider = embedding.SentenceTransformerEmbeddingProvider(model_path='fixture')
+    hashing, competing = Event(), Event()
+
+    def fingerprint(path):
+        hashing.set()
+        assert competing.wait(timeout=5)
+        return 'identity'
+
+    compute = Mock(side_effect=fingerprint)
+    monkeypatch.setattr(embedding, 'compute_model_fingerprint', compute)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(lambda: provider.model_fingerprint)
+        assert hashing.wait(timeout=5)
+        competing.set()
+        assert provider.model_fingerprint == first.result(timeout=5) == 'identity'
+    compute.assert_called_once_with('fixture')
 
 
 @pytest.mark.parametrize('device', ['cpu', 'cuda', 'cuda:1', 'mps'])

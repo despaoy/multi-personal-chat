@@ -146,6 +146,7 @@ class SentenceTransformerEmbeddingProvider:
         self._device = device
         self._model = None
         self._fingerprint: str | None = None
+        self._fingerprint_lock = threading.Lock()
         # 模型加载与编码串行化（后台预热与业务检索并发安全）
         self._model_lock = threading.Lock()
 
@@ -161,9 +162,10 @@ class SentenceTransformerEmbeddingProvider:
 
     @property
     def model_fingerprint(self) -> str:
-        if self._fingerprint is None:
-            self._fingerprint = compute_model_fingerprint(self.model_path)
-        return self._fingerprint
+        with self._fingerprint_lock:
+            if self._fingerprint is None:
+                self._fingerprint = compute_model_fingerprint(self.model_path)
+            return self._fingerprint
 
     def _load_model(self):
         with self._model_lock:
