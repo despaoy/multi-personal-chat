@@ -342,7 +342,7 @@ def _addresses_actor(match, character, longer):
             and not recipient.startswith(tuple(longer)))
 
 
-def _addressed_delivery(notice, relay, character, longer):
+def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
     sender = re.escape(relay["传话人"])
     channel = re.escape(relay.get("传递方式", ""))
     route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
@@ -350,18 +350,35 @@ def _addressed_delivery(notice, relay, character, longer):
     if not direct or not longer:
         return bool(direct and _addresses_actor(direct, character, longer))
     recipient = name_key(direct.string[direct.end():])
-    if not recipient.startswith(tuple(longer)):
-        return _addresses_actor(direct, character, longer)
-    # A dispatch can name another card before the actor in a joint address.
-    # Do not accept the actor's name inside that card as proof of receipt.
-    while other := max((name for name in longer if recipient.startswith(name)), key=len, default=None):
-        rest = recipient[len(other):].lstrip()
-        if not rest or rest[0] not in "、和与及":
-            raise ValueError("Evidence explicitly withheld from character")
-        recipient = rest[1:].lstrip()
-    if not recipient.startswith(name_key(character) + ("说" if direct["speech"] else "")):
+    # Match a whole card before splitting a joint address (e.g. 夜子和美).
+    actor = name_key(character) + ("说" if direct["speech"] else "")
+    header = re.split(r"[，,。；;！？!?\n]", recipient, maxsplit=1)[0].strip()
+    other_seen = False
+    unknown_seen = False
+    while header:
+        other = max((name for name in longer if header.startswith(name)), key=len, default=None)
+        if other:
+            tail = header[len(other):].lstrip()
+            if tail and tail[0] not in "、和与及":
+                if header_only:
+                    return False
+                raise ValueError("Evidence explicitly withheld from character")
+            other_seen = True
+            header = tail[1:].lstrip()
+        elif header.startswith(actor):
+            # An ambiguous list cannot override an earlier denial of receipt.
+            return not unknown_seen
+        else:
+            if not header_only and header == recipient and not other_seen:
+                return False
+            unknown_seen = True
+            parts = re.split(r"[、和与及]", header, maxsplit=1)
+            if len(parts) == 1:
+                break
+            header = parts[1].lstrip()
+    if other_seen:
         raise ValueError("Evidence explicitly withheld from character")
-    return True
+    return False
 
 
 def _direct_delivery(text, relay, character, longer, *, context):
@@ -793,8 +810,11 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             # A self-contained relay can repeat the private value verbatim.
             # Check its recipient even when the writer only receives the result.
             text = candidate["quote"]
-            prefix = re.split(r"[，,。；;！？!?\n]", text[:offset])[-1]
-            _addressed_delivery(text[offset - len(prefix):], relay, character, names[i])
+            sentence = re.split(r"[。；;！？!?\n]", text[:offset])[-1]
+            clauses = re.split(r"[，,]", sentence)
+            start = offset - len(clauses[-1])
+            if not _addressed_delivery(text[start:], relay, character, names[i]) and len(clauses) > 1:
+                _addressed_delivery(clauses[-2], relay, character, names[i], header_only=True)
         if i >= delivery or not _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
             context=_disclosure_context(candidates, original, delivery, character, *relay.values()),

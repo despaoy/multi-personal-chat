@@ -2447,6 +2447,24 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
         assert calls == [False, True]
 
 
+@pytest.mark.parametrize("recipients,received", [
+    ("夜子晴", False), ("白鹭和夜子晴", False), ("夜子和美", False),
+    ("夜子晴、白鹭和夜子", True), ("夜子晴，随后青竹打电话通知夜子", True),
+])
+@pytest.mark.parametrize("excerpt", ["林澈", "对手是林澈"])
+def test_relay_keeps_the_recipient_before_a_comma(recipients, received, excerpt):
+    from services.character_chat_selection import _selected
+
+    text = f"青竹打电话通知{recipients}，对手是林澈。"
+    decision = ["仅结果", ["转述", "成立", [1, 1], excerpt, "青竹", "电话"]]
+    source = dict(sources=[(0, "user", text)], longer_names={(0, "user"): {"夜子晴", "夜子和美"}})
+    if received:
+        assert _selected(decision, [dict(quote=text)], "夜子", **source)[0]["quote"] == excerpt
+    else:
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(decision, [dict(quote=text)], "夜子", **source)
+
+
 @pytest.mark.parametrize("words", ["八点开", "“八点开。”"])
 def test_repeated_fact_uses_each_messengers_own_occurrence(words):
     from services.character_chat_selection import _selected
