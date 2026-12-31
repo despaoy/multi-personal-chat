@@ -47,22 +47,14 @@ function sessionUnavailable(error: unknown) {
   return error instanceof ApiRequestError && [401, 403, 404].includes(error.status);
 }
 
-async function refreshAfterSave(refresh: () => Promise<void>, list: '会话' | '共享') {
-  try {
-    await refresh();
-  } catch (cause) {
-    const action = list === '会话' ? '刷新会话' : '刷新共享列表';
-    throw new Error(`回复已保存，${list}列表刷新失败。请稍后点击“${action}”，无需重发。`, { cause });
-  }
-}
-
 export function useCharacterChatGeneration(
   snapshot: CharacterChatSnapshot | undefined,
-  { paused, onPoll, onPollError, onMissing }: {
+  { paused, onPoll, onPollError, onMissing, onReplaced }: {
     paused: boolean;
     onPoll: (snapshot: CharacterChatSnapshot, recoveredError?: string) => void;
     onPollError: (message: string) => void;
     onMissing: (sessionId: string) => void;
+    onReplaced: (sessionId: string) => void;
   },
 ) {
   const [{ draft, inputKind }, setInput] = useState<Composer>({ draft: '', inputKind: 'story' });
@@ -118,31 +110,34 @@ export function useCharacterChatGeneration(
     pending.current = { sessionId, body };
   }
 
+  const confirmSave = useCallback((waiting: PendingMessage) => {
+    pending.current = null;
+    setRecovery(null);
+    const { body } = waiting;
+    if (!waiting.regenerate) setInput(current =>
+      current.draft === body.message && current.inputKind === (body.input_kind ?? 'story')
+        ? { draft: '', inputKind: 'story' } : current);
+    setEditing(undefined);
+    if (body.replace_turn_id) onReplaced(waiting.sessionId);
+  }, [onReplaced]);
+
   const reconcileDraft = useCallback((response: CharacterChatSnapshot) => {
     const waiting = pending.current;
     if (!waiting || waiting.sessionId !== response.session.id) return;
     const { body } = waiting;
-    if (includesTurn(response, body.request_id)) {
-      if (!waiting.regenerate) setInput(current =>
-        current.draft === body.message && current.inputKind === (body.input_kind ?? 'story')
-          ? { draft: '', inputKind: 'story' } : current);
-      setEditing(undefined);
-    } else if (body.revision === response.session.revision) {
-      return;
-    }
+    if (includesTurn(response, body.request_id)) return confirmSave(waiting);
+    if (body.revision === response.session.revision) return;
     pending.current = null;
     setRecovery(null);
-  }, []);
+  }, [confirmSave]);
 
   async function send({
     reload,
     refreshSessions,
-    refreshShared,
     regenerate = false,
   }: {
     reload: (sessionId: string, options: { signal: AbortSignal; previous?: CharacterChatSnapshot['turns'] }) => Promise<CharacterChatSnapshot>;
     refreshSessions: () => Promise<void>;
-    refreshShared: () => Promise<void>;
     regenerate?: boolean;
   }) {
     const session = snapshot?.session;
@@ -167,7 +162,8 @@ export function useCharacterChatGeneration(
         ...(target ? { replace_turn_id: target } : {}),
       };
     const previousAttempt = generation?.request_id === body.request_id ? generation.attempt : undefined;
-    pending.current = { sessionId: session.id, body, regenerate };
+    const submission = { sessionId: session.id, body, regenerate };
+    pending.current = submission;
     if (!regenerate) setInput(current => ({ ...current, origin: 'submitted' }));
     setRecovery(null);
     setStreamRequest({ sessionId: session.id, requestId: body.request_id });
@@ -176,7 +172,7 @@ export function useCharacterChatGeneration(
       await api.sendCharacterChat(session.id, body);
       // A successful POST returns a committed turn, even if the next read fails.
       saved = true;
-      if (!regenerate) resetDraft();
+      if (pending.current === submission) confirmSave(submission);
       await reloadSession();
     } catch (error) {
       if (saved) {
@@ -190,8 +186,7 @@ export function useCharacterChatGeneration(
         if (sessionUnavailable(readError)) throw readError;
       }
       if (response && (saved || includesTurn(response, body.request_id))) {
-        if (!saved && !regenerate) resetDraft();
-        if (body.replace_turn_id) await refreshAfterSave(refreshShared, '共享');
+        reconcileDraft(response);
         return;
       }
       if (response) {
@@ -210,8 +205,11 @@ export function useCharacterChatGeneration(
     } finally {
       setStreamRequest(null);
     }
-    await refreshAfterSave(refreshSessions, '会话');
-    if (body.replace_turn_id) await refreshAfterSave(refreshShared, '共享');
+    try {
+      await refreshSessions();
+    } catch (cause) {
+      throw new Error('回复已保存，会话列表刷新失败。请稍后点击“刷新会话”，无需重发。', { cause });
+    }
   }
 
   const watchedRequest = streamRequest && streamRequest.sessionId === sessionId

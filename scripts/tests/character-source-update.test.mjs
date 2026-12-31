@@ -468,7 +468,7 @@ test('chat distinguishes a prior failure, a new explained failure and a committe
   })('src/hooks/useCharacterChatGeneration.ts');
   let chat, renderer, sharedRefreshes = 0;
   function Probe() {
-    chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll: assert.fail });
+    chat = useCharacterChatGeneration(snapshot, { paused: false, onPoll: assert.fail, onReplaced: () => { sharedRefreshes++; } });
     return null;
   }
   const send = () => chat.send({
@@ -478,7 +478,6 @@ test('chat distinguishes a prior failure, a new explained failure and a committe
       return { ...snapshot, turns: [{ request_id: 'original' }] };
     },
     refreshSessions: async () => assert.fail('Recovery already loaded the committed turn'),
-    refreshShared: async () => { sharedRefreshes++; },
   });
   try {
     await act(async () => { renderer = create(React.createElement(Probe)); });
@@ -735,10 +734,11 @@ test('a delayed refresh cannot reopen a chat removed by proactive polling', asyn
   let reads = 0;
   let release;
   let removed = false;
+  let releaseShares;
   const load = loader({
     listCharacterLibrary: async () => ({ characters: [character] }),
     listCharacterChats: async () => ({ sessions: removed ? [] : [session] }),
-    listSharedChatMemories: async () => ({ memories: [] }),
+    listSharedChatMemories: () => new Promise(resolve => { releaseShares = resolve; }),
     getCharacterProactive: async () => {
       // A second immediate 404 on remount would hide the stale snapshot again.
       if (removed) throw new Error('连接中断');
@@ -758,8 +758,11 @@ test('a delayed refresh cannot reopen a chat removed by proactive polling', asyn
     await act(async () => t.mock.timers.tick(30000));
     assert.match(text(renderer.root), /会话已删除或不可访问/);
     assert.doesNotMatch(text(renderer.root), /原消息|原回复/);
-    await act(async () => release());
-    assert.doesNotMatch(text(renderer.root), /原消息|原回复/);
+    await act(async () => {
+      release();
+      releaseShares({ memories: [{ id: 'share', source_session_id: 'room', memory: { content: '过期共享' } }] });
+    });
+    assert.doesNotMatch(text(renderer.root), /原消息|原回复|过期共享/);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;
@@ -823,6 +826,67 @@ for (const mode of ['poll', 'refresh', 'restored', 'edit']) test(`missing chat d
     assert.equal(detached().length, 0);
     assert.equal(field('chat-message').props.value, '');
     assert.equal(field('creative-input-kind').props.value, 'story');
+  } finally {
+    if (renderer) await unmount(renderer);
+    globalThis.window = previous;
+  }
+});
+
+for (const lost of [true, false]) test(`committed edit invalidates old shares even when offline (lost receipt: ${lost})`, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const animationFrame = globalThis.requestAnimationFrame;
+  const originalEvents = globalThis.EventSource;
+  t.after(() => { globalThis.EventSource = originalEvents; });
+  globalThis.EventSource = class extends EventTarget { close() {} };
+  t.after(() => { globalThis.requestAnimationFrame = animationFrame; });
+  globalThis.requestAnimationFrame = () => 0;
+  const previous = globalThis.window;
+  globalThis.window = { location: new URL('http://test/chat?character=copy&session=room'), history: { replaceState() {} }, confirm: () => true };
+  const session = { id: 'room', character_id: character.id, character, title: '茶馆', revision: 4,
+    mode: 'initial', baseline: { history: [] }, state: { relationship: { stage: 'familiar' }, memories: [] } };
+  const shares = [
+    { id: 'keep', source_session_id: 'other', memory: { content: '保留的共享条目' } },
+    { id: 'old', source_session_id: 'room', memory: { content: '已失效的共享条目' } },
+  ];
+  let saved;
+  let disconnected = true;
+  let refreshes = 0;
+  const load = loader({
+    listCharacterLibrary: async () => ({ characters: [character] }),
+    listCharacterChats: async () => ({ sessions: [session] }),
+    listSharedChatMemories: async () => {
+      if (!saved) return { memories: shares };
+      refreshes++;
+      if (!lost) throw new TypeError('offline');
+      return { memories: shares.slice(0, 1) };
+    },
+    getCharacterProactive: async () => ({ policy: { enabled: false, revision: 0 }, jobs: [] }),
+    sendCharacterChat: async (_, body) => {
+      saved = body;
+      if (lost) throw new TypeError('response lost');
+    },
+    getCharacterChat: async () => {
+      if (!saved) return { session, turns: [{ id: 'old', message: '红茶', reply: '好' }] };
+      if (disconnected) throw new TypeError('offline');
+      return { session: { ...session, revision: 5 }, turns: [{ ...saved, id: 'new', reply: '改写已保存' }] };
+    },
+  });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(React.createElement(load('src/app/chat/page.tsx').default), chatRefs(() => renderer)); });
+    await click(renderer, '编辑');
+    await change(renderer.root.findByProps({ id: 'chat-message' }), '乌龙');
+    const form = renderer.root.findAllByType('form').find(node => text(node).includes('保存并继续'));
+    await act(async () => form.props.onSubmit({ preventDefault() {}, currentTarget: { closest: () => null } }));
+    assert.equal(saved.replace_turn_id, 'old');
+    assert.match(text(renderer.root), lost ? /暂时无法确认是否保存/ : /共享列表刷新失败/);
+    disconnected = false;
+    await act(async () => t.mock.timers.tick(1500));
+    assert.match(text(renderer.root), /改写已保存/);
+    assert.equal(refreshes, 1);
+    await click(renderer, '新会话');
+    assert.match(text(renderer.root), /保留的共享条目/);
+    assert.doesNotMatch(text(renderer.root), /已失效的共享条目/);
   } finally {
     if (renderer) await unmount(renderer);
     globalThis.window = previous;

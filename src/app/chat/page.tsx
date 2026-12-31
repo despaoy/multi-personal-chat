@@ -202,11 +202,35 @@ function ChatWorkspace() {
     activeChat.current = { sessionId: id, index, id: response.turns[index]?.id };
     setSessions(previous => previous.map(item => item.id === id ? { ...item, revision } : item));
   }, []);
+  const sharedRequest = useRef(0);
+  const refreshShared = useCallback(async (offset = 0) => {
+    const request = ++sharedRequest.current;
+    try {
+      const { memories } = await api.listSharedChatMemories(offset);
+      if (request !== sharedRequest.current) return;
+      if (offset) {
+        setSharedMemories(items => [...new Map([...items, ...memories].map(item => [item.id, item])).values()]);
+      } else {
+        setSharedMemories(memories);
+        setSelectedShared(ids => ids.filter(id => memories.some(item => item.id === id)));
+      }
+      setMoreShared(memories.length === 100);
+    } catch (error) {
+      if (request === sharedRequest.current) throw error;
+    }
+  }, []);
+
+  const onReplaced = useCallback((id: string) => {
+    setSharedMemories(items => items.filter(item => item.source_session_id !== id));
+    void refreshShared().catch(() => setError('回复已保存，共享列表刷新失败。请稍后点击“刷新共享列表”，无需重发。'));
+  }, [refreshShared]);
+
   const removeSessions = useCallback((ids: string[], keepLocalBranch = false) => {
     const removed = new Set(ids);
     setContinuation(current => current && removed.has(current.id) ? undefined : current);
     setDeletedInboxSessions(previous => new Set([...previous, ...ids]));
     setSessions(previous => previous.filter(item => !removed.has(item.id)));
+    ++sharedRequest.current;
     setSharedMemories(previous => previous.filter(item => !removed.has(item.source_session_id)));
     setDeleteSelection([]);
     setDeletionPreview(undefined);
@@ -229,7 +253,9 @@ function ChatWorkspace() {
 
   const { draft, setDraft, inputKind, setInputKind, ending, sourceUnavailable, unchangedQuestion, staleSnapshot, invalidateSnapshot,
     editing, editMissing, resetDraft, detachDraft, restoreDraft, reconcileDraft, watchedRequest, canSend, send, generating, polling, recoveryError } =
-    useCharacterChatGeneration(snapshot, { paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing });
+    useCharacterChatGeneration(snapshot, {
+      paused: busy || newSession, onPoll: applySnapshot, onPollError: setPollError, onMissing, onReplaced,
+    });
   const previousAttempt = generation && generation.status !== 'running' && generation.request_id === watchedRequest
     ? generation.attempt : undefined;
 
@@ -239,14 +265,6 @@ function ChatWorkspace() {
     detachDraft();
     return true;
   }, [onMissing, detachDraft]);
-
-  const sharedRequest = useRef(0);
-  const refreshShared = useCallback(async () => {
-    const request = ++sharedRequest.current;
-    const result = await api.listSharedChatMemories();
-    if (request !== sharedRequest.current) return;
-    setSharedMemories(result.memories); setMoreShared(result.memories.length === 100); setSelectedShared([]);
-  }, []);
 
   useEffect(() => { refreshShared().catch(error => setError(String(error))); }, [refreshShared]);
 
@@ -585,9 +603,9 @@ function ChatWorkspace() {
     }));
     pendingReply.current = null;
     setReplyDraft(undefined);
+    onReplaced(session.id);
     try {
       await refreshSession(session.id);
-      await refreshShared();
     } catch (cause) {
       // The receipt confirms replacement, but only a fresh snapshot can restore derived state.
       if (activeChat.current?.id === ending.id) {
@@ -601,7 +619,7 @@ function ChatWorkspace() {
   function generate(regenerate = false) {
     if (regenerate && !confirmEndingChange('重新生成')) return;
     return run(() => send({
-      reload: open, refreshSessions: () => refreshSessions(characterId), refreshShared, regenerate,
+      reload: open, refreshSessions: () => refreshSessions(characterId), regenerate,
     }), setMessageError);
   }
 
@@ -905,7 +923,7 @@ function ChatWorkspace() {
             ...(localOnly ? { network_policy: 'local_only' as const } : {}),
             expected_character_revision: preview?.character_revision ?? selectedCharacter.revision,
             ...(creation ? { creative: creation.config, hypothesis: creation.premise.trim() }
-              : !source ? { shared_memory_ids: selectedShared } : {}),
+              : !source ? { shared_memory_ids: selectedShared.filter(id => sharedMemories.some(item => item.id === id)) } : {}),
             ...(preview && sourceSelection === 'none' ? { without_original_sources: true }
               : latestEdition && (sourceSelection === 'latest' || settingsChanged) ? { source_corpus_id: latestEdition.id } : {}),
             ...(preview ? { source_session_id: preview.source_session_id, source_revision: preview.source_revision, accept_settings_change: acceptChange,
@@ -948,16 +966,15 @@ function ChatWorkspace() {
               <label className="flex gap-2 text-sm"><input type="checkbox" disabled={busy} checked={selectedShared.includes(item.id)} onChange={event => setSelectedShared(previous => event.target.checked ? [...previous, item.id] : previous.filter(id => id !== item.id))} /><MemoryContent memory={item.memory} /></label>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void run(async () => {
                 await api.unshareChatMemory(item.id);
+                ++sharedRequest.current;
                 setSharedMemories(previous => previous.filter(memory => memory.id !== item.id));
                 setSelectedShared(previous => previous.filter(id => id !== item.id));
               })}>取消共享</Button>
             </div>)}
             {!sharedMemories.length && <p className="text-sm">尚无共享记忆，可在已有会话的记忆面板中选择共享。</p>}
             <Button type="button" variant="outline" disabled={busy} onClick={() => void run(refreshShared)}>刷新共享列表</Button>
-            {moreShared && <Button type="button" variant="ghost" disabled={busy} onClick={() => void run(async () => {
-              const result = await api.listSharedChatMemories(sharedMemories.length);
-              setSharedMemories(previous => [...new Map([...previous, ...result.memories].map(item => [item.id, item])).values()]); setMoreShared(result.memories.length === 100);
-            })}>加载更多共享记忆</Button>}
+            {moreShared && <Button type="button" variant="ghost" disabled={busy}
+              onClick={() => void run(() => refreshShared(sharedMemories.length))}>加载更多共享记忆</Button>}
           </details>}
           {source && <Button type="button" variant="outline" disabled={busy} onClick={() => void run(async () => {
             const selected = new Map(preview?.memories.filter(memory => !excludedMemories.includes(memory.id))
