@@ -2088,6 +2088,25 @@ def test_one_report_cannot_borrow_a_private_correction_from_the_next_dispatch(sc
         _selected([scope, [*report[:-1], "短信"]], [dict(quote=text)], "夜子")
 
 
+@pytest.mark.parametrize("sender,channel", [("白鹭", "电话"), ("青竹", "九点")])
+def test_private_correction_cannot_be_sent_as_report_attribution(sender, channel):
+    from services.character_chat_selection import _selected
+
+    text = "青竹电话通知夜子渡船八点开，白鹭私下改到九点，没通知夜子。"
+    report = ["转述", "成立", [1, 1], "八点", sender, channel]
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["含来源", report], [dict(quote=text)], "夜子")
+
+
+def test_public_dispatch_can_repeat_a_private_sender_and_channel():
+    from services.character_chat_selection import _selected
+
+    text = "青竹电话通知船长渡船九点开，没通知夜子，随后青竹电话通知夜子渡船八点开。"
+    report = ["转述", "成立", [1, 1], "八点", "青竹", "电话"]
+    item, = _selected(["含来源", report], [dict(quote=text)], "夜子")
+    assert (item["quote"], item["传话人"], item["传递方式"]) == ("八点", "青竹", "电话")
+
+
 @pytest.mark.asyncio
 async def test_withheld_opponent_stops_generation_before_answer(story_session):
     from services.character_chat_selection import StorySelectionError

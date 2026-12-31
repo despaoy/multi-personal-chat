@@ -298,10 +298,16 @@ def _direct_delivery(text, relay, character, longer):
     return bool(re.match(direct, notice.strip()))
 
 
-def _check_disclosure(text, span, character, offset, *, longer=()):
+def _check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character or character not in text:
         return
+    # Facts have an anchored position. Sender and channel can recur in a later public dispatch.
+    anchored = offset is not None
+    if not anchored:
+        offset = find_excerpt(text, span)
+        if offset < 0:
+            raise ValueError("Invalid relay excerpt")
     actor = re.escape(character)
     withheld = rf"(?:没(?:有)?人?|未){_address(character, longer)}"
     for denial in re.finditer(withheld, text):
@@ -316,7 +322,8 @@ def _check_disclosure(text, span, character, offset, *, longer=()):
             continue
         if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", fact):
             continue
-        raise ValueError("Evidence explicitly withheld from character")
+        if anchored or (offset := find_excerpt(text, span, end)) < 0:
+            raise ValueError("Evidence explicitly withheld from character")
 
 
 def _background_excerpt(record, openings, references, character):
@@ -707,6 +714,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         if (key[3], item["quote"], item["传话人"]) in deliveries:
             del item["传话人"]
     verified = sorted(selected)
+    # Attribution is also passed to the writer. Check only fields that survived projection.
+    for key in verified:
+        delivery = key[3]
+        for field in ("传话人", "传递方式"):
+            if word := selected[key].get(field):
+                _check_disclosure(candidates[delivery - 1]["quote"], word, character, longer=names.get(delivery, ()))
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
