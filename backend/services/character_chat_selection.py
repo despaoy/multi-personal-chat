@@ -49,8 +49,8 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 全不知道只返回 ["不明"]。"""
 
 _TIMELINE = """
-沿革格式：["沿革",来源条目,...]。只有 candidates 用 [原有id,已知原文]，不能按事件重新编号。按时间逐字摘原值、变更和其他答案的最短依据，同句多摘不重叠。委托句只摘传达给本人的内容，不带私下委托过程。问何时或由谁告知时，另摘实际送达原话，保留对象。对应不明则该项填未知。
-只有增减量算不出结果。未知项另列 ["不明",第几问,问句片段]，从1开始计。片段只从 question 逐字摘能定位该问的短语（最多24字），无法唯一定位就省略片段。不凭“照旧”补出未知原值。
+沿革格式：["沿革",来源条目,...]。只有 candidates 用 [原有id,已知原文]，不能按事件重新编号。按时间逐字摘本人获悉的原值、变更和其他答案的最短依据。问多次记录，即使相同也分别取证，保留重播或更正等限定。同句多摘不重叠。委托句只摘传达给本人的内容，不带私下委托过程。问何时或由谁告知时，另摘实际送达原话，保留对象。对应不明则该项填未知。
+只有增减量算不出结果。未知项禁止摘录任何用来解释为何未知的秘密。未知项另列 ["不明",第几问,问句片段]，从1开始计。片段只从 question 逐字摘能定位该问的短语（最多24字），无法唯一定位就省略片段。不凭“照旧”补出未知原值。
 例：1「教练托队长传话，练习八圈」2「队长当面告诉小安教练要求的圈数」3「小安收到通知，少跑两圈」4「教练私下改为五圈」。问按通知跑几圈、实际几圈、谁告知原要求，返回 ["沿革",[1,"练习八圈"],[2,"队长当面告诉小安教练要求的圈数"],[3,"少跑两圈"],["不明",2,"实际几圈"]]。"""
 
 
@@ -266,18 +266,44 @@ def _relay_sources(candidates, source, span, relay):
     return matches[0], source
 
 
-def _field_offset(fields, span, start=0):
+def _field_offset(fields, span, start=0, *, character=""):
     """Order excerpts across fields without matching across their boundaries."""
     base = 0
     for field in fields:
         offset = find_excerpt(field, span, max(0, start - base))
         if offset >= 0:
+            _check_disclosure(field, span, character, offset)
             return base + offset
         base += len(field)
     return -1
 
 
-def _background_excerpt(record, openings, references):
+def _check_disclosure(text, span, character, offset, *, later_notice=""):
+    """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
+    if not character or character not in text:
+        return
+    actor = re.escape(character)
+    address = rf"(?:(?:通知|告诉|告知|转告)了?\s*{actor}|(?:跟|对|向)\s*{actor}说)"
+    withheld = rf"(?:没(?:有)?人?|未){address}"
+    for denial in re.finditer(withheld, text):
+        # Keep independent clauses separate. A trailing “尚未公布，也没通知…” refers
+        # to the preceding fact even when the excerpt omits the qualification.
+        prefix = text[:denial.start()]
+        prefix = re.sub(r"[,，]\s*(?:(?:尚未|未|没有)(?:公布|公开)[,，]\s*)?(?:这件事)?[也但并还却尚仍]*$", "", prefix)
+        fact = re.split(r"[。！？!?；;，,\n]", prefix)[-1]
+        start = len(prefix) - len(fact)
+        end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
+        if offset >= end or offset + len(span) <= start:
+            continue
+        if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", fact):
+            continue
+        if (later_notice and re.search(address, later_notice)
+                and not re.search(rf"{withheld}|准备|打算|计划|将要|尚未|如果|是否", later_notice)):
+            continue
+        raise ValueError("Evidence explicitly withheld from character")
+
+
+def _background_excerpt(record, openings, references, character):
     """Keep non-dialogue sources separate from positive candidate and relay IDs."""
     if not isinstance(record, list) or not record or record[0] not in ("开场", "父开场", "资料"):
         return None
@@ -307,7 +333,7 @@ def _background_excerpt(record, openings, references):
         context = {"来源": "当前分支开场" if name == "开场" else "直接父分支开场"}
         if stage:
             context["阶段"] = stage
-    offset = _field_offset(fields, span)
+    offset = _field_offset(fields, span, character=character)
     if offset < 0:
         raise ValueError("Invalid background excerpt")
     return source, fields, offset, {"role": "user", "quote": span, **context, "事实状态": "成立"}
@@ -520,7 +546,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     for position, fact in enumerate(facts, 1):
         if position in gaps:
             continue
-        if infer_scope and (background := _background_excerpt(fact, openings, references)):
+        if infer_scope and (background := _background_excerpt(fact, openings, references, character)):
             source, fields, offset, item = background
             key = (source, offset, "", source)
             if key in selected:
@@ -599,6 +625,13 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             inconclusive[i, offset] = span
             gaps.add(position)
             continue
+        notice = ""
+        if i < delivery:
+            text = candidates[delivery - 1]["quote"]
+            clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
+            notice = clauses[0] if len(clauses) == 1 else ""
+            _check_disclosure(text, notice or text, character, text.find(notice))
+        _check_disclosure(candidate["quote"], span, character, offset, later_notice=notice)
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -698,12 +731,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     return known
 
 
-def _ordered_spans(fields, spans):
+def _ordered_spans(fields, spans, character):
     """Find the unique readable order, without assuming the first occurrence is the right one."""
-    def matches(order):
+    def matches(order, actor=""):
         start = 0
         for span in order:
-            offset = _field_offset(fields, span, start)
+            offset = _field_offset(fields, span, start, character=actor)
             if offset < 0:
                 return False
             start = offset + len(span)
@@ -714,7 +747,9 @@ def _ordered_spans(fields, spans):
     valid = {order for order in permutations(spans) if matches(order)}
     if len(valid) != 1:
         raise ValueError("Missing or ambiguous story timeline")
-    return valid.pop()
+    order = valid.pop()
+    matches(order, character)
+    return order
 
 
 def _question_fragments(records, question, scope):
@@ -752,14 +787,14 @@ def _question_fragments(records, question, scope):
     return fragments
 
 
-def _timeline(records, candidates, openings, references, full_reports=(), sources=None):
+def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character=""):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
     by_source = {}
     backgrounds = {}
     for record in records:
-        if background := _background_excerpt(record, openings, references):
+        if background := _background_excerpt(record, openings, references, ""):
             source, fields, _, item = background
             _, _, spans = backgrounds.setdefault(source, (fields, item, []))
             spans.append(item["quote"])
@@ -787,10 +822,10 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
     records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
-        for span in _ordered_spans((candidate["quote"],), by_source[source]):
+        for span in _ordered_spans((candidate["quote"],), by_source[source], character):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
     for source, (fields, item, spans) in backgrounds.items():
-        for span in _ordered_spans(fields, spans):
+        for span in _ordered_spans(fields, spans, character):
             records_in_order.append((source, {**item, "quote": span, "知情范围": "沿革"}))
     selected = _story_order(records_in_order, openings)
     # Equal text alone cannot distinguish two turns from two excerpts of one utterance.
@@ -856,7 +891,7 @@ def _received_candidates(candidates, parts, decisions):
     return visible
 
 
-def _received_report(items, original, visible, parts):
+def _received_report(items, original, visible, parts, character):
     """A citation of an entire direct announcement identifies the report, not what was heard."""
     match items:
         case ["仅结果", ["转述", "成立", [source, delivery], str(span), _, _]] if source == delivery:
@@ -871,7 +906,7 @@ def _received_report(items, original, visible, parts):
     if not heard or heard == text or span.rstrip(endings) not in (announcement, announcement.partition("：")[2]):
         return None
     # Validate the exact quote, speaker and delivery before projecting the approved part.
-    result, = _known_facts(items[0], items[1:], original)
+    result, = _known_facts(items[0], items[1:], original, character=character)
     return [{**result, "quote": heard, "知情范围": "部分"}]
 
 
@@ -889,7 +924,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         items = items["依据"]
         if not items:
             raise ValueError("Missing report evidence")
-        report = _received_report(items, original, candidates, parts)
+        report = _received_report(items, original, candidates, parts, character)
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if character:
@@ -900,7 +935,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         fragments = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
-                                 sources=None if parts else sources)
+                                 sources=None if parts else sources, character=character)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
                                               original=original, character=character)

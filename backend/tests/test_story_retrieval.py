@@ -2088,6 +2088,50 @@ def test_one_report_cannot_borrow_a_private_correction_from_the_next_dispatch(sc
         _selected([scope, [*report[:-1], "短信"]], [dict(quote=text)], "夜子")
 
 
+@pytest.mark.asyncio
+async def test_withheld_opponent_stops_generation_before_answer(story_session):
+    from services.character_chat_selection import StorySelectionError
+
+    repo, session = story_session
+    public = "夜子展开抽签时领到的对阵表，看到自己的对手是顾岚。"
+    private = "裁判长私下把夜子的对手换成林澈，尚未公布，也没通知夜子。"
+    for i, line in enumerate((public, private, public)):
+        repo.commit_turn(session, str(i), line, "嗯。", "test")
+        session = repo.get("1", session["id"])
+    session, turns = repo.snapshot("1", session["id"], include_active_states=False)
+    question = "夜子，你头一次和刚才看到的对手分别是谁？这就能确定正式对阵了吗？"
+    request = prepare_request(session, turns, question, complete_path=True)
+    calls = []
+
+    async def generate(*, stream=True, **kwargs):
+        calls.append(stream)
+        return json.dumps(["沿革", [1, public], [2, private], ["不明", 2, "这就能确定正式对阵了吗"]])
+
+    with pytest.raises(StorySelectionError):
+        await generate_character_response(request, generate)
+    assert calls == [False]
+
+
+def test_withheld_excerpt_checks_actor_and_later_recipient():
+    from services.character_chat_selection import _selected
+
+    text = "夜子看到蓝旗，裁判换成黄旗，没告诉夜子。"
+    source = dict(quote=text)
+    assert _selected(["沿革", [1, "蓝旗"]], [source], "夜子")[0]["quote"] == "蓝旗"
+    assert _selected(["沿革", [1, "黄旗"]], [source], "青竹")
+    assert _selected(["沿革", [1, "黄旗"]], [dict(quote="夜子亲眼看到换成黄旗，没人告诉夜子。")], "夜子")
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["沿革", ["开场", "蓝旗"], ["开场", "黄旗"]], [], "夜子", openings={"开场": (text, "")})
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["仅结果", ["目睹", "成立", 1, "黄旗"]], [source], "夜子")
+    report = ["含来源", ["转述", "成立", [1, 2], "黄旗", "青竹", "电话"]]
+    for notice in ("青竹电话通知船长，白鹭短信通知夜子。", "青竹电话未通知夜子。", "青竹准备电话通知夜子。"):
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(report, [source, dict(quote=notice)], "夜子")
+    notice = "青竹电话通知夜子换旗结果，又改了比赛地点，没通知夜子。"
+    assert _selected(report, [source, dict(quote=notice)], "夜子")[0]["quote"] == "黄旗"
+
+
 @pytest.mark.parametrize("words", ["八点开", "“八点开。”"])
 def test_repeated_fact_uses_each_messengers_own_occurrence(words):
     from services.character_chat_selection import _selected
