@@ -1157,8 +1157,12 @@ async def test_manual_address_order_uses_the_summary_change_not_the_last_save(st
     async def generate(*, messages, stream=True, **kwargs):
         if stream:
             return "好。"
-        note = json.loads(messages[-1]["content"])["references"][0]
-        assert note.get("设置调整前的候选条数") == count
+        data = json.loads(messages[-1]["content"])
+        if count is not None:
+            setting = data["candidates"][count]
+            assert setting["kind"] == "相处设置" and setting["quote"] == "夜子称呼玩家小鹿。"
+            return json.dumps(["沿革", [setting["id"], "小鹿"], [1, "麦子"]])
+        assert "设置调整前的候选条数" not in str(data)
         return '["沿革",["资料",1,"小鹿"],[1,"麦子"]]'
 
     async def complete(request, *_):

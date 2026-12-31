@@ -924,9 +924,9 @@ def _numbered_settings(body, openings, index):
     if "调整于" in note:
         item["调整于"] = note["调整于"]
     records.append((-2, item))
-    background = dict(body["branch_hypothesis"])
+    background = dict(body.get("branch_hypothesis", {}))
     for source, name in ((-1, "父开场"), (0, "开场")):
-        if name not in openings:
+        if not openings or name not in openings:
             continue
         number += 1
         aliases[number] = [name]
@@ -936,7 +936,8 @@ def _numbered_settings(body, openings, index):
         if stage:
             item["阶段"] = stage
         records.append((source, item))
-    body["branch_hypothesis"] = background
+    if openings:
+        body["branch_hypothesis"] = background
     body["candidates"] = _story_order(records, openings)
     return aliases
 
@@ -956,9 +957,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
     aliases = {}
     timed = None
     receipts = {i: [i] for i in _report_parts(candidates)} if character else {}
-    if (character and not scene and openings and isinstance(branch_hypothesis, dict)
-            and openings.keys() <= branch_hypothesis.keys()
-            and len(candidates) + 1 + len(openings) <= STORY_READER_LIMIT and not receipts):
+    numbered = (not openings and not branch_hypothesis) or (
+        openings and isinstance(branch_hypothesis, dict) and openings.keys() <= branch_hypothesis.keys()
+    )
+    if (character and not scene and numbered and not receipts
+            and len(candidates) + 1 + len(openings or ()) <= STORY_READER_LIMIT):
         timed = next((i for i, note in enumerate(references) if _BEFORE_EDIT in note), None)
     timeline_limit = MAX_RECOVERED_QUOTES + int(bool(character and scene))
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
@@ -999,11 +1002,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 "开场中明确转告了结果，就从对应事件的 quote 选具体结果。旁白不算告知。"
             )
             if timed is not None:
-                instruction += (
-                    "开场为玩家陈述，我指玩家，你指角色。开场和相处设置按生效顺序列在 candidates 中，"
-                    "设置调整时间不代表事件发生时间。逐项核对所问事项的每次变化。"
-                    "只摘本人明确获悉的连续原文，不摘私下决定、未收到的消息或单方面意向。设定没有传话人，用 [id,已知原文]。"
-                )
+                instruction += "开场为玩家陈述，我指玩家，你指角色。"
             elif openings:
                 if scene:
                     instruction += '直接摘取 candidates 中的现址用 ["亲历","成立",编号,地点原文]，即使是分支第一句。'
@@ -1015,6 +1014,12 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 )
             else:
                 instruction += "开场只帮助判断，不可摘录。"
+        if timed is not None:
+            sources = "开场和相处设置" if openings else "相处设置"
+            instruction += (
+                f"{sources}按生效顺序列在 candidates 中，设置调整时间不代表事件发生时间。逐项核对所问事项的每次变化。"
+                "只摘本人明确获悉的连续原文，不摘私下决定、未收到的消息或单方面意向。设定没有传话人，用 [id,已知原文]。"
+            )
         if references:
             body["references"] = references
             instruction += (
