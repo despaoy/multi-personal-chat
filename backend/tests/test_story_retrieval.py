@@ -2458,6 +2458,28 @@ def test_explicit_ignorance_does_not_cross_independent_clauses(line):
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_dispatch_failure_and_joint_recipients_do_not_depend_on_fact_count(scope, count):
+    from services.character_chat_selection import _selected
+
+    facts = ["木桌", "蓝灯", "东门"][:count]
+    records = [["转述", "成立", [i, count + 1], word, "青竹", "电话"] for i, word in enumerate(facts, 1)]
+
+    def select(notice):
+        pool = [dict(role="user", quote=line) for line in [*facts, notice]]
+        sources = [(i, "user", item["quote"]) for i, item in enumerate(pool)]
+        return _selected([scope, *records], pool, "夜子", sources=sources, longer_names={(count, "user"): {"夜子晴"}})
+
+    for notice in ("青竹还没打电话通知夜子。", "青竹打电话通知夜子，电话却没接通。",
+                   "青竹打电话通知夜子，夜子没听见。", "青竹打电话通知夜子晴。"):
+        with pytest.raises(ValueError):
+            select(notice)
+    for notice in ("青竹打电话通知夜子晴和夜子。", "青竹打电话通知夜子、夜子晴。",
+                   "青竹打电话通知夜子，夜子晴没接电话。", "青竹打电话通知夜子，白鹭的电话没接通。"):
+        assert [item["quote"] for item in select(notice)] == facts
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_three_facts_may_share_one_verified_delivery(scope):
     from services.character_chat_selection import _selected
 

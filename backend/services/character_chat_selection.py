@@ -437,12 +437,32 @@ def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
     return False
 
 
+def _failed_dispatch(notice, tail, relay, character, addressed):
+    """A true source fact cannot establish that the cited dispatch succeeded."""
+    channel = relay.get("传递方式")
+    if not notice or not channel:
+        return False
+    denied = r"(?:没(?:有)?|未|无法)"
+    sender = re.escape(relay["传话人"])
+    if re.match(rf"{sender}(?:还|尚|并)?{denied}(?:打|发|用|通过)?{re.escape(channel)}", notice.strip()):
+        return True
+    if not addressed or not tail.startswith(("，", ",")):
+        return False
+    # Do not treat an unrelated missed message as a failed delivery.
+    following = re.split(r"[，,。；;！!\n]", tail[1:], maxsplit=1)[0]
+    subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
+    return bool(re.fullmatch(rf"{subject}(?:却|并|还)?{denied}(?:接通|接听|接电话|听见|听到|听清|收到)", name_key(following)))
+
+
 def _direct_delivery(text, relay, character, longer, *, context):
     """Only a direct dispatch can override an earlier explicit denial of receipt."""
     clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
     notice = clauses[0] if len(clauses) == 1 else ""
     check_disclosure(context, notice or text, character, text.find(notice), longer=longer)
-    return _addressed_delivery(notice, relay, character, longer)
+    addressed = _addressed_delivery(notice, relay, character, longer)
+    if _failed_dispatch(notice, text.partition(notice)[2] if notice else "", relay, character, addressed):
+        raise ValueError("Evidence explicitly withheld from character")
+    return addressed
 
 
 def _disclosure_context(candidates, original, source, character, *spans):
@@ -730,7 +750,9 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     following = name_key(clauses[index + 1]) if index + 1 < len(clauses) else ""
     # Silence after reading or listening is not a failed delivery.
     no_reply = re.fullmatch(recipient + r"(?:读完|听完)(?:之后|后)?(?:并|仍)?(?:没有?|未|无法)(?:回复|回应|答复)", following)
-    if (following.startswith((actor, "但", "却")) and re.search(r"没|未|无法", following)
+    others = names.get(receipt, ())
+    if (following.startswith((actor, "但", "却")) and not following.startswith(tuple(others))
+            and re.search(r"没|未|无法", following)
             and not no_reply):
         return False
     # A planned, conditional or failed contact cannot justify all three facts.
@@ -740,7 +762,9 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
         name_key(text).rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
     ):
         return False
-    for other in sorted(names.get(receipt, ()), key=len, reverse=True):
+    if others and _addressed_delivery(clauses[index], {"传话人": sender, "传递方式": route}, character, others):
+        return True
+    for other in sorted(others, key=len, reverse=True):
         notice = notice.replace(other, " ")
         following = following.replace(other, " ")
     if address := re.search(rf"{ADDRESS_PATTERN}|交给\s*", notice):
