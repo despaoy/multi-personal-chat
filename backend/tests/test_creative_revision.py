@@ -59,6 +59,19 @@ def test_edit_restore_switch_and_receipts(story, kind):
         revise_reply(*args, **restore)
 
 
+def test_unchanged_reply_preserves_manual_memory_and_relationship(story):
+    repo, session = story
+    sid = session["id"]
+    turn = repo.commit_turn(session, "first", "船票呢？", "卖完了。", "model")
+    saved = repo.manage_memory("u", sid, 2, content="蓝伞归小兰保管")
+    before = repo.update_relationship("u", sid, saved["revision"], "familiar", "同住")
+    turns = repo.turns("u", sid)
+    with pytest.raises(ValueError, match="回复内容未变化"):
+        revise_reply(repo, "u", sid, turn["id"], revision=before["revision"], request_id="edit", reply=turn["reply"])
+    assert repo.get("u", sid) == before
+    assert repo.turns("u", sid) == turns
+
+
 def test_only_an_owned_creative_ending_with_the_same_prompt_can_be_restored(story):
     repo, session = story
     sid = session["id"]

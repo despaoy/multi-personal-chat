@@ -947,7 +947,7 @@ class CharacterChatRepository:
 
     def require_latest_turn(self, owner, session_id, turn_id):
         rows = self.database.execute_sql(
-            "SELECT t.id,t.session_id,t.position,t.replaces_turn_id,t.message,t.input_kind "
+            "SELECT t.id,t.session_id,t.position,t.replaces_turn_id,t.message,t.reply,t.input_kind "
             "FROM character_chat_turns t JOIN character_chat_sessions s ON s.id=t.session_id "
             "WHERE s.owner_user_id=:owner AND s.id=:session AND t.active=1 ORDER BY t.position DESC LIMIT 1",
             {"owner": owner, "session": session_id},

@@ -70,6 +70,8 @@ def revise_reply(repo, owner, session_id, turn_id, *, revision, request_id, repl
     current = repo.require_latest_turn(owner, session_id, turn_id)
     if current["input_kind"] not in {"story", "author"}:
         raise ValueError("只能修改剧情输入或作者指令对应的回复")
+    if reply == current["reply"]:
+        raise ValueError("回复内容未变化，无需保存")
     session, _, state, _ = repo.before_turn(owner, session_id, turn_id, include_history=False)
     if session["revision"] != revision:
         raise RevisionConflictError()
