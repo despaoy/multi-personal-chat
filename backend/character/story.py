@@ -257,6 +257,46 @@ def other_recipient(text, actor, names, start=None, end=None):
     return start < right and end > match.start()
 
 
+def missed_receipt(clause, character, channel):
+    subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
+    return bool(re.fullmatch(
+        rf"{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|电话|到)?|听见|听到|听清|收到)",
+        name_key(clause),
+    ))
+
+
+def addressed_messages(text, character, longer):
+    """Yield each phone or SMS notice's range and explicit failure, preserving source offsets."""
+    try:
+        outside, _ = masked_quotes(text)
+    except ValueError:
+        return
+    for address in re.finditer(r"(电话|短信)(?:已|已经)?" + ADDRESS_PATTERN, outside):
+        if not addresses_actor(address, character, longer):
+            continue
+        clauses = re.finditer(r"[^，,。；;！？!?\n]+", outside[address.end():])
+        message = next(clauses)
+        # “通知夜子，七点开船” separates the address from its message.
+        header = name_key(character) + ("说" if address["speech"] else "")
+        stop = address.end() + message.end()
+        if name_key(text[address.end():stop]) == header and outside.startswith(("，", ","), stop):
+            body = next(clauses, None)
+            if body and body.start() == message.end() + 1 and not notice_recipient(body[0]):
+                stop = address.end() + body.end()
+        missed = False
+        if outside.startswith(("，", ","), stop):
+            following = re.split(r"[，,。；;！？!?\n]", outside[stop + 1:], maxsplit=1)[0]
+            missed = missed_receipt(following, character, address[1])
+        yield address.start(), stop, missed
+
+
+def missed_notice(text, character, longer, start, end):
+    if not re.search("没|未|无法", text):
+        return False
+    return any(failed and start < right and end > left
+               for left, right, failed in addressed_messages(text, character, longer))
+
+
 def check_disclosure(text, span, character, offset=None, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character:
@@ -272,6 +312,8 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
         if offset < 0:
             raise ValueError("Invalid relay excerpt")
     actor = re.escape(name_key(character))
+    if anchored and missed_notice(text, character, longer, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
     if _explicitly_unknown(text, actor, offset, offset + len(span)):
         raise ValueError("Evidence explicitly withheld from character")
     withheld = rf"(?:没(?:有)?人?|未){ADDRESS_PATTERN}"

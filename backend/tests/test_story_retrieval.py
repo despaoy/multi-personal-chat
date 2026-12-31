@@ -2668,6 +2668,47 @@ def test_later_delivery_allows_device_and_past_time_but_not_intent(route, channe
         select("如果" + route)
 
 
+@pytest.mark.parametrize("with_source", [True, False])
+@pytest.mark.parametrize("separator", ["", "，"])
+def test_missed_call_only_invalidates_its_own_fact(with_source, separator):
+    from services.character_chat_selection import _selected
+
+    def select(line, word):
+        record = ["转述", "成立", 1, word]
+        if with_source:
+            record.extend(["青竹", "电话"])
+        scope = "含来源" if with_source else "仅结果"
+        return _selected([scope, record], [dict(role="user", quote=line)], "夜子")
+
+    first = f"青竹打电话通知夜子{separator}六点开船"
+    second = f"随后青竹打电话通知夜子{separator}改为七点"
+    for line, known, missed in [
+        (f"{first}，{second}，电话却没接通。", "六点", "七点"),
+        (f"{first}，夜子没接电话，{second}。", "七点", "六点"),
+    ]:
+        assert select(line, known)[0]["quote"] == known
+        with pytest.raises(ValueError, match="withheld"):
+            select(line, missed)
+    assert select(f"{first}，{second}，白鹭的电话没接通。", "七点")
+
+
+def test_repeated_fact_requires_a_retry_to_the_same_actor():
+    from services.character_chat_selection import _selected
+
+    def select(retry):
+        line = f"青竹打电话通知夜子七点开船，电话没接通，随后{retry}。"
+        record = ["转述", "成立", [1, 1], "七点", "青竹", "电话"]
+        return _selected(["含来源", record], [dict(role="user", quote=line)], "夜子")
+
+    assert select("青竹打电话通知夜子七点开船")[0]["quote"] == "七点"
+    assert select("青竹打电话通知夜子，七点开船")[0]["quote"] == "七点"
+    for retry in ("青竹打电话通知白鹭七点开船", "青竹打电话通知夜子七点开船，夜子没接听",
+                  "青竹打电话通知夜子八点开船，船长私下改为七点",
+                  "白鹭打电话通知夜子七点开船", "青竹打电话通知夜子八点开船"):
+        with pytest.raises(ValueError):
+            select(retry)
+
+
 @pytest.mark.parametrize("reference", [1, [1, 1]])
 def test_same_line_fact_cannot_prove_a_failed_delivery(reference):
     from services.character_chat_selection import _selected

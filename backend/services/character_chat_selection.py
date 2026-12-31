@@ -9,9 +9,12 @@ from itertools import pairwise, permutations
 from character.quoted_erasure_authority import masked_quotes
 from character.story import (
     ADDRESS_PATTERN,
+    addressed_messages,
     addresses_actor,
     check_disclosure,
     find_excerpt,
+    missed_notice,
+    missed_receipt,
     name_key,
     unique_excerpt_offset,
 )
@@ -420,13 +423,14 @@ def _failed_dispatch(dispatch, relay, character, addressed):
         return False
     # Do not treat an unrelated missed message as a failed delivery.
     following = re.split(r"[，,。；;！!\n]", tail[1:], maxsplit=1)[0]
-    subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
-    return bool(re.fullmatch(rf"{subject}(?:却|并|还)?{denied}(?:接(?:通|听|电话|到)?|听见|听到|听清|收到)", name_key(following)))
+    return missed_receipt(following, character, channel)
 
 
-def _direct_delivery(text, relay, character, longer, *, context=None):
+def _direct_delivery(text, relay, character, longer, *, context=None, offset=None):
     """Validate the dispatch itself, even when it also supplies the answer."""
     clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
+    if len(clauses) > 1 and offset is not None:
+        clauses = [m for m in clauses if m.start() <= offset < m.end()]
     dispatch = clauses[0] if len(clauses) == 1 else None
     notice = dispatch[0] if dispatch else ""
     if context is not None:
@@ -610,7 +614,7 @@ def _delivery_index(clauses, sender, channel, *, span=None, character=""):
     return matches[0] if len(matches) == 1 else None
 
 
-def _report_offset(text, span, relay):
+def _report_offset(text, span, relay, character, longer):
     """Bind repeated words to a distinct direct report before deduplication."""
     sender = relay["传话人"]
     outside, quotes = masked_quotes(text)
@@ -634,7 +638,18 @@ def _report_offset(text, span, relay):
     reports = [text[a:b] for a, b in pairwise([*starts, len(text)])]
     i = _delivery_index(reports, sender, channel)
     if i is None:
-        return find_excerpt(text, span)
+        first = find_excerpt(text, span)
+        if first >= 0 and missed_notice(text, character, longer, first, first + len(span)):
+            # A retry can deliver the very same words. Never borrow another
+            # speaker's account or an earlier mention of the private fact.
+            for start, report in zip(starts, reports, strict=True):
+                offset = find_excerpt(report, span)
+                if start <= first or offset < 0 or not _addressed_delivery(report, relay, character, longer):
+                    continue
+                notice = next(addressed_messages(report, character, longer), None)
+                if notice and not notice[2] and notice[0] <= offset and offset + len(span) <= notice[1]:
+                    return start + offset
+        return first
     offset = find_excerpt(reports[i], span)
     if offset < 0 or channel not in reports[i]:
         raise ValueError("Relay evidence belongs to a different speaker")
@@ -851,7 +866,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                     linked.add(expected)
         sources.update((i, delivery))
         candidate = candidates[i - 1]
-        offset = (_report_offset(candidate["quote"], span, relay)
+        offset = (_report_offset(candidate["quote"], span, relay, character, names.get(i, ()))
                   if relay and i == delivery else find_excerpt(candidate["quote"], span))
         if offset < 0:
             raise ValueError("Invalid story excerpt")
@@ -875,6 +890,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         # Only a later verified delivery can override an earlier denial.
         direct = relay and _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
+            offset=offset if i == delivery else None,
             context=_disclosure_context(candidates, original, delivery, character, *relay.values()) if i < delivery else None,
         )
         if i >= delivery or not direct:
