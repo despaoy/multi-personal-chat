@@ -611,26 +611,30 @@ def _repeated_exchanges(rows, ranked, omitted, dates, requested):
     for (_, _, role, _), group in groups.items():
         if len(group) < 2:
             continue
-        # A crowded semantic shortlist can omit the only early receipt. Resolve
-        # both endpoints from the same already-authorized turns as the reports.
-        representatives = ((text, indices[0]) for text, indices in group.items())
+        # Ranking may put the requested day first. Use actual turn order for
+        # the first and last occurrences of each distinct reaction instead.
+        selected_days = []
+        if requested:
+            selected_days = [(text, i) for text, indices in group.items() for i in indices
+                             if _requested_day(rows[i][1].get("dialogue_date"), requested)]
+        representatives = ((text, i) for text, indices in group.items()
+                           for i in (indices if selected_days else indices[:1]))
         ordered = sorted(representatives, key=lambda pair: story_position(rows[pair[1]]))
-        # Numbered repetitions should not crowd out a different reaction in the middle.
-        variants = {}
+        latest = {}
+        earliest = {}
         for text, i in reversed(ordered):
-            variants.setdefault(re.sub(r"\d+", "#", text), (text, i))
-        priority = dict.fromkeys([ordered[-1], ordered[0], *variants.values(), *reversed(ordered)])
-        if dates:
+            pattern = re.sub(r"\d+", "#", text)
+            latest.setdefault(pattern, (text, i))
+            if selected_days:
+                earliest[pattern] = (text, i)
+        priority = dict.fromkeys([ordered[-1], ordered[0], *selected_days, *latest.values(),
+                                  *earliest.values(), *reversed(ordered)])
+        if dates and not selected_days:
             for text, indices in group.items():
                 # Equal replies on different days can establish separate receipts.
                 first = min(indices, key=lambda i: story_position(rows[i]))
                 if rows[first][1].get("dialogue_date") != rows[indices[0]][1].get("dialogue_date"):
                     priority[text, first] = None
-                if requested:
-                    for i in indices:
-                        day = rows[i][1].get("dialogue_date")
-                        if _requested_day(day, requested):
-                            priority[text, i] = None
         for text, i in priority:
             loc = rows[i][0]
             turn = omitted[loc["position"]]

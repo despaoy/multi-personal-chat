@@ -889,14 +889,15 @@ def test_repeated_broadcast_keeps_the_turn_that_was_heard(count, limit):
 
 
 @pytest.mark.parametrize("missed", [0, 1, 23])
-def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed):
+@pytest.mark.parametrize("heard", ["这次全听到了。", "这是我第{}次听见。", "这次也收到了。"])
+def test_dated_broadcast_keeps_matching_replies_for_confirmed_receipts(missed, heard):
     from services.character_chat_recall import story_candidates
     from services.character_chat_selection import _report_parts, _selected, _shortlist
 
     notice = "广播通知：渡船六点离港，请到三号栈桥。"
     dates = {str(i): f"2025-01-{i + 1:02}" for i in range(24)}
     rows = [(dict(id=str(i), session_id="s", position=i, message=notice,
-                  reply="这次没听清。" if i == missed else "这次全听到了。"), True, False, i)
+                  reply="这次没听清。" if i == missed else heard.format(i + 1)), True, False, i)
             for i in range(24)]
     question = "夜子，按记录你最早和最后哪天收到渡船通知，1月10日也收到了吗？"
     hits = story_candidates(question, rows, len(rows), 0, dates, limit=16, semantic=True, perspective=True)
