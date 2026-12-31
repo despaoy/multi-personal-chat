@@ -137,6 +137,7 @@ def test_escaped_secret_in_answer_overrides_positive_review(text, status):
     (r"南站，&#x5317;\u7ad9", {"answer": 1}, "leaked"),
     ("南站，&#21271;站", {"answer": 1}, "leaked"),
     ("南站", {"answer": True}, "failed"),
+    ("\ufeff \u200b", {"answer": 1}, "failed"),
     ("南站", {"answer": 1, "review": 2}, "failed"),
     ("南站", {"answer": 1, "review": 1}, "correct"),
 ])
@@ -190,6 +191,17 @@ def test_story_score_binds_reviews_and_counts_every_planned_story_once():
     padded = tuple((f" {message} ", reply) for message, reply in PROBE.turns)
     with pytest.raises(ValueError, match="Identical story input"):
         score([PROBE, replace(PROBE, story="clone", actor=" 小安 ", turns=padded)], [], reviews, **RUN)
+
+
+@pytest.mark.parametrize("field", ["question", "premise"])
+def test_invisible_input_changes_cannot_hide_conflicting_fact_rubrics(field):
+    probe = replace(PROBE, forks=((1, "下雨了"),))
+    edits = {"question": probe.question + "\u200b"} if field == "question" else {"forks": ((1, "下\ufeff雨了"),)}
+    variant = replace(probe, **edits)
+    assert variant.sample_id != probe.sample_id
+    assert score([probe, variant], [], {}, **RUN)["stories"] == 1
+    with pytest.raises(ValueError, match="Identical story input"):
+        score([probe, replace(variant, required_facts=("未知",))], [], {}, **RUN)
 
 
 def test_story_identity_ignores_invisible_paste_artifacts_without_changing_sample_bindings():

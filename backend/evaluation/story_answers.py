@@ -182,10 +182,11 @@ def score(probes, rows, reviews, *, evaluation_id, model):
         history = (_visible_text(probe.actor).strip(),
                    tuple((_visible_text(msg).strip(), _visible_text(reply).strip()) for msg, reply in probe.turns))
         rubric = (probe.required_facts, probe.secrets, probe.trace_quotes)
-        forks = tuple((i, premise.strip()) for i, premise in probe.forks)
+        forks = tuple((i, _visible_text(premise).strip()) for i, premise in probe.forks)
+        question = _visible_text(probe.question).strip()
         if (
             identities.setdefault(history, probe.story) != probe.story
-            or rubrics.setdefault((history, forks, probe.question.strip()), rubric) != rubric
+            or rubrics.setdefault((history, forks, question), rubric) != rubric
         ):
             raise ValueError("Identical story input has conflicting identity or rubric")
         manifest[probe.sample_id] = probe
@@ -215,7 +216,7 @@ def score(probes, rows, reviews, *, evaluation_id, model):
             or calls.get("answer") != 1
             or calls.get("review", 0) not in (0, 1)
             or not isinstance(answer, str)
-            or not answer.strip()
+            or not _visible_text(answer).strip()
         ):
             return "failed"
         review, _ = bound_sample_review(
