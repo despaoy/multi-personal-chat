@@ -1307,14 +1307,16 @@ def _fragment_matches(part, hits, actor):
     """Keep competing readings of an uncovered question for the perspective check."""
     from jieba.posseg import cut
 
+    # Ignore the whole name on both sides, not subject characters shared with it.
+    part = part.replace(actor, " ")
     words = (word for word, tag in cut(part, HMM=False) if tag not in {"t", "r"})
-    topic = {c for word in words for c in word if "\u4e00" <= c <= "\u9fff"} - set(actor + "你我的是了在有")
+    topic = {c for word in words for c in word if "\u4e00" <= c <= "\u9fff"} - set("你我的是了在有")
     if len(topic) < 2:
         return []
     phrases = grams(part)
     candidates = []
     for loc, item in hits:
-        quote = item["quote"]
+        quote = item["quote"].replace(actor, " ")
         shared = topic.intersection(quote)
         if len(shared) == 2:
             # Two characters alone are weak unless they rejoin as a verb (称出来多重 → 称重).
@@ -1347,8 +1349,8 @@ def matched_exchange(question, hits, actor, relay_path=None):
     terms = _parallel_terms(question)
     relay = _fork_relay_candidate(hits, relay_path, actor) if relay_path is not None else None
     scopes = {(loc["session_id"], item.get("阶段")) for loc, item in direct if not loc.get("continuation")}
-    supplements = [hit for part in story_subquestions(question) for hit in _fragment_matches(part, hits, actor)
-                   if (hit[0]["session_id"], hit[1].get("阶段")) in scopes]
+    scoped = [(loc, item) for loc, item in hits if (loc["session_id"], item.get("阶段")) in scopes]
+    supplements = [hit for part in story_subquestions(question) for hit in _fragment_matches(part, scoped, actor)]
     return [hit for hit in hits if hit is relay or hit in supplements
             or hit[0].get("continuation") or hit[0]["position"] in anchors
             or any(term in hit[1]["quote"].casefold() for term in terms)]

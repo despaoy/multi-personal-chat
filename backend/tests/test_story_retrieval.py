@@ -354,6 +354,29 @@ def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
     assert unrelated not in review("昨晚守到天亮的是谁？他们后来怎么安排？", unrelated)
 
 
+@pytest.mark.parametrize("actor", ["小画", "小云"])
+@pytest.mark.parametrize("boundary", [{}, {"session_id": "child"}, {"plot_stage": "分叉后"}])
+def test_fragment_ranking_excludes_actor_names_and_out_of_scope_matches(actor, boundary):
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    question = "昨晚守到天亮的是谁？画挂了几幅？"
+    answer = f"{actor}在西墙上挂好三幅水彩画。"
+    unrelated = f"{actor}把这幅横幅挂好。"
+    lines = [answer, f"小纪告诉{actor}昨晚守到天亮。", *(["风吹过树梢。"] * 8), unrelated]
+    if boundary:
+        lines.extend(f"{actor}在东墙挂好{i}幅风景画。" for i in (1, 2))
+    path = [(dict(session_id="parent", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    if boundary:
+        for turn, *_ in path[-2:]:
+            turn.update(boundary)
+    hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True, perspective=True, actor=actor)
+    selected = [item["quote"] for _, item in matched_exchange(question, hits, actor)]
+    assert answer in selected
+    assert unrelated not in selected
+    assert not any("东墙" in quote for quote in selected)
+
+
 def test_lexical_review_uses_spare_space_for_related_neighbors_only():
     from services.character_chat_recall import matched_exchange, story_candidates
 
