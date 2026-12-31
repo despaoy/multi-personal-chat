@@ -11,6 +11,18 @@ const availability = {
   ready: '每积累 6 轮未整理的剧情会自动整理一次，也可提前手动整理。',
 };
 
+// A later price like 25元 can also occur inside an earlier 125元 or 1.25元.
+function quotePosition(text: string, quote: string) {
+  const first = text.indexOf(quote);
+  if (first === text.lastIndexOf(quote)) return first;
+  const numbers = [...text.matchAll(/[0-9０-９]+(?:,[0-9０-９]{3})*(?:[.．][0-9０-９]+)?/g)];
+  const cuts = (pos: number) => numbers.some(m => m.index < pos && pos < m.index + m[0].length);
+  for (let i = first; i >= 0; i = text.indexOf(quote, i + 1)) {
+    if (!cuts(i) && !cuts(i + quote.length)) return i;
+  }
+  return first;
+}
+
 export const CreativeSummaryReview = memo(function CreativeSummaryReview({ session, turns, onSource }: {
   session: CharacterChatSession;
   turns: CharacterChatTurn[];
@@ -37,7 +49,7 @@ export const CreativeSummaryReview = memo(function CreativeSummaryReview({ sessi
         const input = item.role === 'user';
         const kind = turn.input_kind ?? 'story';
         if (kind !== 'story' && (input || kind !== 'author')) return;
-        const offset = (input ? turn.message : turn.reply).indexOf(item.quote);
+        const offset = quotePosition(input ? turn.message : turn.reply, item.quote);
         if (offset < 0) return;
         const key = `${turn.id}-${item.role}-${item.quote}`;
         const labels = quotes.get(key)?.labels ?? new Set<string>();

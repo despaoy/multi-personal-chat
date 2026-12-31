@@ -803,12 +803,13 @@ test('chat polls after a transient disconnect and ignores a response after chang
 test('story review separates inherited events and delivered facts, and locates the original turn', async () => {
   const { CreativeSummaryReview } = loader()('src/components/chat/CreativeSummary.tsx');
   const card = { id: 'messenger', kind: 'character', title: '青竹', enabled: true, track_knowledge: true };
-  const parent = { id: 'old', message: '青竹看见蓝旗。', reply: '风停了。' };
+  const parent = { id: 'old', message: '青竹看见蓝旗。', reply: '原价125元，后改50元，再降到25元。' };
   const local = { id: 'new', input_kind: 'author', message: '秘密指令', reply: '青竹当面告诉旅人地点。' };
   const first = { turn_id: parent.id, role: 'user', quote: parent.message };
   const last = { turn_id: local.id, role: 'assistant', quote: local.reply };
   const segment = { summary: '一段旅程', source_request_id: 'a',
-    evidence: [last, first, { ...last, role: 'user', quote: local.message }, { ...first, quote: '失效原文' }],
+    evidence: [last, first, { ...last, role: 'user', quote: local.message }, { ...first, quote: '失效原文' },
+      ...['25元', '50元'].map(quote => ({ ...first, role: 'assistant', quote }))],
     knowledge_clues: [{ ...first, setting_id: card.id, method: '目睹' }, { ...last, method: '转述' },
       { ...last, setting_id: 'removed', method: '亲历' }] };
   const session = { character, baseline: { history: [parent] }, state: { creative: { settings: [card] }, summaries: [segment] } };
@@ -819,12 +820,14 @@ test('story review separates inherited events and delivered facts, and locates t
       session, turns: [local], onSource: id => jumps.push(id),
     })); });
     const rows = renderer.root.findAllByType('blockquote');
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 4);
     assert.match(text(rows[0]), /分叉前.*剧情输入.*蓝旗.*青竹.*目睹/);
-    assert.match(text(rows[1]), /本分支.*剧情回复.*地点.*旅人.*转述/);
+    assert.match(text(rows[1]), /分叉前.*剧情回复.*50元/);
+    assert.match(text(rows[2]), /分叉前.*剧情回复.*25元/);
+    assert.match(text(rows[3]), /本分支.*剧情回复.*地点.*旅人.*转述/);
     assert.doesNotMatch(text(renderer.root), /亲历|秘密指令|失效原文|messenger/);
     for (const row of rows) await act(async () => row.findByType('button').props.onClick());
-    assert.deepEqual(jumps, ['old', 'new']);
+    assert.deepEqual(jumps, ['old', 'old', 'old', 'new']);
   } finally {
     if (renderer) await unmount(renderer);
   }

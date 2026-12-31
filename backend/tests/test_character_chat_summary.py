@@ -805,6 +805,14 @@ def test_creative_quotes_follow_known_story_order(earlier, later, known):
     assert summaries_for_prompt([segment], question)[0]["evidence"] == [after, before]
 
 
+@pytest.mark.parametrize("reply", ["原价125元，后改50元，再降到25元。", "原价1.25元，后改50元，再降到25元。"])
+def test_story_quote_order_ignores_partial_numeric_matches(reply):
+    evidence = [{"turn_id": "t", "role": "assistant", "quote": q} for q in ("25元", "50元")]
+    segment = {"summary": "调价", "evidence": evidence}
+    result = summaries_for_prompt([segment], "调价过程？", story_turns=[{"id": "t", "reply": reply}])
+    assert [item["quote"] for item in result[0]["evidence"]] == ["50元", "25元"]
+
+
 @pytest.mark.parametrize("repeated", [False, True])
 def test_story_quotes_in_one_reply_need_unique_positions(repeated):
     before = {"role": "assistant", "quote": "她还不知道。"}

@@ -327,9 +327,14 @@ def _story_order(quotes, story):
     first = quotes[0]
     turn = story[first["turn_id"]][1]
     text = turn["reply" if first["role"] == "assistant" else "message"]
-    if any(item["quote"] not in text or text.find(item["quote"]) != text.rfind(item["quote"]) for item in quotes):
-        return quotes
-    return sorted(quotes, key=lambda item: text.index(item["quote"]))
+    positions = {}
+    for item in quotes:
+        quote = item["quote"]
+        start = find_excerpt(text, quote)
+        if start < 0 or find_excerpt(text, quote, start + 1) >= 0:
+            return quotes
+        positions[quote] = start
+    return sorted(quotes, key=lambda item: positions[item["quote"]])
 
 
 def summaries_for_prompt(summaries, message, folded_sources=None, *, dates=None, revisions=None, stages=None,
