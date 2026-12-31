@@ -153,34 +153,23 @@ class BaseProvider(ABC):
     @asynccontextmanager
     async def _acquire_http_client(self, timeout: float = 120.0, *, pool=None):
         """Borrow this request's application pool; standalone calls own a client."""
-        from inference.request_context import get_request_context
+        import httpx
+
+        from inference.request_context import authorize_dispatch, get_request_context
 
         context = get_request_context()
         if context is not None and context.local_only:
             # Do not borrow a client that may have inherited an environment proxy.
-            import httpx
-
-            async with httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=False, follow_redirects=False) as client:
-                yield client
-            return
-        if pool is None and context is not None:
-            pool = context.http_client_pool
-        if pool is not None:
-            # P1-M4 fix: pool 的 client 以固定 request_timeout 创建，此处无法
-            # 逐请求覆盖。调用方应在 client.post(...) 时显式传入 timeout 参数
-            # 以使 vllmTimeout 等配置生效（httpx 支持请求级 timeout 覆盖）。
-            async with pool.acquire() as client:
-                yield client
-            return
-
-        # A standalone call owns its client and closes it on the creating loop.
-        import httpx
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout),
-            limits=httpx.Limits(
-                max_connections=20, max_keepalive_connections=10
-            ),
-        ) as client:
+            owner = httpx.AsyncClient(timeout=httpx.Timeout(timeout), trust_env=False, follow_redirects=False)
+        else:
+            if pool is None and context is not None:
+                pool = context.http_client_pool
+            owner = pool.acquire() if pool is not None else httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout),
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        async with owner as client:
+            await authorize_dispatch()
             yield client
 
     def close(self):
@@ -273,8 +262,8 @@ class OpenAICompatProvider(_AsyncProvider):
         )
         if not api_key:
             raise RuntimeError("未配置 API Key")
-        attempt = begin_completion(base_url=base_url)
         async with self._acquire_http_client(timeout=120.0) as client:
+            attempt = begin_completion(base_url=base_url)
             async with client.stream(
                 "POST", chat_completions_endpoint(base_url),
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -303,9 +292,9 @@ class OpenAICompatProvider(_AsyncProvider):
         )
         if not api_key:
             raise RuntimeError("未配置 API Key，请在设置页面配置 OpenAI 兼容 API Key")
-        usage_attempt = begin_completion(base_url=base_url)
         start = time.time()
         async with self._acquire_http_client(timeout=120.0) as client:
+            usage_attempt = begin_completion(base_url=base_url)
             # P1-M4 fix: 请求级 timeout 覆盖 pool 默认值，确保生效
             response = await client.post(
                 chat_completions_endpoint(base_url),

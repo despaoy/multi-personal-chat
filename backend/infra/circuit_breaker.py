@@ -28,6 +28,14 @@ class CircuitOpenError(Exception):
     """The circuit has rejected a request before its operation starts."""
 
 
+class CircuitCallAborted(Exception):
+    """An admitted operation was withdrawn before dispatch, independent of provider health."""
+
+    def __init__(self, reason: Exception):
+        super().__init__(type(reason).__name__)
+        self.reason = reason
+
+
 class CircuitBreakerStats:
     def __init__(self) -> None:
         self.total_calls = 0
@@ -163,6 +171,8 @@ class CircuitBreaker:
             generation = self._generation
         try:
             yield self
+        except CircuitCallAborted as exc:
+            raise exc.reason from None
         except Exception as exc:
             await self._record(False, generation, probe=probe)
             logger.error("Circuit [%s] operation failed: %s", self.name, type(exc).__name__)

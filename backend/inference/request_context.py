@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
@@ -19,6 +19,7 @@ class InferenceRequestContext:
     count_tokens: Callable[[str], int] = field(repr=False)
     http_client_pool: Any | None = field(default=None, repr=False, compare=False)
     local_only: bool = False
+    before_model_call: Callable[[], Awaitable[None]] | None = field(default=None, repr=False, compare=False)
 
     @property
     def connection_id(self) -> str:
@@ -34,6 +35,13 @@ _current: ContextVar[InferenceRequestContext | None] = ContextVar("inference_req
 
 def get_request_context() -> InferenceRequestContext | None:
     return _current.get()
+
+
+async def authorize_dispatch():
+    """Recheck mutable authority after waiting for a transport slot or retry."""
+    context = get_request_context()
+    if context is not None and context.before_model_call is not None:
+        await context.before_model_call()
 
 
 async def resolve_request_context(manager, *, http_client_pool=None) -> InferenceRequestContext:

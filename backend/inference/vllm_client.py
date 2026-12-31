@@ -22,7 +22,7 @@ import httpx
 
 from inference.openai_protocol import ProviderResponseError, completed_chat_content
 from inference.reasoning_text import ReasoningTextFilter, strip_reasoning_text
-from infra.circuit_breaker import CircuitBreaker
+from infra.circuit_breaker import CircuitBreaker, CircuitCallAborted
 from infra.environment import read_positive_float, read_positive_int
 
 logger = logging.getLogger(__name__)
@@ -437,6 +437,16 @@ class VLLMClient:
                 retry=retry,
             )
 
+    async def _dispatch_client(self):
+        from inference.request_context import authorize_dispatch
+
+        client = await self._ensure_client()
+        try:
+            await authorize_dispatch()
+        except Exception as exc:
+            raise CircuitCallAborted(exc) from exc
+        return client
+
     async def _generate_non_stream(
         self,
         messages: list[dict[str, str]],
@@ -476,7 +486,7 @@ class VLLMClient:
 
             start_time = time.monotonic()
             try:
-                client = await self._ensure_client()
+                client = await self._dispatch_client()
                 resp = await client.post(
                     f"{instance.base_url}/v1/chat/completions",
                     json=payload,
@@ -492,6 +502,8 @@ class VLLMClient:
                     instance.record_success(time.monotonic() - start_time)
                 return text
 
+            except CircuitCallAborted:
+                raise
             except Exception as exc:
                 async with self._instance_lock:
                     instance.record_failure()
@@ -572,7 +584,7 @@ class VLLMClient:
 
         start_time = time.monotonic()
         try:
-            client = await self._ensure_client()
+            client = await self._dispatch_client()
             async with client.stream(
                 "POST",
                 f"{instance.base_url}/v1/chat/completions",
@@ -631,6 +643,8 @@ class VLLMClient:
             async with self._instance_lock:
                 instance.record_success(elapsed)
 
+        except CircuitCallAborted:
+            raise
         except Exception as exc:
             async with self._instance_lock:
                 instance.record_failure()

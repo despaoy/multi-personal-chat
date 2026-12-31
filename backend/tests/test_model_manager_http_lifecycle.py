@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from inference.request_context import InferenceRequestContext, use_request_context
-
 import asyncio
 from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
@@ -9,9 +7,11 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-
-from inference.model_manager import BaseProvider
 from provider_fixtures import completed_provider_response
+
+from inference.model_manager import BaseProvider, OpenAICompatProvider
+from inference.request_context import InferenceRequestContext, use_request_context
+from infra.resource_pool import HttpClientPool
 
 
 class DummyProvider(BaseProvider):
@@ -50,7 +50,7 @@ def test_standalone_http_client_closes_on_its_creating_loop(monkeypatch, fail):
     asyncio.run(acquire_once())
     asyncio.run(acquire_once())
     assert len(clients) == 2
-    assert all((client.closed for client in clients))
+    assert all(client.closed for client in clients)
 
 
 @pytest.mark.asyncio
@@ -82,6 +82,51 @@ async def test_shared_pool_owns_client_and_failures_never_create_replacement(mon
     replacement.assert_not_called()
     client.aclose.assert_not_awaited()
     assert events == (['acquire'] if failure_at == 'pool' else ['acquire', 'release'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_queued_compat_request_rechecks_authority_before_sending(stream):
+    waiting = asyncio.Event()
+
+    class ObservedPool(HttpClientPool):
+        def acquire(self):
+            waiting.set()
+            return super().acquire()
+
+    pool = ObservedPool(max_connections=1)
+    send = Mock(side_effect=AssertionError("Revoked context reached the transport"))
+    pool._client = httpx.AsyncClient(transport=httpx.MockTransport(send))
+    provider = OpenAICompatProvider(dict(
+        openaiCompatBaseUrl="https://fiction.invalid", openaiCompatApiKey="synthetic", openaiCompatModel="demo",
+    ))
+    active = True
+
+    async def check():
+        if not active:
+            raise PermissionError("context revoked")
+
+    async def complete():
+        options = dict(messages=[{"role": "user", "content": "private context"}], temperature=0.2, max_tokens=32)
+        if stream:
+            return [part async for part in provider.async_stream(**options)]
+        return await provider.async_complete(**options)
+
+    context = InferenceRequestContext(provider.name, provider, len, http_client_pool=pool, before_model_call=check)
+    try:
+        with use_request_context(context):
+            async with pool.acquire():
+                waiting.clear()
+                task = asyncio.create_task(complete())
+                await asyncio.wait_for(waiting.wait(), timeout=2)
+                active = False
+            with pytest.raises(PermissionError, match="context revoked"):
+                await asyncio.wait_for(task, timeout=2)
+        send.assert_not_called()
+        stats = pool.get_pool_stats()
+        assert stats["total_acquired"] == stats["total_released"] == 2
+    finally:
+        await pool.close()
 
 
 @pytest.mark.asyncio

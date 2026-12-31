@@ -1106,7 +1106,7 @@ async def complete_with_provider(
     manager = get_model_manager(database=database)
     context = await resolve_request_context(manager, http_client_pool=http_client_pool)
     require_local_provider(session, context)
-    context = replace(context, local_only=is_local_only(session))
+    context = replace(context, local_only=is_local_only(session), before_model_call=request.before_model_call)
     if context.provider_name == "mock":
         raise RuntimeError("当前模型为 mock，请配置有效的模型提供商")
     deepseek = context.provider_name == "openai_compat" and is_deepseek_api(context.provider.base_url)

@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from inference.generation_request import ContextAuthorityChangedError, _generate_text
 from inference.openai_protocol import ProviderResponseError
+from inference.request_context import InferenceRequestContext, use_request_context
 from inference.vllm_client import VLLMClient
 
 
@@ -68,6 +70,45 @@ def failure(kind):
 
 async def generate(rig):
     return await rig.client.generate([{"role": "user", "content": "synthetic request"}], lora_name="fiction-adapter")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["queued", "stream", "backoff"])
+async def test_revoked_evidence_never_reaches_the_next_dispatch(rig, phase):
+    revoked = False
+
+    async def check():
+        if revoked:
+            raise ContextAuthorityChangedError("withdrawn")
+
+    async def dispatch(**kwargs):
+        stream = phase == "stream"
+        response = await rig.client.generate(**kwargs, stream=stream)
+        return await anext(response) if stream else response
+
+    def revoke(*_):
+        nonlocal revoked
+        revoked = True
+
+    if phase == "backoff":
+        rig.outcomes = [failure("connect"), completion()]
+        rig.sleep.side_effect = revoke
+    else:
+        # Revoke after the application preflight, while the transport waits for a slot.
+        gate = rig.client._request_semaphore = asyncio.Semaphore(0)
+        loop = asyncio.get_running_loop()
+        loop.call_soon(revoke)
+        loop.call_soon(gate.release)
+
+    context = InferenceRequestContext("vllm", rig.client, len, before_model_call=check)
+    with use_request_context(context), pytest.raises(ContextAuthorityChangedError, match="withdrawn"):
+        await _generate_text(dispatch, before_model_call=check, messages=[{"role": "user", "content": "private"}])
+    attempts = int(phase == "backoff")
+    assert len(rig.requests) == attempts
+    instance = rig.client._instances[0]
+    assert (instance.current_connections, instance.failure_count) == (0, attempts)
+    assert not rig.client._request_semaphore.locked()
+    assert rig.client._circuit_breaker.get_stats()["failure_calls"] == 0
 
 
 @pytest.mark.asyncio
