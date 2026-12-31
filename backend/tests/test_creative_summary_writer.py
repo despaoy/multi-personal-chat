@@ -310,6 +310,22 @@ async def test_summary_scopes_namesake_to_original_input_or_new_reply(branch, af
 
 
 @pytest.mark.asyncio
+async def test_budgeted_cast_indices_only_include_witnesses_active_in_the_batch(branch):
+    session, turn, marker = _cast_session(branch, "story")
+    session["baseline"]["state"] = {**session["state"], "cast_ids": {"card-5": "internal-5"}}
+    turn["state_after"] = session["state"]
+    second = dict(turn, id="two", reply="第二天。" * 600)
+    writer = AsyncMock()
+    writer.complete.return_value = _proposal(turn, scene=None, knowledge=[dict(marker, cast_index=1)])
+    state = await enrich_summary(session, [turn, second], "job", config=CONFIG, completion=writer)
+    writer.complete.assert_awaited_once()
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    assert payload["cast"] == ["小满"]
+    assert [t["allowed_cast"] for t in payload["turns"]] == [[1]]
+    assert state["summaries"][0]["knowledge"][0]["cast_id"] == "internal-5"
+
+
+@pytest.mark.asyncio
 async def test_delayed_summary_does_not_assign_old_turns_to_a_recreated_namesake(branch):
     repo, session = branch
     card = dict(id="a", kind="character", title="小满", content="船长", enabled=True, locked=False, track_knowledge=True)
@@ -368,11 +384,13 @@ async def test_cast_identity_follows_each_speaker_across_revisions_and_restore(b
     marker = dict(turn_id="T1", role="assistant", quote=current["reply"], method="目睹", cast_index=1)
     writer.complete.return_value = _proposal(current, scene=None, knowledge=[marker])
     state = await summarize()
-    turn, = json.loads(writer.complete.await_args.args[0][-1]["content"])["turns"]
-    assert turn["allowed_cast"] == ([1] if action == "new_input" else [])
+    payload = json.loads(writer.complete.await_args.args[0][-1]["content"])
+    turn, = payload["turns"]
     if action == "edit":
+        assert "allowed_cast" not in turn and "cast" not in payload
         assert state["summary_processing"] == "failed" and not state.get("summaries")
         return
+    assert turn["allowed_cast"] == ([1] if action == "new_input" else [])
     if action in ("reroll", "restore_reroll"):
         assert turn["reply_allowed_cast"] == [1]
         invalid = dict(marker, role="user", quote=current["message"])

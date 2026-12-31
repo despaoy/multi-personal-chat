@@ -119,9 +119,43 @@ async def _turn_identities(session, history, segment, database, cast, name):
         if has_actor_card(start.get("creative", {}).get("settings", ()), name):
             ambiguous.setdefault(turn_id, []).append(role)
         previous = knowledge_cast(start, name)
-        eligible[turn_id, role] = [i for i, (title, actor) in enumerate(cast.items(), 1)
-                                   if previous.get(title) == actor]
+        eligible[turn_id, role] = [title for title, actor in cast.items() if previous.get(title) == actor]
     return eligible, ambiguous
+
+
+def _batch_cast(cast, identities, segment):
+    """Bind one-based model indices only after selecting the source prefix."""
+    if not cast:
+        return {}, {}
+    source_ids = {turn["id"] for turn in segment}
+    available = {key: names for key, names in identities.items() if key[0] in source_ids}
+    names = {name for group in available.values() for name in group}
+    members = {name: actor for name, actor in cast.items() if name in names}
+    indices = {name: i for i, name in enumerate(members, 1)}
+    return members, {key: [indices[name] for name in group] for key, group in available.items()}
+
+
+def _summary_prompt(instruction, context, cast):
+    knowledge_format = ""
+    if "character" in context or cast:
+        knowledge_format = (
+            ',"knowledge":[{"turn_id":"来源轮次ID","role":"user或assistant","quote":"完整原句含标点",'
+            '"method":"亲历或目睹或转述"%s}]' % (',"cast_index":1' if cast else "")
+        )
+        instruction += KNOWLEDGE_INSTRUCTION % (
+            "只记录指定人物获悉关键事实的原句" if cast else "只记录主角本人获悉关键事实的原句"
+        )
+        if "character" in context:
+            instruction += "\n" + ACTOR_IDENTITY
+        if cast:
+            instruction += (
+                "\n每条 knowledge 都必须加整数 cast_index。配角填 cast 中从 1 开始的序号。"
+                "每轮只为 allowed_cast 中的配角标注，空列表时即使有同名人物也不标注配角。"
+                "若有 reply_allowed_cast，assistant 原句只按这份名单判断，user 仍按 allowed_cast。"
+                "仅当提供了 character 时，用 0 表示该主角。不同轮次的同名人物按各轮名单分别判断，"
+                "优先标注名单内人物明确获悉的原句，身份无法确定时省略该条。"
+            )
+    return INSTRUCTION % knowledge_format + instruction
 
 
 def _cast_scope(eligible, turn_id):
@@ -379,8 +413,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
         summaries = valid_summaries(state, history)
         state["summaries"] = summaries
         instruction = ""
-        knowledge_format = ""
-        schema = SegmentSummary
+        cast = {}
         context = {"mode": session["mode"]}
         creative = "creative" in state
         if creative:
@@ -395,26 +428,6 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             if (state["creative"].get("mode") == "roleplay" and isinstance(name, str) and name.strip()
                     and isinstance(character_id, str) and character_id.strip()):
                 context["character"] = name.strip()
-            if "character" in context or cast:
-                schema = KnowledgeSummary
-                knowledge_format = (
-                    ',"knowledge":[{"turn_id":"来源轮次ID","role":"user或assistant","quote":"完整原句含标点",'
-                    '"method":"亲历或目睹或转述"%s}]' % (',"cast_index":1' if cast else "")
-                )
-                instruction += KNOWLEDGE_INSTRUCTION % (
-                    "只记录指定人物获悉关键事实的原句" if cast else "只记录主角本人获悉关键事实的原句"
-                )
-                if "character" in context:
-                    instruction += "\n" + ACTOR_IDENTITY
-                if cast:
-                    context["cast"] = list(cast)
-                    instruction += (
-                        "\n每条 knowledge 都必须加整数 cast_index。配角填 cast 中从 1 开始的序号。"
-                        "每轮只为 allowed_cast 中的配角标注，空列表时即使有同名人物也不标注配角。"
-                        "若有 reply_allowed_cast，assistant 原句只按这份名单判断，user 仍按 allowed_cast。"
-                        "仅当提供了 character 时，用 0 表示该主角。不同轮次的同名人物按各轮名单分别判断，"
-                        "优先标注名单内人物明确获悉的原句，身份无法确定时省略该条。"
-                    )
         else:
             skip = _covered_turns(state, summaries)
             candidates = (turn for turn in history[:-RECENT_TURNS]
@@ -429,22 +442,25 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
             state["summary_processing"] = "skipped"
             state["summary_policy_reason"] = "local_only"
             return state
-        eligible, ambiguous = {}, {}
-        if schema is KnowledgeSummary:
-            eligible, ambiguous = await _turn_identities(session, history, segment, database, cast, name)
-        instruction = INSTRUCTION % knowledge_format + instruction
+        identities, ambiguous = {}, {}
+        if "character" in context or cast:
+            identities, ambiguous = await _turn_identities(session, history, segment, database, cast, name)
         max_tokens = 2048
         # Budget locally before calling the writer. Only the accepted prefix becomes a source.
         while True:
             sources = {f"T{i}" if creative else turn["id"]: turn for i, turn in enumerate(segment, 1)}
+            members, eligible = _batch_cast(cast, identities, segment)
+            schema = KnowledgeSummary if members or "character" in context else SegmentSummary
             turns = [
                 {"turn_id": ref, **({"user": turn["message"]} if plot_line(turn, "user") else {}),
-                 **(_cast_scope(eligible, turn["id"]) if "cast" in context else {}),
+                 **(_cast_scope(eligible, turn["id"]) if members else {}),
                  **({"同名卡": ambiguous[turn["id"]]} if "character" in context and turn["id"] in ambiguous else {}),
                  "assistant": turn["reply"]} for ref, turn in sources.items()
             ]
             batch = context.copy()
-            prompt = instruction
+            if members:
+                batch["cast"] = list(members)
+            prompt = _summary_prompt(instruction, context, members)
             if any("同名卡" in turn for turn in turns):
                 batch["identity"] = session["character"]["settings"]["persona"]
                 prompt += (
@@ -496,7 +512,7 @@ async def enrich_summary(session, history, request_id, *, database=None, config=
         saved = proposal.model_dump(exclude={"scene", "knowledge"})
         if isinstance(proposal, KnowledgeSummary) and proposal.knowledge:
             saved["knowledge"] = _knowledge_spans(
-                proposal.knowledge, originals, character_id if "character" in context else None, tuple(cast.values()), eligible,
+                proposal.knowledge, originals, character_id if "character" in context else None, tuple(members.values()), eligible,
             )
         if proposal.scene and (span := _scene_span(proposal.scene, originals)):
             saved["scene"] = span
