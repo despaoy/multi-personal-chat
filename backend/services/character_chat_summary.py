@@ -253,7 +253,13 @@ def _position_excerpt(item, turns):
     quote = item["quote"]
     if turn and quote and plot_line(turn, item["role"]):
         text = turn["message" if item["role"] == "user" else "reply"]
-        if text.find(quote) != text.rfind(quote) and (start := unique_excerpt_offset(text, quote)) >= 0:
+        first = text.find(quote)
+        if first == text.rfind(quote):
+            return item
+        # The viewer sorts by first occurrence. Never anchor a repeated price
+        # inside a larger number, even if several complete prices follow it.
+        start = find_excerpt(text, quote)
+        if start >= 0 and (start != first or find_excerpt(text, quote, start + 1) < 0):
             item["offset_utf16"] = len(text[:start].encode("utf-16-le")) // 2
     return item
 
