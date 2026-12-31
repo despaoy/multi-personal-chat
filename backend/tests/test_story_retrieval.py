@@ -2417,6 +2417,57 @@ def test_explicit_ignorance_does_not_cross_independent_clauses(line):
             select(excerpt)
 
 
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_three_facts_may_share_one_verified_delivery(scope):
+    from services.character_chat_selection import _selected
+
+    facts = ["木桌", "蓝灯", "东门"]
+    records = [["转述", "成立", [i, 4], word, "青竹", "电话"] for i, word in enumerate(facts, 1)]
+
+    def select(notice, claims=records):
+        pool = [dict(role="user", quote=line) for line in [*facts, notice, "白鹭短信通知夜子。"]]
+        return _selected([scope, *claims], pool, "夜子")
+
+    notice = "青竹打电话通知夜子三项安排。"
+    result = select(notice)
+    assert [item["quote"] for item in result] == facts
+    assert "三项安排" not in str(result)
+    assert ("青竹" in str(result)) == (scope == "含来源")
+    with pytest.raises(ValueError, match="Too many story sources"):
+        select(notice, [[*record[:-1], notice] for record in records])
+    for failed in ("青竹打电话通知白鹭。", "青竹还没打电话通知夜子。", "青竹打电话通知夜子，夜子没听见。"):
+        with pytest.raises(ValueError):
+            select(failed)
+    with pytest.raises(ValueError, match="Too many story sources"):
+        select(notice, [*records[:2], ["转述", "成立", [3, 5], "东门", "白鹭", "短信"]])
+    with pytest.raises(ValueError, match="Relay references"):
+        select(notice, [*records[:2], ["转述", "成立", [4, 4], "东门", "青竹", "电话"]])
+
+
+@pytest.mark.asyncio
+async def test_multi_candidate_review_reserves_output_only_when_it_fits():
+    from inference.context_budget import CONTEXT_SAFETY_MARGIN_TOKENS, estimated_tokens
+    from services.character_chat_selection import select_evidence
+
+    pool = [dict(role="user", quote=text) for text in ("夜子看到木桌。", "夜子看到蓝灯。")]
+    calls = []
+
+    async def generate(*, messages, max_tokens, **kwargs):
+        calls.append((max_tokens, messages))
+        return '["不明"]'
+
+    async def review(rows, window=8192):
+        await select_evidence("你看到了什么？", rows, generate, window, character="夜子")
+
+    await review(pool)
+    _, messages = calls[0]
+    used = sum(estimated_tokens(m["content"]) + 4 for m in messages) + CONTEXT_SAFETY_MARGIN_TOKENS
+    await review(pool, used + 96)
+    await review(pool[:1])
+    assert calls[1][1] == messages
+    assert [tokens for tokens, _ in calls] == [192, 96, 96]
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 

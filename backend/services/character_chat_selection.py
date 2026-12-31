@@ -57,7 +57,7 @@ _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
 普通格式：问施事、传话人、途径或需要多次转述时首项写“含来源”，其余写“仅结果”。按提问顺序每个独立事实一条数组，未知填 ["不明"]，对象易混时用 ["不明",第几问,问句片段]。比较题只摘各项依据，不另列结论。状态按事件本身选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
-别人告知（包括当面）一律用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。从送达句摘传话人和方式。送达句只有指代时，回到对应委托摘具体值，不能用话题名代替答案。逐项更新，保留未改的值。对应不明填不明。直接告知用同一编号两次。
+别人告知（包括当面）用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。第一编号必须逐字包含答案，第二编号必须逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。同句才重复编号。逐项更新，保留未改的值，对应不明填不明。
 例：1「小安看到甲班在南楼，乙班没定」。问甲乙两班在哪，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。"""
@@ -689,6 +689,29 @@ def _receipt_order(events, selected, candidates, relays, character):
     return order
 
 
+def _shared_receipt(linked, deliveries, candidates, character, names):
+    """Allow one extra source only for a common, explicitly addressed delivery."""
+    if len(linked) != MAX_RECOVERED_QUOTES or len(deliveries) != 1:
+        return False
+    receipt, sender, channel = next(iter(deliveries))
+    if any(delivery != receipt for _, delivery in linked):
+        return False
+    text = candidates[receipt - 1]["quote"]
+    # A planned, conditional or failed contact cannot justify all three facts.
+    if re.search(r"没|未|不|无法|如果|打算|计划|[?？]", text):
+        return False
+    actor = name_key(character)
+    notice = name_key(text)
+    if not actor or actor == name_key(sender) or any(
+        notice.rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
+    ):
+        return False
+    for other in sorted(names.get(receipt, ()), key=len, reverse=True):
+        notice = notice.replace(other, " ")
+    return bool(any(addresses_actor(m, actor, ()) for m in re.finditer(rf"{ADDRESS_PATTERN}|交给\s*", notice))
+                or re.search(rf"{re.escape(actor)}(?:当面|亲自|已经)?(?:收到|读完|读到|听到|听见|签收)", notice))
+
+
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None):
     names = names or {}
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
@@ -721,6 +744,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     relays = {}
     sources = set()
     deliveries = set()
+    linked = set()
     for position, fact in enumerate(facts, 1):
         if position in gaps:
             continue
@@ -789,6 +813,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                 raise ValueError("Quoted continuation requires explicit fact and delivery IDs")
             if "传递方式" in relay:
                 deliveries.add((delivery, relay["传话人"], relay["传递方式"]))
+                if expected and i < delivery:
+                    linked.add(expected)
         sources.update((i, delivery))
         candidate = candidates[i - 1]
         offset = (_report_offset(candidate["quote"], span, relay)
@@ -860,7 +886,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         if not results_only:
             item.update({"获知方式": method, **relay})
         selected[key] = item
-    if len(sources) > MAX_RECOVERED_QUOTES:
+    if len(sources) > MAX_RECOVERED_QUOTES and not (
+        len(sources) == MAX_RECOVERED_QUOTES + 1 and _shared_receipt(linked, deliveries, candidates, character, names)
+    ):
         raise ValueError("Too many story sources")
     for key, item in selected.items():
         source, start = key[:2]
@@ -1374,7 +1402,10 @@ async def select_evidence(question, candidates, generate, window, *, character=N
     ]
     max_tokens = 32 * MAX_RECOVERED_QUOTES if character else 32
     try:
-        if not ReviewContextBudget(window).fits(messages, max_tokens):
+        budget = ReviewContextBudget(window)
+        if character and len(candidates) > 1 and budget.fits(messages, 2 * max_tokens):
+            max_tokens *= 2
+        elif not budget.fits(messages, max_tokens):
             raise ValueError("Story selection exceeds the context budget")
         async with asyncio.timeout(15):
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
