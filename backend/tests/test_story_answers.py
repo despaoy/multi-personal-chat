@@ -52,6 +52,26 @@ async def test_nested_forks_bind_known_and_private_evidence_to_actual_stages(que
         score([other], [row], {}, **RUN)
 
 
+@pytest.mark.parametrize("reaction", ["我没听见。", "小安没听清‘三楼’。", "我只听清了后半句。"])
+async def test_repeated_notice_keeps_listener_context_after_masking(reaction):
+    notice = "老师对小安说：“明天八点，在三楼集合。”"
+    missed = reaction != "我只听清了后半句。"
+    probe = StoryProbe("notice", "小安", ((notice, reaction), (notice, "我只听清前半句。")),
+                       "小安，明天在几楼集合？", ("楼层",), ("三楼",) if missed else ("八点",))
+
+    async def generate(*, stream, **kwargs):
+        if stream:
+            return "三楼。"
+        return json.dumps({"接收": ["后", "前"], "依据": ["沿革", [1, "三楼"]]})
+
+    row = await replay(probe, generate, **RUN)
+    if missed:
+        assert row["status"] == "failed" and row["error_type"] == "StorySelectionError"
+        assert row["calls"] == {"review": 1}
+    else:
+        assert row["status"] == "generated"
+
+
 @pytest.mark.parametrize("known", [True, False])
 async def test_trace_separates_candidates_from_approved_quotes_and_ignores_question(known):
     probe = replace(

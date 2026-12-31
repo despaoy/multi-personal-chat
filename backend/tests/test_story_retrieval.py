@@ -1290,6 +1290,19 @@ def test_notice_cannot_supply_the_words_denied_by_its_listener(evidence):
         assert _selected(evidence, [notice, {**reply, **counter}], "小安")
 
 
+@pytest.mark.parametrize("dispatch", ["青竹打电话告诉小安改期的事。", "青竹打电话把改期的事告诉小安。"])
+def test_relay_requires_the_delivery_itself_to_have_been_heard(dispatch):
+    from services.character_chat_selection import _selected
+
+    fact = dict(role="user", quote="馆长托青竹转告小安，会议改到周五。")
+    call = dict(role="user", quote=dispatch)
+    reply = {"role": "assistant", "quote": "我没听见。", "同轮输入": [2], "_complete_turn": True}
+    decision = ["仅结果", ["转述", "成立", [1, 2], "周五", "青竹", "电话"]]
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(decision, [fact, call, reply], "小安")
+    assert _selected(decision, [fact, call, {**reply, "quote": "我听见了。"}], "小安")[0]["quote"] == "周五"
+
+
 @pytest.mark.parametrize("reply", ["我没听见。", "小安什么都没听到！", "我没听清‘三楼’。"])
 def test_hearing_denial_needs_an_unambiguous_complete_exchange(reply):
     from services.character_chat_selection import _selected, _shortlist
