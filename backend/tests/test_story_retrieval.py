@@ -576,7 +576,7 @@ def test_reception_bounds_each_repeated_report_before_fact_and_timeline_validati
     ["含来源", ["目睹", "成立", 4, "三号栈桥"]],
 ])
 @pytest.mark.parametrize("denial", ["夜子没听见‘三号栈桥’", "夜子捂住耳朵，夜子没听到‘请到三号栈桥！’",
-                                    "夜子没听清‘六点’和‘三号栈桥’"])
+                                    "夜子没听清‘六点’和‘三号栈桥’", "夜\u200b子没听清‘六点’和‘三号栈桥’"])
 def test_missed_report_cannot_be_quoted_from_its_denial(evidence, denial):
     from services.character_chat_selection import _selected
 

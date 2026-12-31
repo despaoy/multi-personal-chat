@@ -354,14 +354,14 @@ def _disclosure_context(candidates, original, source, character, *spans):
     # A reaction may quote the very words the listener missed. Only reject
     # overlapping excerpts of the denied quote, not a later observation.
     inputs = item.get("同轮输入", ())
-    denial = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(character)}(?:没(?:有)?|未)听(?:见|到|清)"
-    if not inputs or not re.search(denial, visible):
+    denial = rf"(?:^|[，,。；;！？!?\n])\s*{re.escape(name_key(character))}(?:没(?:有)?|未)听(?:见|到|清)"
+    if not inputs or not re.search(denial, name_key(visible)):
         return visible
     masked, quotes = masked_quotes(visible)
     # Masking preserves offsets and lets a denial cover a list of quoted words
     # without carrying it across a new clause or a change of speaker.
     for start, end, words in quotes:
-        if not re.search(denial + r"[\s、和及与]*$", masked[:start]):
+        if not re.search(denial + r"[\s、和及与]*$", name_key(masked[:start])):
             continue
         words = words.strip().rstrip(REPORT_ENDINGS)
         if not words or not any(find_excerpt(original[i - 1]["quote"], words) >= 0
