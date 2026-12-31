@@ -601,6 +601,17 @@ def test_timeline_links_only_unambiguous_fully_heard_repetitions():
 
     result = review()
     assert "第1条" in result[-1]["同轮通知"] and "东库" not in str(result)
+    split = {"接收": ["全", "全"], "依据": [
+        "沿革", [5, "昨日录音重播"], [1, "东库"], [1, "每人领六袋"], [3, "改领四袋"],
+    ]}
+    result = _selected(split, pool, "夜子", timeline_limit=4)
+    assert [item["quote"] for item in result] == ["每人领六袋", "东库", "改领四袋", "昨日录音重播"]
+    assert "第1、2条" in result[-1]["同轮通知"]
+    partial = {**split, "接收": ["全", "前"]}
+    assert "同轮通知" not in _selected(partial, pool, "夜子", timeline_limit=4)[-1]
+    third = [*pool, notice, {"role": "assistant", "quote": "又播了一遍。", "同轮输入": [6]}]
+    ambiguous = {"接收": ["全"] * 3, "依据": ["沿革", [1, "六袋"], [4, "东库"], [7, "又播了一遍"]]}
+    assert "同轮通知" not in _selected(ambiguous, third, "夜子")[-1]
     for choices in [("前", "全"), ("全", "前"), ("全", "无")]:
         assert "同轮通知" not in review(*choices)[-1]
     pool[3] = {**notice, "quote": notice["quote"].replace("，", ",")}

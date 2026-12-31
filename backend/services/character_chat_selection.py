@@ -721,18 +721,20 @@ def _timeline(records, candidates, openings, limit, references, full_reports=())
 
 def _link_repeated_reports(selected, records, candidates, full_reports):
     """Relate a response to an earlier excerpt without exposing the repeated text."""
+    # Several timeline excerpts may come from the same announcement.
+    positions = {id(item): str(i) for i, item in enumerate(selected, 1)}
     for _, response in records:
         inputs = response.get("同轮输入", ())
         if len(inputs) != 1 or inputs[0] not in full_reports:
             continue
         current = inputs[0]
         notice = candidates[current - 1]
-        matches = [item for source, item in records if source in full_reports and source < current
+        matches = {source for source, item in records if source in full_reports and source < current
                    and candidates[source - 1]["quote"] == notice["quote"]
-                   and item.get("阶段") == notice.get("阶段")]
+                   and item.get("阶段") == notice.get("阶段")}
         if len(matches) == 1:
-            index = next(i for i, item in enumerate(selected, 1) if item is matches[0])
-            response["同轮通知"] = f"与第{index}条摘录所属通知全文相同"
+            indices = "、".join(positions[id(item)] for source, item in records if source in matches)
+            response["同轮通知"] = f"与第{indices}条摘录所属通知全文相同"
 
 
 def _report_parts(candidates):
