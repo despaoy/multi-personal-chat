@@ -2528,6 +2528,28 @@ def test_explicit_ignorance_does_not_cross_independent_clauses(line):
             select(excerpt)
 
 
+@pytest.mark.parametrize("tail,received", [
+    ("了吗？", False), ("了吗", False), ("?", False), ("，夜子没接。", False), ("，夜子没接到。", False),
+    ("，夜子没接着问。", True), ("，又问她几点到？", True), ("：“这样可以吗？”", True),
+])
+def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, received):
+    from services.character_chat_selection import _selected
+
+    lines = ["青竹打电话通知白鹭带木桌。", "小满打电话告诉夜子道具的安排" + tail]
+    pool = [dict(quote=line, role="user") for line in lines]
+    sources = [(i, "user", line) for i, line in enumerate(lines)]
+    decision = ["含来源", ["转述", "成立", [1, 2], "木桌", "小满", "电话"]]
+
+    def select():
+        return _selected(decision, pool, "夜子", sources=sources, other_names={sources[0]: {"白鹭"}})
+
+    if received:
+        assert select()[0]["传话人"] == "小满"
+    else:
+        with pytest.raises(ValueError, match="withheld"):
+            select()
+
+
 @pytest.mark.parametrize("reference", [1, [1, 1]])
 def test_same_line_fact_cannot_prove_a_failed_delivery(reference):
     from services.character_chat_selection import _selected

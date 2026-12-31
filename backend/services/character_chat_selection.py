@@ -437,21 +437,29 @@ def _addressed_delivery(notice, relay, character, longer, *, header_only=False):
     return False
 
 
-def _failed_dispatch(notice, tail, relay, character, addressed):
+def _failed_dispatch(dispatch, relay, character, addressed):
     """A true source fact cannot establish that the cited dispatch succeeded."""
+    text, notice = dispatch.string, dispatch[0].strip()
+    tail = text[dispatch.end():]
+    # A question about receipt cannot prove it. A quoted question can itself
+    # be the delivered message, so inspect punctuation outside the quotation.
+    if tail.startswith(("？", "?")) or notice.endswith("吗"):
+        outside, _ = masked_quotes(text)
+        if outside[dispatch.end():].startswith(("？", "?")) or outside[:dispatch.end()].rstrip().endswith("吗"):
+            return True
     channel = relay.get("传递方式")
-    if not notice or not channel:
+    if not channel:
         return False
     denied = r"(?:没(?:有)?|未|无法)"
     sender = re.escape(relay["传话人"])
-    if re.match(rf"{sender}(?:还|尚|并)?{denied}(?:打|发|用|通过)?{re.escape(channel)}", notice.strip()):
+    if re.match(rf"{sender}(?:还|尚|并)?{denied}(?:打|发|用|通过)?{re.escape(channel)}", notice):
         return True
     if not addressed or not tail.startswith(("，", ",")):
         return False
     # Do not treat an unrelated missed message as a failed delivery.
     following = re.split(r"[，,。；;！!\n]", tail[1:], maxsplit=1)[0]
     subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
-    return bool(re.fullmatch(rf"{subject}(?:却|并|还)?{denied}(?:接通|接听|接电话|听见|听到|听清|收到)", name_key(following)))
+    return bool(re.fullmatch(rf"{subject}(?:却|并|还)?{denied}(?:接(?:通|听|电话|到)?|听见|听到|听清|收到)", name_key(following)))
 
 
 def _direct_delivery(text, relay, character, longer, *, context=None):
@@ -462,7 +470,7 @@ def _direct_delivery(text, relay, character, longer, *, context=None):
     if context is not None:
         check_disclosure(context, notice or text, character, dispatch.start() if dispatch else 0, longer=longer)
     addressed = _addressed_delivery(notice, relay, character, longer)
-    if dispatch and _failed_dispatch(notice, text[dispatch.end():], relay, character, addressed):
+    if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
     return addressed
 
