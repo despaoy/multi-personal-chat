@@ -2442,6 +2442,8 @@ def test_explicit_ignorance_is_scoped_to_the_character_and_statement(text):
     "夜子知道父亲是青狐，夜子不知道母亲是银狐。",
     "夜子知道父亲是青狐，母亲是银狐，夜子并不知情。",
     "母亲是银狐，夜子还不知情，夜子知道父亲是青狐。",
+    "夜子知道父亲是青狐，店长把银狐的地址交给司机，夜子没看见也没听说。",
+    "店长把银狐的地址交给司机，夜子既没有听说也没有看见，夜子知道父亲是青狐。",
 ])
 def test_explicit_ignorance_does_not_cross_independent_clauses(line):
     from services.character_chat_selection import _selected
@@ -2513,6 +2515,14 @@ async def test_multi_candidate_review_reserves_output_only_when_it_fits():
     await review(pool[:1])
     assert calls[1][1] == messages
     assert [tokens for tokens, _ in calls] == [192, 96, 96]
+
+
+@pytest.mark.parametrize("denial", ["夜子没看见", "夜子没听说", "夜子晴没看见也没听说", "夜子没看到也没听说吗？"])
+def test_a_single_missing_route_or_someone_elses_denial_is_not_ignorance(denial):
+    from services.character_chat_selection import _selected
+
+    line = f"店长把地址发给司机，{denial}"
+    assert _selected(["沿革", [1, "司机"]], [dict(quote=line)], "夜子")
 
 
 def test_withheld_excerpt_checks_actor_and_later_recipient():

@@ -96,11 +96,17 @@ def addresses_actor(match, character, longer):
             and not recipient.startswith(tuple(longer)))
 
 
+_UNSEEN = r"(?:没(?:有)?|未)看[到见]"
+_UNHEARD = r"(?:没(?:有)?|未)听[到见说]"
+
+
 def _explicitly_unknown(text, actor, start, end, *, whole=False):
     """Check only assertions overlapping the excerpt, not later disclosures or questions."""
-    if "不知" not in text:
+    if "不知" not in text and not ("看" in text and "听" in text):
         return False
     subject = rf"{actor}(?:并|还|仍)?不知"
+    # Denying only sight or only hearing leaves the other route open.
+    neither = rf"{actor}既?(?:{_UNSEEN}也{_UNHEARD}|{_UNHEARD}也{_UNSEEN})"
     for sentence in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;\n]?", text):
         if sentence.end() <= start or sentence.start() >= end:
             continue
@@ -114,7 +120,7 @@ def _explicitly_unknown(text, actor, start, end, *, whole=False):
             current = sentence.start() + clause.start()
             words = name_key(clause[0])
             left = current if re.fullmatch(subject + "道.+", words) else None
-            if re.fullmatch(subject + "情", words):
+            if re.fullmatch(subject + "情", words) or re.fullmatch(neither, words):
                 left = previous
             right = sentence.start() + clause.end()
             if (left is not None and start < right and end > left
