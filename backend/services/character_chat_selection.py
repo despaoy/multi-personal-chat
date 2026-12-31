@@ -42,6 +42,7 @@ from services.character_chat_recall import (
     requests_original_words,
     story_position,
     story_question_text,
+    story_subquestions,
 )
 from services.character_chat_story_ranking import cover_distinct_hits
 
@@ -67,12 +68,12 @@ _VISIBILITY = """
 """
 
 _DIALOGUE = """
-先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
-普通格式：亲身见闻与转述并存、多次转述或问施事、传话人、途径时用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。转述中明确提到的上游说法随事实逐字保留。用真实来源纠正问句中的猜测，不另列否定。状态只指事实本身，选“成立”或“否定”。比较题不另列结论。逐字摘取，保留对象、条件和否定。
+整题只选一种格式，不能嵌套。任一问需计算增减或追溯“照旧”，整题用文末“沿革”格式，跳过普通格式。
+普通格式：问谁做的、谁传话、怎么获悉，或亲身见闻与转述并存、多次转述，都用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。逐字保留对象、条件、否定和明确的上游说法。用真实来源纠正猜测，不另列否定。状态只指事实本身，选“成立”或“否定”。比较题不另列结论。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
-同一句转述用 ["转述",状态,[编号,编号],答案原文,传话人]。传话人只填直接告诉本人的人。引语里的来源与联络经过属于答案原文，从说明来历的原话开始摘，不填入传递方式。只有句中明写了传播途径时，才在末尾追加途径原文。
+同一句转述用 ["转述",状态,[编号,编号],答案原文,传话人]。传话人只填直接告诉本人的人，逐字保留完整称谓（含职称）。引语里的来源与联络经过从说明来历处起摘入答案原文，不填入传递方式。仅在明写传播途径时末尾追加途径原文。
 跨句转述用 ["转述",状态,[内容编号,送达编号],答案原文,传话人,传递方式]，第一句逐字包含答案，第二句逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。
-例：1「小安看见路牌指向东门」2「店员对小安说：我听店主说改到北门」。问路牌指哪、谁通知改去哪，返回 ["含来源",["目睹","成立",1,"路牌指向东门"],["转述","成立",[2,2],"我听店主说改到北门","店员"]]。
+例：1「小安看见路牌指向东门」2「店员小林对小安说：我听店主说要改道，就搬走了路牌」。问路牌指哪、谁搬的，返回 ["含来源",["目睹","成立",1,"路牌指向东门"],["转述","成立",[2,2],"我听店主说要改道，就搬走了路牌","店员小林"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。"""
 
@@ -204,22 +205,6 @@ def _include_linked_notice(hits, indices, actor):
             return
 
 
-def _subquestions(question):
-    """Bound extra local query vectors and ignore question marks inside quoted speech."""
-    outside, _ = masked_quotes(question)
-    parts = []
-    start = 0
-    for mark in re.finditer(r"[?？]+", outside):
-        if outside[start:mark.start()].strip():
-            part = question[start:mark.start()].strip()
-            if part not in parts:
-                parts.append(part)
-            if len(parts) == MAX_RECOVERED_QUOTES:
-                break
-        start = mark.end()
-    return parts if len(parts) > 1 else []
-
-
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, history=(), actor=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -230,7 +215,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         # Reuse vectors only. Identical wording can have different dates, speakers and receipts.
         quotes = [item["quote"] for _, item in hits]
         unique = list(dict.fromkeys(quotes))
-        parts = _subquestions(question) if roleplay and not scenes and limit < direct < len(hits) else []
+        parts = story_subquestions(question) if roleplay and not scenes and limit < direct < len(hits) else []
         query, *documents = get_default_embedding_provider().embed_texts([question, *unique, *parts])
         subqueries = documents[len(unique):]
         documents = documents[:len(unique)]

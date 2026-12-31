@@ -328,6 +328,32 @@ def test_vector_cut_keeps_only_same_utterance_delivery(monkeypatch, change):
     assert [item["quote"] for item in pool] == ([first, second] if change == "none" else [first])
 
 
+def test_uncovered_question_recovers_only_its_fragment_on_the_same_story_path():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    first = "小纪告诉谢棠昨晚守到天亮。"
+    weight = "谢棠给幼鸟称重，四十二克。"
+    other = "他今天从工地出来。"
+
+    def review(question, line, allowed=True, **changes):
+        lines = [line, *(["风吹过树梢。"] * 8), first, other]
+        path = [(dict(session_id="s", position=i, message=t, reply="另一件私事。" if not i else "嗯。"),
+                 i > 0 or allowed, False, i) for i, t in enumerate(lines)]
+        path[0][0].update(changes)
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="谢棠")
+        return [item["quote"] for _, item in matched_exchange(question, hits, "谢棠")]
+
+    question = "昨晚守到天亮的是谁？今天称出来多重？"
+    selected = review(question, weight)
+    assert {first, weight} <= set(selected)
+    assert "另一件私事。" not in selected
+    for change in (dict(session_id="parent"), dict(plot_stage="以前"), dict(input_kind="discussion"), dict(allowed=False)):
+        assert weight not in review(question, weight, **change)
+    unrelated = "他从后门来拿密函，暗号是青鸟。"
+    assert unrelated not in review("昨晚守到天亮的是谁？他们后来怎么安排？", unrelated)
+
+
 def test_lexical_review_uses_spare_space_for_related_neighbors_only():
     from services.character_chat_recall import matched_exchange, story_candidates
 
