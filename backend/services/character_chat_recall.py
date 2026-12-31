@@ -328,7 +328,9 @@ def _context_order(rows, question, direct_chars=None):
     anchor = max(rows, key=lambda row: row[2:])
     scope = anchor[0]["session_id"], anchor[1].get("阶段")
     query = frozenset(c for c in question.casefold() if c.isalnum())
-    expanded = query.union(c for c in anchor[1]["quote"].casefold() if c.isalnum())
+    anchor_chars = {c for c in anchor[1]["quote"].casefold() if c.isalnum()}
+    expanded = query | anchor_chars
+    shared_query = query & anchor_chars
     matches, shared, by_turn = [], {}, {}
     for loc, item, *_ in rows:
         key = loc["session_id"], item.get("阶段")
@@ -351,6 +353,10 @@ def _context_order(rows, question, direct_chars=None):
         after = by_turn.get((session, stage, pos + 1), frozenset())
         # Keep literal topic coverage even when the strongest excerpt points to a later change.
         literal = len(matches[i] & direct_chars) if direct_chars else 0
+        # Reward a distinct nearby account, never a duplicate over the latest occurrence.
+        if (direct_chars and (session, stage) == scope and abs(pos - anchor[0]["position"]) == 1
+                and item["quote"] != anchor[1]["quote"]):
+            literal += fsum(weights[c] for c in matches[i] & shared_query)
         return literal + fsum(weights[c] for c in matches[i] | (before & after))
 
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
