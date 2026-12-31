@@ -238,6 +238,7 @@ interface StoryQuote {
   turn_id: string;
   role: 'user' | 'assistant';
   quote: string;
+  offset_utf16?: number;
 }
 
 interface KnowledgeClue extends StoryQuote {

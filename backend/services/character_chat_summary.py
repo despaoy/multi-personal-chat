@@ -240,6 +240,19 @@ def knowledge_hints(summaries, path, character_id, revision):
             if marker.get("character_id") == character_id}
 
 
+def _position_excerpt(item, turns):
+    """Resolve ambiguous excerpts for the viewer in JavaScript string offsets."""
+    item = item.copy()
+    item.pop("offset_utf16", None)
+    turn = turns.get(item["turn_id"])
+    quote = item["quote"]
+    if turn and quote and plot_line(turn, item["role"]):
+        text = turn["message" if item["role"] == "user" else "reply"]
+        if text.find(quote) != text.rfind(quote) and (start := unique_excerpt_offset(text, quote)) >= 0:
+            item["offset_utf16"] = len(text[:start].encode("utf-16-le")) // 2
+    return item
+
+
 def author_story_state(session, local):
     """Project verified clues onto a read-only copy, never onto generation or rewind state."""
     state = session["state"].copy()
@@ -251,11 +264,14 @@ def author_story_state(session, local):
     revision = session["character_revision"]
     history = [turn for turn in session["baseline"]["history"] if turn.get("character_revision") == revision]
     history.extend(turn for turn in local if turn["session_id"] == session["id"])
-    sources = {s["turn_id"] for segment in state.get("summaries", []) if segment.get("knowledge")
+    sources = {s["turn_id"] for segment in state["summaries"]
                for s in segment.get("sources", ())}
     turns = {turn["id"]: turn for turn in history if turn["id"] in sources and turn.get("active", True)
              and creative_summary_eligible(turn.get("input_kind", "story"), turn["message"], turn["reply"])}
     summaries = valid_summaries(state, turns.values())
+    for segment in summaries:
+        if segment.get("evidence"):
+            segment["evidence"] = [_position_excerpt(item, turns) for item in segment["evidence"]]
     # A writer may group by relevance. Corrections must follow the inherited and local transcript.
     order = {turn_id: i for i, turn_id in enumerate(turns)}
 
@@ -265,7 +281,7 @@ def author_story_state(session, local):
 
     cast_clues = []
     for marker, turn, quote, segment in sorted(_verified_knowledge(summaries, turns, revision), key=chronology):
-        clue = dict(turn_id=turn["id"], role=marker["role"], method=marker["method"], quote=quote)
+        clue = _position_excerpt(dict(turn_id=turn["id"], role=marker["role"], method=marker["method"], quote=quote), turns)
         actor = marker.get("cast_id")
         if isinstance(actor, str) and actor in cards:
             clue["setting_id"] = cards[actor]

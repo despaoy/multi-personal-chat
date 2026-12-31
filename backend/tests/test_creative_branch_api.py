@@ -120,6 +120,27 @@ def test_creative_settings_require_session_owner_and_current_revision(creative_a
     assert client.put(url, json=update).status_code == 403
 
 
+def test_author_review_locates_whole_prices_without_knowledge_markers(creative_api):
+    from db.character_chat_history import fingerprint
+
+    client, repo, character = creative_api
+    session = repo.create("1", character["id"], "报价", creative=CONFIG)
+    sid = session["id"]
+    text = "📋最早开价一百二十五元。经纪人要求重新报价。最终成交二十五元。"
+    first = repo.commit_turn(session, "one", "多少钱？", text, "test")
+    evidence = [dict(turn_id=first["id"], role="assistant", quote=q) for q in ("二十五元", "重新报价", "元")]
+    segment = dict(summary="重新报价。", evidence=evidence, source_session_id=sid, source_request_id="one",
+                   sources=[dict(turn_id=first["id"], fingerprint=fingerprint(first))])
+    session = repo.get("1", sid)
+    last = repo.commit_turn(session, "two", "好。", "嗯。", "test",
+                            state={**session["state"], "summaries": [segment]})
+    for params in ({}, dict(include_turn_states=False, after_turn=last["id"])):
+        state = client.get(f"/api/character-chats/{sid}", params=params).json()["session"]["state"]
+        items = state["summaries"][0]["evidence"]
+        assert items == [dict(evidence[0], offset_utf16=text.rindex("二十五元") + 1), *evidence[1:]]
+    assert repo.get("1", sid)["state"]["summaries"][0] == segment
+
+
 def test_author_review_shows_only_verified_actor_clues_without_cast_cards(creative_api):
     from db.character_chat_history import fingerprint
     from services.character_chat_summary import author_story_state

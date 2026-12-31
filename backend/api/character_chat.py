@@ -343,7 +343,7 @@ def _summary_options(app, repo, session, turns=None):
 def _attach_author_clues(repo, session, local=None):
     state = session["state"]
     if "creative" in state:
-        sources = [s.get("source_session_id") for s in state.get("summaries", []) if s.get("knowledge")]
+        sources = [s.get("source_session_id") for s in state.get("summaries", []) if s.get("knowledge") or s.get("evidence")]
         if not sources:
             return local
         if local is None and session["id"] in sources:

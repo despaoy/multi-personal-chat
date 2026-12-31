@@ -51,7 +51,10 @@ export const CreativeSummaryReview = memo(function CreativeSummaryReview({ sessi
         const input = item.role === 'user';
         const kind = turn.input_kind ?? 'story';
         if (kind !== 'story' && (input || kind !== 'author')) return;
-        const offset = quotePosition(input ? turn.message : turn.reply, item.quote, label !== undefined);
+        const text = input ? turn.message : turn.reply;
+        const start = item.offset_utf16;
+        const offset = start !== undefined && start >= 0 && text.startsWith(item.quote, start)
+          ? start : quotePosition(text, item.quote, label !== undefined);
         if (offset < 0) return;
         const key = `${turn.id}-${item.role}-${item.quote}`;
         const labels = quotes.get(key)?.labels ?? new Set<string>();
