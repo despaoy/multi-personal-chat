@@ -169,14 +169,20 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                 if marked:
                     keep = set(dated).union(order[:MAX_RECOVERED_QUOTES])
                     spare = list(_spare_vector_slots(hits, indices[:limit], keep))[:MAX_RECOVERED_QUOTES]
+                    # A companion reply must never consume a later correction's slot.
+                    missing = [i for i in marked if i not in indices[:limit]]
+                    for slot, i in zip(spare, missing):
+                        indices[slot] = i
+                    spare = spare[len(missing):]
                     for i in marked:
-                        # A receipt and its report must reach the reader together.
+                        if not spare:
+                            break
                         loc, item = hits[i]
-                        group = [j for j in range(direct) if j not in indices[:limit]
-                                 and hits[j][0]["position"] == loc["position"]
-                                 and (j == i or hits[j][1]["role"] != item["role"])]
-                        if len(group) <= len(spare):
-                            for j in group:
+                        companions = [j for j in range(direct) if j not in indices[:limit]
+                                      and hits[j][0]["position"] == loc["position"]
+                                      and hits[j][1]["role"] != item["role"]]
+                        if len(companions) <= len(spare):
+                            for j in companions:
                                 indices[spare.pop(0)] = j
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.

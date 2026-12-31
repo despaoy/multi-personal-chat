@@ -3381,6 +3381,34 @@ def test_marked_repeated_exchange_keeps_its_own_notice_and_receipt(monkeypatch, 
     assert [loc["position"] for loc, _ in hits if loc.get("knowledge_hint")] == [0]
 
 
+def test_marked_correction_has_priority_over_companion_reply(monkeypatch):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_recall import story_candidates
+    from services.character_chat_selection import _shortlist
+
+    question = "排练时间现在几点，之前呢？"
+    notices = ["排练时间定在六点。", "排练时间改到七点。", "排练时间最终改到八点。"]
+    turns = list(zip(notices, ["嗯。", "嗯。", "排练时间我知道了。"], strict=True))
+    turns.extend((f"第{i}封信询问排练时间现在几点，之前呢。", "嗯。") for i in range(8))
+    turns.extend((f"橱窗里挂着第{i}幅油画。", "嗯。") for i in range(8))
+    path = [(dict(session_id="s", position=i, message=m, reply=r), True, False, i)
+            for i, (m, r) in enumerate(turns)]
+    hits = story_candidates(question, path, len(path), 0, {}, limit=48, semantic=True,
+                            perspective=True, hints={(i, "user", line) for i, line in enumerate(notices)})
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            scores = [0.91 if loc.get("semantic_only") else 0.8 if loc["position"] > 2 else 0.2 for loc, _ in hits]
+            return np.array([[1.], *([score] for score in scores)])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    pool = _shortlist(question, hits, True, roleplay=True)
+    assert len(pool) == 16
+    assert [item["quote"] for item in pool if item["quote"] in notices] == notices
+
+
 @pytest.mark.parametrize("paired", [6, 7, 8])
 def test_marked_notice_never_splits_a_selected_exchange(monkeypatch, paired):
     import numpy as np
