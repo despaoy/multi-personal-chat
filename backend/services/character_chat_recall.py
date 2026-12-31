@@ -9,7 +9,7 @@ from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
 from character.quoted_erasure_authority import masked_quotes
-from character.story import name_key, plot_line
+from character.story import name_key, notice_headers, plot_line
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines, quote_spans
 from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -22,6 +22,7 @@ from services.character_chat_story_ranking import (
 )
 
 REPORT_ENDINGS = "。！!."
+_RELAY_TERMS = {"转告", "转达", "传话", "口信"}
 
 
 def requests_original_words(message):
@@ -1144,8 +1145,9 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         for loc, item in hits:
             if (loc["position"], item["role"], item["quote"]) in hints:
                 loc["knowledge_hint"] = True
-    if lexical_review and actor and len(hits) < limit:
-        _add_lexical_neighbors(hits, neighbors, omitted, dates, set("".join(terms)) - set(actor.casefold()))
+    if (lexical_review or diversify) and not mixed_scene and not exchanges and actor and len(hits) < STORY_READER_LIMIT:
+        topic = set("".join(terms)) - set(actor.casefold()) if lexical_review else set()
+        _add_review_neighbors(hits, neighbors, omitted, dates, topic, actor)
     if extra and (hinted or len(hits) < limit):
         direct = {(loc["session_id"], q["role"], q["quote"], None) for loc, q in hits}
         positions = {story_position(hit) for hit in hits}
@@ -1182,11 +1184,20 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     return hits[:limit]
 
 
-def _add_lexical_neighbors(hits, neighbors, omitted, dates, topic):
-    """Use spare slots for related sentences next to direct hits before recent noise fills the pool."""
+def linked_notice(anchor, line, actor):
+    """A delegated message can be followed by its messenger addressing the actor."""
+    if not any(word in anchor for word in _RELAY_TERMS) or not actor:
+        return False
+    # Match a repeated speaker at the start of the next sentence, not the listener.
+    sender = name_key(line)[:2]
+    return (len(sender) == 2 and sender not in name_key(actor) and sender in name_key(anchor)
+            and any(name_key(header[1]).startswith(name_key(actor)) for header in notice_headers(line)))
+
+
+def _add_review_neighbors(hits, neighbors, omitted, dates, topic, actor):
+    """Use spare slots next to direct hits before recent noise fills the pool."""
     anchors = [hit for hit in hits if not hit[0].get("continuation")]
-    if len(anchors) <= MAX_RECOVERED_QUOTES:
-        return  # Small pools already keep the matched exchange.
+    allow_notice = True
     present = {(loc["session_id"], item.get("阶段"), item["role"], item["quote"]) for loc, item in hits}
     for hit in anchors:
         pos, _, sequence = story_position(hit)
@@ -1198,10 +1209,16 @@ def _add_lexical_neighbors(hits, neighbors, omitted, dates, topic):
                     or line.endswith(("?", "？"))):
                 continue
             shared = topic.intersection(line.casefold())
-            if len(shared) < 2 or (shared.isdisjoint(anchor) and grams(anchor).isdisjoint(grams(line))):
-                continue
+            related = (len(anchors) > MAX_RECOVERED_QUOTES and len(shared) >= 2
+                       and (not shared.isdisjoint(anchor) or not grams(anchor).isdisjoint(grams(line))))
+            if not related:
+                if not (allow_notice and delta == 1 and linked_notice(anchor, line, actor)):
+                    continue
+                allow_notice = False
             turn = omitted[pos]
             source = dict(session_id=turn["session_id"], position=pos, sequence=sequence + delta, continuation=True)
+            if not related:
+                source["linked_notice"] = True
             hits.append((source, _quote(turn, item["role"], line, dates)))
             present.add(key)
             if len(hits) == STORY_READER_LIMIT:
@@ -1225,18 +1242,17 @@ def matched_exchange(question, hits, actor, relay_path=None):
 
 def _fork_relay_candidate(hits, path, actor):
     """Keep one shortlisted relay across an actual fork, without inferring receipt."""
-    relay_terms = {"转告", "转达", "传话", "口信"}
     match = None
     for hit in hits:
         loc, item = hit
-        if not loc.get("semantic_only") or loc["sequence"] or not any(t in item["quote"] for t in relay_terms):
+        if not loc.get("semantic_only") or loc["sequence"] or not any(t in item["quote"] for t in _RELAY_TERMS):
             continue
         for prior, source in hits:
             if (prior.get("semantic_only") or prior["position"] + 1 != loc["position"]
                     or prior["session_id"] == loc["session_id"] or "托" not in source["quote"]):
                 continue
             # Match independent cues on both sides of the delegation, excluding the listener.
-            terms = recall_terms(item["quote"], None) - relay_terms - {actor.casefold()}
+            terms = recall_terms(item["quote"], None) - _RELAY_TERMS - {actor.casefold()}
             before, _, after = source["quote"].casefold().partition("托")
             senders = {t for t in terms if t in before}
             carriers = {t for t in terms - senders if t in after}

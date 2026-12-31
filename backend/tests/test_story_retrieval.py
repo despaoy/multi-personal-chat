@@ -229,6 +229,52 @@ def test_counted_category_needs_paired_mentions_or_two_verified_openings(limit):
     assert not recall(parent, current)
 
 
+def test_older_delegation_keeps_the_linked_delivery_but_not_unrelated_followups():
+    from services.character_chat_recall import matched_exchange, story_candidates
+
+    question = "封面和扉页都是你画的吧？你听谁说纸鸢是谁的？那扉页究竟是谁亲手画的，你能确定吗？"
+    delivery = "林青把主编的这句话当面告诉了沈厘。"
+
+    def selected(following):
+        lines = ["沈厘亲手把绘本的封面画好，扉页插图却只见过署名为“纸鸢”的成稿。",
+                 "主编请林青转告沈厘，“纸鸢”是陈禾的笔名。" + following,
+                 *(f"第{i}张纸泛黄了。" for i in range(24)),
+                 "陈禾私下向主编坦白，扉页是妹妹陈茉画的，她只是代签。"]
+        path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+                for i, line in enumerate(lines)]
+        hits = story_candidates(question, path, len(path), 0, {}, limit=16, semantic=True,
+                                perspective=True, actor="沈厘")
+        return [row["quote"] for _, row in matched_exchange(question, hits, "沈厘")]
+
+    assert delivery in selected(delivery)
+    for other in ("林青当面告诉了小郑。", "阿远打电话告诉了沈厘。", "窗外起风了。" + delivery):
+        assert other.split("。")[-2] + "。" not in selected(other)
+
+
+@pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])
+def test_vector_cut_keeps_only_same_utterance_delivery(monkeypatch, change):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    first, second = "站长托队医转告宋遥，放飞日期更正为周四。", "队医打电话把这项更正告诉了宋遥。"
+    hits = [(dict(session_id="s", position=i, sequence=0, semantic_only=True),
+             dict(role="user", quote=text, 阶段="A")) for i, text in enumerate(
+                 [first, second, *(f"第{i}张纸。" for i in range(20))])]
+    loc, row = hits[1]
+    loc.update(session_id="other" if change == "session" else "s", position=0, sequence=2 if change == "gap" else 1)
+    row.update(role="assistant" if change == "role" else "user", 阶段="B" if change == "stage" else "A")
+
+    class Vectors:
+        def embed_texts(self, texts):
+            return np.array([[1.0 if t in ("何时放飞？", first) else 0.0] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", Vectors)
+    pool = _shortlist("何时放飞？", hits, True, roleplay=True, actor="宋遥")
+    assert [item["quote"] for item in pool] == ([first, second] if change == "none" else [first])
+
+
 def test_lexical_review_uses_spare_space_for_related_neighbors_only():
     from services.character_chat_recall import matched_exchange, story_candidates
 

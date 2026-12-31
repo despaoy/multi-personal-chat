@@ -32,6 +32,7 @@ from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     REPORT_ENDINGS,
     STORY_READER_LIMIT,
+    linked_notice,
     report_clauses,
     report_heading,
     report_key,
@@ -64,10 +65,10 @@ _VISIBILITY = """
 
 _DIALOGUE = """
 先为整道题选一种格式，不能嵌套。任何一问需要计算增减或追溯“照旧”，首项写“沿革”，所有问题都用文末的沿革格式，跳过下列普通格式。
-普通格式：问施事、传话人、途径或多次转述用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次，来源和获知方式随对应事实填写，不另占项。未知在原位填 ["不明"]，易混时用 ["不明",问句片段]，片段从问题中逐字摘取，最多24字，不写序号。比较题不另列结论。状态选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
+普通格式：问施事、传话人、途径或多次转述用“含来源”，其余用“仅结果”。按提问顺序每项事实只列一次。事实与获知方式分开：先找本人实际听到或看到的内容，再核对谁直接传给本人、通过什么方式。问题中的来源猜测不作证据，不另列一条否定。用真实传话人和途径纠正猜测，状态只描述事实本身。未知在原位填 ["不明"]，易混时用 ["不明",问句片段]，片段从问题中逐字摘取，最多24字，不写序号。比较题不另列结论。状态选“成立”或“否定”。逐字摘取，保留对象、条件和否定。
 亲自做的、亲眼看见的分别用 ["亲历"或"目睹",状态,编号,答案原文]。
 别人告知（包括当面）用 ["转述",状态,[内容编号,送达编号],具体答案原文,传话人,传递方式]。第一编号必须逐字包含答案，第二编号必须逐字包含传话人和方式。若第4句一次送达第1、2、3句的安排，三项分别用 [1,4]、[2,4]、[3,4]。同句才重复编号。逐项更新，保留未改的值，对应不明填不明。
-例：1「小安看到甲班在南楼，乙班没定」。问甲班在哪、乙班呢，返回 ["仅结果",["目睹","成立",1,"甲班在南楼"],["不明","乙班呢"]]。
+例：1「店主托店员传话改到北门」2「店员用电话告诉小安改到北门」。问去哪里、是店主亲自说的吗，返回 ["含来源",["转述","成立",[2,2],"改到北门","店员","电话"]]。
 例：1「老师托班长传话说集合在北门」2「同桌当面告诉小安去西门」3「班长用电话把老师交代的地点告诉小安」。问两人各说去哪、谁最后通知，输出 ["含来源",["转述","成立",[1,3],"北门","班长","电话"],["转述","成立",[2,2],"西门","同桌","当面"]]。先后由程序按送达编号计算，不另输出人名。
 全不知道只返回 ["不明"]。"""
 
@@ -177,7 +178,25 @@ def _receipt_contexts(history, locations, candidates, character):
     return contexts
 
 
-def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, locations=None):
+def _include_linked_notice(hits, indices, actor):
+    """Keep one same-utterance delivery when vector filtering retained just the delegation."""
+    if any(hits[i][0].get("linked_notice") for i in indices):
+        return
+    available = {story_position(hit): i for i, hit in enumerate(hits) if i not in indices}
+    for i in indices:
+        pos, reply, seq = story_position(hits[i])
+        j = available.get((pos, reply, seq + 1))
+        if j is None:
+            continue
+        loc, item = hits[i]
+        other, following = hits[j]
+        if (loc["session_id"] == other["session_id"] and item.get("阶段") == following.get("阶段")
+                and linked_notice(item["quote"], following["quote"], actor)):
+            indices.append(j)
+            return
+
+
+def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, locations=None, actor=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
     direct = sum(not location.get("semantic_only") for location, _ in hits)
@@ -251,6 +270,8 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
                         if len(companions) <= len(spare):
                             for j in companions:
                                 indices[spare.pop(0)] = j
+        if actor and not scenes and len(indices) < limit < len(hits):
+            _include_linked_notice(hits, indices, actor)
         if roleplay and len(hits) <= limit:
             # The other side of a matched exchange may explain what the character heard.
             positions = {hits[i][0]["position"] for i in indices}
@@ -303,7 +324,7 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         try:
             candidates = await asyncio.to_thread(
                 _shortlist, question, hits, vectors, roleplay=bool(character), scenes=scenes, sources=sources,
-                locations=locations,
+                locations=locations, actor=character,
             )
             if locations:
                 contexts = _receipt_contexts(history, locations, candidates, character)
