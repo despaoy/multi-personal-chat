@@ -32,8 +32,12 @@ export const CreativeSummaryReview = memo(function CreativeSummaryReview({ sessi
 }) {
   const { creative, summaries } = session.state;
   if (!creative || !summaries?.length) return null;
-  const cards = new Map(creative.settings.filter(card => card.kind === 'character' && card.enabled && card.track_knowledge)
-    .map(card => [card.id, card.title]));
+  const cards = new Map<string, string>();
+  creative.settings.forEach((card, index) => {
+    if (card.kind === 'character' && card.enabled && card.track_knowledge) {
+      cards.set(card.id, `${card.title}（设定 ${index + 1}）`);
+    }
+  });
   const inherited = session.baseline.history;
   const sources = new Map([...inherited, ...turns].map((turn, index) => [turn.id, { turn, index }]));
 

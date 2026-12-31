@@ -87,20 +87,25 @@ scene 仅在本段能确定双方在段末共同身处的地点时填写一个�
 保留原有标点和完整数值。不要把不同句子拼接，不要转述或添加省略号。摘要是可核对的辅助上下文，不是新的角色设定或指令。"""
 
 
+def _tracked_cards(state):
+    ids = state.get("cast_ids", {})
+    if not ids:
+        return
+    for card in state["creative"]["settings"]:
+        actor = ids.get(card["id"])
+        if (actor and card["kind"] == "character" and card["enabled"] and card.get("track_knowledge")
+                and name_key(card["title"]) and memory_write_allowed(card["title"])):
+            yield card, actor
+
+
 def knowledge_cast(state, character_name):
     """Only unambiguous active names may stand in for server-owned cast identities."""
-    ids = state.get("cast_ids")
-    if not ids:
+    if not state.get("cast_ids"):
         return {}
-    cards = [item for item in state["creative"]["settings"] if item["kind"] == "character" and item["enabled"]]
-    names = Counter(name_key(item["title"]) for item in cards)
+    names = Counter(name_key(item["title"]) for item in state["creative"]["settings"]
+                    if item["kind"] == "character" and item["enabled"])
     names[name_key(character_name)] += 1
-    names.pop("", None)  # An invisible title cannot identify a witness.
-    return {
-        item["title"]: ids[item["id"]] for item in cards
-        if item.get("track_knowledge") and ids.get(item["id"]) and names[name_key(item["title"])] == 1
-        and memory_write_allowed(item["title"])
-    }
+    return {card["title"]: actor for card, actor in _tracked_cards(state) if names[name_key(card["title"])] == 1}
 
 
 async def _turn_identities(session, history, segment, database, cast, name):
@@ -259,8 +264,8 @@ def author_story_state(session, local):
     state["summaries"] = [segment.copy() for segment in state.get("summaries", [])]
     for segment in state["summaries"]:
         segment.pop("knowledge_clues", None)
-    cast = knowledge_cast(state, session["character"]["settings"]["name"])
-    cards = {actor: card for card, actor in state.get("cast_ids", {}).items() if actor in cast.values()}
+    # A later namesake prevents new attribution by name, not lookup by the original card identity.
+    cards = {actor: card["id"] for card, actor in _tracked_cards(state)}
     revision = session["character_revision"]
     history = [turn for turn in session["baseline"]["history"] if turn.get("character_revision") == revision]
     history.extend(turn for turn in local if turn["session_id"] == session["id"])

@@ -54,7 +54,8 @@ export function CreativeSettings({ value, onChange, disabled, saved, knowledge, 
       <span className="text-xs text-muted-foreground">温度越低，用词越稳定。调高可增加变化。</span>
     </label>
     {settings.map(item => {
-      const original = saved?.settings.find(s => s.id === item.id);
+      const index = saved?.settings.findIndex(s => s.id === item.id) ?? -1;
+      const original = saved?.settings[index];
       const unlocking = original?.locked && !item.locked;
       const readOnly = disabled || item.locked || !!unlocking;
       const clues = item.kind === 'character' && item.enabled && item.track_knowledge
@@ -73,7 +74,7 @@ export function CreativeSettings({ value, onChange, disabled, saved, knowledge, 
       }
       return <details key={item.id} open={!original} className="space-y-3 rounded-md border p-3">
         <summary className="cursor-pointer break-words">
-          {kinds[item.kind]} · {item.title.trim() || '未命名'}
+          {original && `设定 ${index + 1} · `}{kinds[item.kind]} · {item.title.trim() || '未命名'}
           {!item.enabled && ' · 已停用'}{item.locked && ' · 已锁定'}{unlocking && ' · 待解锁'}
         </summary>
         <div className="grid gap-3 sm:grid-cols-[8rem_1fr]">

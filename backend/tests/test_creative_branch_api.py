@@ -236,6 +236,13 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
         creative = {**config, "settings": [{**card, **changes}]}
         return client.put(f"{url}/creative", json=dict(revision=revision, creative=creative)).json()
 
+    namesake = dict(card, id="other", content="旅店老板")
+    for tracked in (False, True):
+        pair = {**config, "settings": [dict(namesake, track_knowledge=tracked), card]}
+        current = client.put(f"{url}/creative", json=dict(revision=current["revision"], creative=pair)).json()
+        assert current["state"]["cast_knowledge"] == expected
+        assert current["state"]["summaries"][0]["knowledge_clues"] == expected
+
     locked = save_card(current["revision"], locked=True)
     assert locked["state"]["cast_knowledge"] == expected
     relation = client.put(f"{url}/relationship", json=dict(revision=locked["revision"], stage="familiar")).json()

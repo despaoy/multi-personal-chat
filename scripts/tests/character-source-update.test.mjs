@@ -815,7 +815,8 @@ test('story review separates inherited events and delivered facts, and locates t
       ...['十元。', '最终成交五元。'].map(quote => ({ ...first, role: 'assistant', quote, setting_id: card.id, method: '转述' })),
       { ...last, method: '转述' },
       { ...last, setting_id: 'removed', method: '亲历' }] };
-  const session = { character, baseline: { history: [parent] }, state: { creative: { settings: [card] }, summaries: [segment] } };
+  const namesake = { ...card, id: 'other' };
+  const session = { character, baseline: { history: [parent] }, state: { creative: { settings: [namesake, card] }, summaries: [segment] } };
   const jumps = [];
   let renderer;
   try {
@@ -824,7 +825,7 @@ test('story review separates inherited events and delivered facts, and locates t
     })); });
     const rows = renderer.root.findAllByType('blockquote');
     assert.equal(rows.length, 7);
-    assert.match(text(rows[0]), /分叉前.*剧情输入.*蓝旗.*青竹.*目睹/);
+    assert.match(text(rows[0]), /分叉前.*剧情输入.*蓝旗.*青竹（设定 2）.*目睹/);
     assert.match(text(rows[1]), /分叉前.*剧情回复.*50元/);
     assert.match(text(rows[2]), /分叉前.*剧情回复.*25元/);
     assert.match(text(rows[3]), /分叉前.*剧情回复.*十元。.*青竹.*转述/);
