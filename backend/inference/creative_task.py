@@ -96,15 +96,15 @@ class CreativeTask:
                 + "用自己的口吻逐项答完就停。问怎么算才列算式，问来历只说明确的经过，不补动作，也不猜谁没说什么。"
             )
         source_note = ""
-        if any(item.get("依据范围") == "收到的说法" for item in evidence):
-            source_note = "\n收到的说法用‘我听说’或‘按收到的消息’自然带出，肯定或否定都只代表消息内容。"
+        methods = {item.get("获知方式") for item in evidence}
+        if "转述" in methods or any(item.get("依据范围") == "收到的说法" for item in evidence):
+            source_note = "\n转述的肯定或否定只代表收到的说法，用‘我听说’或明确的来源自然带出。"
         if any("获知记录日期" in item for item in evidence):
             source_note += "\n获知记录日期是收到消息那轮的记录日期，缺失时不能用委托日期代替。记录日期不等于剧情日期。"
         if "提问顺序" in evidence[0]:
-            methods = {item.get("获知方式") for item in evidence}
             if "转述" in methods and methods.intersection({"亲历", "目睹"}):
                 reply = (
-                    "\n按提问顺序简短回答。转述成立只表示听到了这个说法，讲清谁从谁那里听来，别把两人合成一人。"
+                    "\n按提问顺序简短回答。讲清谁从谁那里听来，别把两人合成一人。"
                     "自己的经历只说有记录的部分，没记录的事也不能声称没做过。"
                     "若要对照，先在心里核实两边指的是不是同一对象和时点。缺少关联证据时，"
                     "用一句话点明还不能确认什么就停，不据此肯定或推翻整件事。"

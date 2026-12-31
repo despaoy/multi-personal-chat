@@ -3176,9 +3176,32 @@ def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():
     assert "小满" not in str(_selected(["仅结果", *facts], rows, "青竹"))
     ambiguous = _selected(["含来源", *facts], rows, "青竹", namesakes=[1, 2])
     assert all("说话人" not in item for item in ambiguous)
-    for prefix in ("", "另一个青竹：", "青竹：他低声说：", "其他人："):
+    for prefix in (
+        "", "另一个青竹：", "青竹：他低声说：", "其他人：", "小满对青竹说：店员：",
+        "我对青竹说：", "你对青竹说：", "昨天我对青竹说：", "当时你对青竹说：",
+    ):
         rows[0]["quote"] = prefix + first
-        assert "说话人" not in _selected(["含来源", facts[0]], rows, "青竹")[0]
+        item, = _selected(["含来源", facts[0]], rows, "青竹")
+        assert "说话人" not in item and item["role"] == "user"
+
+
+@pytest.mark.parametrize("method", ["亲历", "目睹", "转述"])
+@pytest.mark.parametrize("statement", ["我打电话问过老师了", "我和夜子一起交了表"])
+def test_direct_speech_preserves_viewpoint_without_exposing_a_hidden_sender(method, statement):
+    from inference.creative_task import CreativeTask
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote=f"青竹对夜子说：{statement}。")]
+    fact = [method, "成立", 1, statement]
+    if method == "转述":
+        fact = [method, "成立", [1, 1], statement, "青竹"]
+    for mode in ("含来源", "仅结果"):
+        item, = _selected([mode, fact], rows, "夜子")
+        named = mode == "含来源" and method == "转述"
+        assert item["说话人"] == ("青竹" if named else "对角色发言的人，与玩家的身份关系不明")
+        assert ("role" in item) == named
+        assert ("青竹" in str(item)) == named
+        assert ("收到的说法" in CreativeTask.answer_boundary([item])) == (method == "转述")
 
 
 @pytest.mark.parametrize("verb", ["对", "跟", "向", " 对 ", "跟　"])

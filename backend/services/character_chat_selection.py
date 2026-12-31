@@ -861,7 +861,8 @@ def _bind_speaker(item, source, offset, method, character):
     # A speaker can describe a separate call inside their own statement.
     # Only the address establishes who spoke to the actor and how.
     speaker = direct_speaker(heading, character)
-    if (sender and speaker and not report_heading(body)[0] and not notice_headers(body)
+    direct = speaker and not report_heading(body)[0] and not notice_headers(body)
+    if (sender and direct
             and (sender not in speaker or item.get("传递方式", "") not in heading)):
         raise ValueError("Relay attribution outside direct address")
     if not item["quote"].startswith("我") or offset != len(source) - len(body):
@@ -870,6 +871,10 @@ def _bind_speaker(item, source, offset, method, character):
         item["说话人"] = character
     elif sender and sender in (heading, speaker):
         item["说话人"] = sender
+    elif direct and not name_key(speaker).endswith((name_key(character), "我", "你")):
+        # Bind "I" without disclosing a withheld name or inferring who witnessed the event.
+        item.pop("role", None)
+        item["说话人"] = "对角色发言的人，与玩家的身份关系不明"
 
 
 def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None,
