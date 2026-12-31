@@ -32,6 +32,47 @@ class Completion:
         return json.dumps(self.proposal, ensure_ascii=False)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delete_after", ["reply", "memory", None])
+async def test_inline_writers_recheck_the_generation_lease(tmp_path, delete_after):
+    db = SQLiteDB(tmp_path / "inline.db")
+    try:
+        repo = CharacterChatRepository(db)
+        entry = repo.characters.create("1", CharacterSettings(name="迟禾", persona="谨慎", greeting="你好"))
+        session = repo.create("1", entry["id"], "整理期间删除")
+        calls = []
+
+        def finish(stage):
+            calls.append(stage)
+            if stage == delete_after:
+                repo.delete_sessions("1", [session])
+
+        async def complete(request, current, request_id):
+            await request.before_model_call()
+            finish("reply")
+            return "记下了。", "test"
+
+        async def memory(message, current, request_id):
+            finish("memory")
+            return current["state"]
+
+        async def relationship(message, reply, current, request_id):
+            finish("relationship")
+            return current["state"]
+
+        chat = CharacterChatService(db, complete, memory, relationship)
+        turn = chat.generate("1", session["id"], revision=1, request_id="inline", message="我平时喝红茶。")
+        if delete_after:
+            with pytest.raises(RevisionConflictError):
+                await turn
+            assert calls == (["reply"] if delete_after == "reply" else ["reply", "memory"])
+        else:
+            assert (await turn)["reply"] == "记下了。"
+            assert calls == ["reply", "memory", "relationship"]
+    finally:
+        db.close_connection()
+
+
 def test_relationship_guidance_uses_only_the_committed_stage(tmp_path):
     db = SQLiteDB(tmp_path / "relationship-prompt.db")
     try:

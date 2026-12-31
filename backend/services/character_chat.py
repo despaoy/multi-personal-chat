@@ -1076,8 +1076,12 @@ class CharacterChatService:
             state = copy.deepcopy(session["state"])
             state.update(memory_processing="pending", relationship_processing="pending", summary_processing="pending")
         else:
-            state = await self.enrich(message, session, request_id) if self.enrich else session["state"]
+            state = session["state"]
+            if self.enrich:
+                await before_model_call()
+                state = await self.enrich(message, session, request_id)
             if self.relationship:
+                await before_model_call()
                 state = await self.relationship(message, reply, {**session, "state": state}, request_id)
         return await asyncio.to_thread(
             self.repository.commit_turn,
