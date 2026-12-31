@@ -780,10 +780,16 @@ def _ordered_spans(fields, spans, character, longer=()):
 
 def _question_fragments(records, question, scope):
     """Keep labels separate from evidence. Each reader validates the numbered gaps."""
+    labels = [(i, r) for i, r in enumerate(records) if isinstance(r, list) and len(r) == 3 and r[0] == "不明"]
+    if not labels:
+        return {}
+    outside, _ = masked_quotes(question)
+    # Keep offsets into the original question. Titles and quoted dialogue can contain '?'.
+    outside = re.sub(r"《[^《》]*》", lambda match: " " * len(match[0]), outside)
+    parts = [part for part in re.finditer(r"[^？?]+", outside) if re.search(r"\w", part[0])]
     fragments = {}
-    for index, record in enumerate(records):
-        if not isinstance(record, list) or len(record) != 3 or record[0] != "不明":
-            continue
+    located = set()
+    for index, record in labels:
         _, position, fragment = record
         if type(position) is not int or not isinstance(fragment, str) or len(fragment) > 24:
             raise ValueError("Invalid question excerpt")
@@ -791,25 +797,27 @@ def _question_fragments(records, question, scope):
         label = fragment.rstrip().rstrip("？?")
         if start < 0 or not label.strip():
             raise ValueError("Expected a unique question excerpt")
-        outside, _ = masked_quotes(question)
-        parts = list(re.finditer(r"[^？?]+", outside))
-        if parts and not parts[-1][0].strip():
-            parts.pop()
         # Equal wording can occur in different questions. Locate the original span
         # before dropping its terminal punctuation, never a match inside dialogue.
+        end = start + len(label)
         slot = next((i for i, part in enumerate(parts, 1)
-                     if part.start() <= start and start + len(label) <= part.end()
-                     and outside.startswith(label, start)), None)
-        if slot and len(parts) == len(records) and all(p[0].strip() for p in parts) and slot != position:
+                     if part.start() <= start and end <= part.end() and re.search(r"\w", outside[start:end])), None)
+        if slot and len(parts) == len(records) and slot != position:
             raise ValueError("Unknown answer labelled with a different question")
+        if slot == position:
+            located.add(position)
         fragments[position] = fragment
         records[index] = record[:2]
-        # A reader can append a labelled gap after the answers. Restore its slot
-        # only when the question itself independently confirms the ordinal.
-        if (scope in ("含来源", "仅结果") and index == len(records) - 1 and 1 <= position <= index
-                and slot == position and position < len(parts)
-                and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:index])):
-            records.insert(position - 1, records.pop())
+    # Some readers append all gaps after the known answers. Restore only a fully
+    # located suffix, preserving the order of the answers and chronological evidence.
+    first = labels[0][0]
+    if (scope in ("含来源", "仅结果") and first and first + len(labels) == len(records)
+            and len(located) == len(labels) and max(located) <= len(records)
+            and (len(parts) == len(records) or len(labels) == 1 and max(located) < len(parts))
+            and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:first])):
+        del records[first:]
+        for position in sorted(located):
+            records.insert(position - 1, ["不明", position])
     return fragments
 
 

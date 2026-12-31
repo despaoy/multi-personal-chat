@@ -690,6 +690,29 @@ def test_trailing_unknown_requires_an_independently_located_question(scope):
         select(opening, [*price[:3], "二十元", *price[4:]], gap)
 
 
+@pytest.mark.parametrize("title", ["《去哪儿？》", "“去哪儿？”"])
+def test_restore_multiple_labelled_gaps_around_shared_evidence(title):
+    from services.character_chat_selection import _selected
+
+    question = f"{title}票价多少？ ？甲班几点到？乙班几点到？谁带队？"
+    pool = [dict(quote="夜子看到甲乙两班都九点到。")]
+    arrival = ["目睹", "成立", 1, "甲乙两班都九点到"]
+    price = ["不明", 1, f"{title}票价多少？"]
+    leader = ["不明", 4, "谁带队"]
+
+    def select(*records):
+        return _selected(["仅结果", *records], pool, "夜子", question=question)
+
+    item, = select(arrival, arrival, leader, price)
+    assert [item] == select(price, arrival, arrival, leader)
+    assert item["提问顺序"] == [2, 3]
+    assert item["未知项"] == [1, 4]
+    assert item["未知问句"] == {1: price[2], 4: leader[2]}
+    for invalid in (["不明", 1, title], ["不明", 1, "乙班几点到"], leader):
+        with pytest.raises(ValueError):
+            select(arrival, arrival, leader, invalid)
+
+
 @pytest.mark.parametrize("barrier", [None, "uncertain", "stage", "session", "gap", "discussion"])
 def test_sparse_relay_recovers_only_a_unique_correction_on_one_path(barrier):
     from services.character_chat_recall import story_candidates
