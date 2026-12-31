@@ -2125,11 +2125,53 @@ def test_withheld_excerpt_checks_actor_and_later_recipient():
     with pytest.raises(ValueError, match="withheld"):
         _selected(["仅结果", ["目睹", "成立", 1, "黄旗"]], [source], "夜子")
     report = ["含来源", ["转述", "成立", [1, 2], "黄旗", "青竹", "电话"]]
-    for notice in ("青竹电话通知船长，白鹭短信通知夜子。", "青竹电话未通知夜子。", "青竹准备电话通知夜子。"):
+    for notice in ("青竹电话通知船长，白鹭短信通知夜子。", "青竹电话未通知夜子。", "青竹准备电话通知夜子。",
+                   "青竹电话让船长通知夜子。", "青竹电话通知船长转告夜子。"):
         with pytest.raises(ValueError, match="withheld"):
             _selected(report, [source, dict(quote=notice)], "夜子")
-    notice = "青竹电话通知夜子换旗结果，又改了比赛地点，没通知夜子。"
-    assert _selected(report, [source, dict(quote=notice)], "夜子")[0]["quote"] == "黄旗"
+    for notice in ("青竹电话通知夜子换旗结果，又改了比赛地点，没通知夜子。", "青竹打电话通知了夜子换旗结果。"):
+        assert _selected(report, [source, dict(quote=notice)], "夜子")[0]["quote"] == "黄旗"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivery", [False, True])
+async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, delivery):
+    from services.character_chat_selection import StorySelectionError
+
+    repo, session = story_session
+    sid = session["id"]
+    config = session["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子晴", content="旧卡正文", enabled=True, locked=False)
+    if delivery:
+        repo.commit_turn(session, "secret", "裁判把对手改成林澈，没通知夜子。", "嗯。", "test")
+    session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
+    line = "青竹打电话通知夜子晴新对手。" if delivery else "夜子看到对手是林澈，没通知夜子晴。"
+    repo.commit_turn(session, "notice", line, "嗯。", "test")
+    repo.update_creative("1", sid, repo.current_revision("1", sid), config)
+    session, turns = repo.snapshot("1", sid, include_active_states=False)
+    request = prepare_request(session, turns, "夜子，你的对手是谁？", complete_path=True,
+                              story_start_states=repo.story_start_states)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        assert "旧卡正文" not in str(messages)
+        if stream:
+            assert "林澈" in str(messages)
+            return "林澈。"
+        assert "同名卡" not in json.loads(messages[-1]["content"])
+        if delivery:
+            return '["含来源",["转述","成立",[1,2],"林澈","青竹","电话"]]'
+        return '["沿革",[1,"林澈"]]'
+
+    if delivery:
+        with pytest.raises(StorySelectionError) as error:
+            await generate_character_response(request, generate)
+        assert "withheld" in str(error.value.__cause__)
+        assert calls == [False]
+    else:
+        await generate_character_response(request, generate)
+        assert calls == [False, True]
 
 
 @pytest.mark.parametrize("words", ["八点开", "“八点开。”"])

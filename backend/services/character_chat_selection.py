@@ -185,7 +185,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
 
 async def select_story(question, hits, generate, window, vectors, *, character=None, identity=None, identity_for=None,
                        branch_hypothesis="", scenes=(), openings=None, mixed_scene=False, references=(), background=(),
-                       persona=None, today=None, adjustment=None, adjustment_positions=None):
+                       persona=None, today=None, adjustment=None, adjustment_positions=None, longer_names=None):
     candidates = []
     namesakes = ()
     sources = [] if character or identity_for else None
@@ -221,7 +221,8 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
         return None
     return await select_evidence(question, candidates, generate, window, character=character, identity=identity,
                                  branch_hypothesis=branch_hypothesis, scene=mixed_scene, namesakes=namesakes,
-                                 openings=openings, references=(*references, *background), today=today, sources=sources)
+                                 openings=openings, references=(*references, *background), today=today, sources=sources,
+                                 longer_names=longer_names)
 
 
 def _check_quoted_relay(text, span, relay):
@@ -266,25 +267,43 @@ def _relay_sources(candidates, source, span, relay):
     return matches[0], source
 
 
-def _field_offset(fields, span, start=0, *, character=""):
+def _field_offset(fields, span, start=0, *, character="", longer=()):
     """Order excerpts across fields without matching across their boundaries."""
     base = 0
     for field in fields:
         offset = find_excerpt(field, span, max(0, start - base))
         if offset >= 0:
-            _check_disclosure(field, span, character, offset)
+            _check_disclosure(field, span, character, offset, longer=longer)
             return base + offset
         base += len(field)
     return -1
 
 
-def _check_disclosure(text, span, character, offset, *, later_notice=""):
+def _address(character, longer):
+    actor = re.escape(character)
+    if longer:
+        actor = rf"(?!(?i:{'|'.join(map(re.escape, sorted(longer)))})){actor}"
+    return rf"(?:(?:通知|告诉|告知|转告)了?\s*{actor}|(?:跟|对|向)\s*{actor}说)"
+
+
+def _direct_delivery(text, relay, character, longer):
+    """Only a direct dispatch can override an earlier explicit denial of receipt."""
+    clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
+    notice = clauses[0] if len(clauses) == 1 else ""
+    _check_disclosure(text, notice or text, character, text.find(notice), longer=longer)
+    sender = re.escape(relay["传话人"])
+    channel = re.escape(relay.get("传递方式", ""))
+    route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
+    direct = rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_address(character, longer)}"
+    return bool(re.match(direct, notice.strip()))
+
+
+def _check_disclosure(text, span, character, offset, *, longer=()):
     """Reject a fact explicitly withheld from the actor, even if only its value was quoted."""
     if not character or character not in text:
         return
     actor = re.escape(character)
-    address = rf"(?:(?:通知|告诉|告知|转告)了?\s*{actor}|(?:跟|对|向)\s*{actor}说)"
-    withheld = rf"(?:没(?:有)?人?|未){address}"
+    withheld = rf"(?:没(?:有)?人?|未){_address(character, longer)}"
     for denial in re.finditer(withheld, text):
         # Keep independent clauses separate. A trailing “尚未公布，也没通知…” refers
         # to the preceding fact even when the excerpt omits the qualification.
@@ -296,9 +315,6 @@ def _check_disclosure(text, span, character, offset, *, later_notice=""):
         if offset >= end or offset + len(span) <= start:
             continue
         if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", fact):
-            continue
-        if (later_notice and re.search(address, later_notice)
-                and not re.search(rf"{withheld}|准备|打算|计划|将要|尚未|如果|是否", later_notice)):
             continue
         raise ValueError("Evidence explicitly withheld from character")
 
@@ -517,7 +533,8 @@ def _receipt_order(events, selected, candidates, relays, character):
     return order
 
 
-def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character=""):
+def _known_facts(scope, facts, candidates, openings=None, references=(), *, original=None, character="", names=None):
+    names = names or {}
     # Legacy partial decisions omit the gaps, so their positions cannot be inferred.
     gaps = {i for i, fact in enumerate(facts, 1)
             if fact in (["不知"], ["不明"]) or (
@@ -625,13 +642,9 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             inconclusive[i, offset] = span
             gaps.add(position)
             continue
-        notice = ""
-        if i < delivery:
-            text = candidates[delivery - 1]["quote"]
-            clauses = [part for part in re.split(r"[，,。；;！？!?\n]", text) if all(v in part for v in relay.values())]
-            notice = clauses[0] if len(clauses) == 1 else ""
-            _check_disclosure(text, notice or text, character, text.find(notice))
-        _check_disclosure(candidate["quote"], span, character, offset, later_notice=notice)
+        if i >= delivery or not _direct_delivery(candidates[delivery - 1]["quote"], relay, character,
+                                                 names.get(delivery, ())):
+            _check_disclosure(candidate["quote"], span, character, offset, longer=names.get(i, ()))
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -731,12 +744,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     return known
 
 
-def _ordered_spans(fields, spans, character):
+def _ordered_spans(fields, spans, character, longer=()):
     """Find the unique readable order, without assuming the first occurrence is the right one."""
     def matches(order, actor=""):
         start = 0
         for span in order:
-            offset = _field_offset(fields, span, start, character=actor)
+            offset = _field_offset(fields, span, start, character=actor, longer=longer)
             if offset < 0:
                 return False
             start = offset + len(span)
@@ -787,7 +800,7 @@ def _question_fragments(records, question, scope):
     return fragments
 
 
-def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character=""):
+def _timeline(records, candidates, openings, references, full_reports=(), sources=None, character="", names=None):
     """Keep successive, explicitly selected statements in their original order."""
     gaps = set()
     unnumbered = False
@@ -822,7 +835,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
     records_in_order = []
     for source in sorted(by_source):
         candidate = candidates[source - 1]
-        for span in _ordered_spans((candidate["quote"],), by_source[source], character):
+        for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ())):
             records_in_order.append((source, {**candidate, "quote": span, "知情范围": "沿革", "事实状态": "以原文为准"}))
     for source, (fields, item, spans) in backgrounds.items():
         for span in _ordered_spans(fields, spans, character):
@@ -891,7 +904,7 @@ def _received_candidates(candidates, parts, decisions):
     return visible
 
 
-def _received_report(items, original, visible, parts, character):
+def _received_report(items, original, visible, parts, character, names):
     """A citation of an entire direct announcement identifies the report, not what was heard."""
     match items:
         case ["仅结果", ["转述", "成立", [source, delivery], str(span), _, _]] if source == delivery:
@@ -906,11 +919,13 @@ def _received_report(items, original, visible, parts, character):
     if not heard or heard == text or span.rstrip(endings) not in (announcement, announcement.partition("：")[2]):
         return None
     # Validate the exact quote, speaker and delivery before projecting the approved part.
-    result, = _known_facts(items[0], items[1:], original, character=character)
+    result, = _known_facts(items[0], items[1:], original, character=character, names=names)
     return [{**result, "quote": heard, "知情范围": "部分"}]
 
 
-def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None):
+def _selected(items, candidates, character, *, openings=None, references=(), question="", sources=None, longer_names=None):
+    names = {i: longer_names[pos, role] for i, (pos, role, _) in enumerate(sources or (), 1)
+             if longer_names and (pos, role) in longer_names}
     parts = _report_parts(candidates) if character else {}
     full_reports = set()
     report = None
@@ -924,7 +939,7 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         items = items["依据"]
         if not items:
             raise ValueError("Missing report evidence")
-        report = _received_report(items, original, candidates, parts, character)
+        report = _received_report(items, original, candidates, parts, character, names)
     if not isinstance(items, list):
         raise ValueError("Invalid story evidence selection")
     if character:
@@ -935,10 +950,10 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         fragments = _question_fragments(records, question, scope)
         if scope == "沿革":
             selected = _timeline(records, candidates, openings, references, full_reports,
-                                 sources=None if parts else sources, character=character)
+                                 sources=None if parts else sources, character=character, names=names)
         else:
             selected = report or _known_facts(scope, records, candidates, openings, references,
-                                              original=original, character=character)
+                                              original=original, character=character, names=names)
         if fragments and selected[0].get("未知项"):
             selected[0]["未知问句"] = fragments
         for item in selected:
@@ -996,7 +1011,7 @@ def _restore_sources(decision, aliases):
 
 
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
-                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None):
+                          scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, longer_names=None):
     body = {} if character else {"question": question}
     aliases = {}
     timed = None
@@ -1061,11 +1076,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             else:
                 instruction += "开场只帮助判断，不可摘录。"
         if numbered:
-            sources = "开场" if openings else "相处设置"
+            source_label = "开场" if openings else "相处设置"
             if openings and timed is not None:
-                sources = "开场和相处设置"
+                source_label = "开场和相处设置"
             instruction += (
-                f"{sources}按生效顺序列在 candidates 中，设置调整时间不代表事件发生时间。逐项核对所问事项的每次变化。"
+                f"{source_label}按生效顺序列在 candidates 中，设置调整时间不代表事件发生时间。逐项核对所问事项的每次变化。"
                 "只摘本人明确获悉的连续原文，不摘私下决定、未收到的消息或单方面意向。设定没有传话人，用 [id,已知原文]。"
             )
         if references:
@@ -1121,7 +1136,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             result = await generate(messages=messages, temperature=0.0, max_tokens=max_tokens, stream=False)
         decision = _restore_sources(json.loads(result), aliases)
         return _selected(decision, candidates, character, openings=openings, references=references,
-                         question=question, sources=sources)
+                         question=question, sources=sources, longer_names=longer_names)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):
         raise
     except Exception as exc:
