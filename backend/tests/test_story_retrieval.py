@@ -2475,15 +2475,22 @@ def test_three_facts_may_share_one_verified_delivery(scope):
     assert ("青竹" in str(result)) == (scope == "含来源")
     assert select("青竹打电话通知夜子：“不要拆下剪影。”")
     assert select("青竹打电话，夜子听到三项安排。")
+    assert select("青竹打电话，夜子听完后没有回应。")
+    assert select("青竹打电话通知夜子，夜子听完并未答复。")
     assert select("青竹打电话通知夜子，随后白鹭短信通知小满。")
     note = "青竹写好三项安排，亲手交给夜子，夜子当面读完了。"
     assert select(note, [[*record[:-1], "亲手交给夜子，夜子当面读完"] for record in records])
+    assert select("青竹写好三项安排，亲手交给夜子，夜子读完后没有回复。",
+                  [[*record[:-1], "亲手交给夜子"] for record in records])
     with pytest.raises(ValueError, match="Too many story sources"):
         select(notice, [[*record[:-1], notice] for record in records])
     for failed in (
         "青竹打电话通知白鹭。", "青竹还没打电话通知夜子。", "青竹打电话通知夜子，夜子没听见。",
         "青竹打电话通知白鹭，随后小满短信通知夜子。", "白鹭打电话告诉夜子青竹要去买菜。",
         "青竹打电话告诉白鹭：“请通知夜子。”", "青竹打电话，小满通知夜子。",
+        "青竹打电话通知夜子，夜子听完后仍没听清。", "青竹打电话，夜子没听完也没回应。",
+        "青竹打电话通知小满，夜子听完后没有回应。",
+        "青竹打电话，夜子听完了别人的留言。",
     ):
         with pytest.raises(ValueError):
             select(failed)

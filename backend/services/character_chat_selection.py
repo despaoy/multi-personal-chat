@@ -714,7 +714,8 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     clauses = re.split(r"[，,；;。！？!?\n]", outside)
     route, *continuation = re.split(r"[，,；;。！？!?\n]", channel)
     actor = name_key(character)
-    received = rf"{re.escape(actor)}(?:当面|亲自|已经)?(?:收到|读完|读到|听到|听见|签收)"
+    recipient = rf"{re.escape(actor)}(?:当面|亲自|已经)?"
+    received = recipient + r"(?:收到|读完|读到|听到|听见|签收)"
     if not route.strip() or (continuation and not re.fullmatch(received + "了?", name_key("，".join(continuation)))):
         return False
     matches = [i for i, clause in enumerate(clauses) if route in clause and sender in clause.partition(route)[0]]
@@ -727,7 +728,10 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     index, = matches
     notice = name_key(clauses[index])
     following = name_key(clauses[index + 1]) if index + 1 < len(clauses) else ""
-    if following.startswith((actor, "但", "却")) and re.search(r"没|未|无法", following):
+    # Silence after reading or listening is not a failed delivery.
+    no_reply = re.fullmatch(recipient + r"(?:读完|听完)(?:之后|后)?(?:并|仍)?(?:没有?|未|无法)(?:回复|回应|答复)", following)
+    if (following.startswith((actor, "但", "却")) and re.search(r"没|未|无法", following)
+            and not no_reply):
         return False
     # A planned, conditional or failed contact cannot justify all three facts.
     if re.search(r"没|未|不|无法|如果|打算|计划", notice):
@@ -742,7 +746,7 @@ def _shared_receipt(linked, deliveries, candidates, character, names):
     if address := re.search(rf"{ADDRESS_PATTERN}|交给\s*", notice):
         return addresses_actor(address, actor, ())
     if re.fullmatch(rf"{re.escape(name_key(sender))}(?:打了?|通过|用|发了?)?{re.escape(name_key(route))}", notice):
-        return bool(re.match(received, following))
+        return bool(no_reply or re.match(received, following))
     return bool(re.search(received, notice))
 
 
