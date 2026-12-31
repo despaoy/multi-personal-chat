@@ -326,8 +326,10 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, l
     if local and start_states:
         for key, state in start_states(session, local.values()).items():
             cards = state.get("creative", {}).get("settings", ())
-            cache[key] = {title for card in cards if card["enabled"] and card["kind"] == "character"
-                          and (title := name_key(card["title"])).startswith(name)}
+            # A recipient follows a verb, while a witness precedes one. Check
+            # both ends of longer names against the cards active on this line.
+            titles = (name_key(card["title"]) for card in cards if card["enabled"] and card["kind"] == "character")
+            cache[key] = {title for title in titles if title.startswith(name) or title.endswith(name)}
     for key, indices in origins.items():
         names = cache.get(key, set())
         if name in names:

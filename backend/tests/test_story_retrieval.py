@@ -2297,19 +2297,28 @@ def test_withheld_excerpt_checks_actor_and_later_recipient():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("delivery", [False, True])
-@pytest.mark.parametrize("recipient", ["夜子晴", "夜子\u200b晴", "夜子\ufeff晴"])
-async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, delivery, recipient):
+@pytest.mark.parametrize("event", ["delivery", "exclusion", "witness"])
+@pytest.mark.parametrize("separator", ["", "\u200b", "\ufeff"])
+async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event, separator):
     from services.character_chat_selection import StorySelectionError
 
     repo, session = story_session
     sid = session["id"]
     config = session["state"]["creative"]
-    card = dict(id="other", kind="character", title="夜子晴", content="旧卡正文", enabled=True, locked=False)
+    witness = event == "witness"
+    delivery = event == "delivery"
+    title = "小夜子" if witness else "夜子晴"
+    card = dict(id="other", kind="character", title=title, content="旧卡正文", enabled=True, locked=False)
     if delivery:
         repo.commit_turn(session, "secret", "裁判把对手改成林澈，没通知夜子。", "嗯。", "test")
     session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
-    line = f"青竹打电话通知{recipient}新对手。" if delivery else f"夜子看到对手是林澈，没通知{recipient}。"
+    recipient = f"夜子{separator}晴"
+    if witness:
+        line = f"小夜{separator}子亲眼看到对手是林澈，没通知夜子。"
+    elif delivery:
+        line = f"青竹打电话通知{recipient}新对手。"
+    else:
+        line = f"夜子看到对手是林澈，没通知{recipient}。"
     repo.commit_turn(session, "notice", line, "嗯。", "test")
     repo.update_creative("1", sid, repo.current_revision("1", sid), config)
     session, turns = repo.snapshot("1", sid, include_active_states=False)
@@ -2330,7 +2339,7 @@ async def test_recipient_uses_card_at_the_time_of_the_notice(story_session, deli
             return '["含来源",["转述","成立",[1,2],"林澈","青竹","电话"]]'
         return '["沿革",[1,"林澈"]]'
 
-    if delivery:
+    if delivery or witness:
         with pytest.raises(StorySelectionError) as error:
             await generate_character_response(request, generate)
         assert "withheld" in str(error.value.__cause__)

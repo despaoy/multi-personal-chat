@@ -398,7 +398,9 @@ def _check_disclosure(text, span, character, offset=None, *, longer=()):
         end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
         if offset >= end or offset + len(span) <= start:
             continue
-        if re.search(rf"{actor}(?:亲眼|亲耳)(?:看见|看到|听见|听到)", name_key(fact)):
+        clause = name_key(fact)
+        witnesses = re.finditer(rf"{actor}(?=(?:亲眼|亲耳)(?:看见|看到|听见|听到))", clause)
+        if any(not clause[:match.end()].endswith(tuple(longer)) for match in witnesses):
             continue
         if anchored or (offset := find_excerpt(text, span, end)) < 0:
             raise ValueError("Evidence explicitly withheld from character")
