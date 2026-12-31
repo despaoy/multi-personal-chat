@@ -486,8 +486,13 @@ def test_vector_coverage_preserves_existing_exchanges_and_middle_change(monkeypa
         expected = [13, 15, 16]
 
     order = list(dict.fromkeys([*leaders, *range(len(hits))]))
-    vectors = np.array([[1, 0], *[[0.7 - 0.01 * order.index(i), 0.5] for i in range(len(hits))]])
-    monkeypatch.setattr(embedding, "get_default_embedding_provider", lambda: Mock(embed_texts=lambda _: vectors))
+    quotes = [item["quote"] for _, item in hits]
+
+    def encode(texts):
+        assert len(texts) == 1 + len(set(quotes))
+        return np.array([[1, 0], *[[0.7 - 0.01 * order.index(quotes.index(t)), 0.5] for t in texts[1:]]])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", lambda: Mock(embed_texts=encode))
     sources = []
     result = _shortlist("夜子，渡船几点开？", hits, True, roleplay=True, sources=sources)
     assert len(result) == 16

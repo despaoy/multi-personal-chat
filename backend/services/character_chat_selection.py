@@ -201,7 +201,13 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
     if vectors and (len(hits) > limit or direct < len(hits)):
         from knowledge.retrieval_core.embedding import get_default_embedding_provider
 
-        query, *documents = get_default_embedding_provider().embed_texts([question, *(q["quote"] for _, q in hits)])
+        # Reuse vectors only. Identical wording can have different dates, speakers and receipts.
+        quotes = [item["quote"] for _, item in hits]
+        unique = list(dict.fromkeys(quotes))
+        query, *documents = get_default_embedding_provider().embed_texts([question, *unique])
+        if len(unique) < len(quotes):
+            by_quote = dict(zip(unique, documents, strict=True))
+            documents = [by_quote[quote] for quote in quotes]
         scores = [doc @ query for doc in documents]
         order = sorted(range(len(hits)), key=lambda i: -scores[i])
         # An explicit conversation date distinguishes even identical embeddings.
