@@ -532,6 +532,27 @@ def test_inconclusive_continuation_keeps_only_the_known_prefix(scope, reverse):
 
 
 @pytest.mark.parametrize("scope", ["仅结果", "含来源"])
+def test_unknown_question_uses_the_original_span_before_stripping_punctuation(scope):
+    from services.character_chat_selection import _selected
+
+    def review(question, position, fragment, *, trailing=False):
+        known = ["目睹", "成立", 1, "十二元"]
+        gap = ["不明", position, fragment]
+        records = [known, gap] if trailing or position == 2 else [gap, known]
+        return _selected([scope, *records], [{"quote": "我看到西厅票价十二元。"}], "阿言", question=question)[0]
+
+    question = "东厅票价多少？西厅票价多少？"
+    result = review(question, 1, "东厅票价多少？", trailing=True)
+    assert result["提问顺序"] == 2 and result["未知问句"] == {1: "东厅票价多少？"}
+    with pytest.raises(ValueError):
+        review(question, 1, "西厅票价")
+    repeated = "票价多少？票价多少?"
+    assert review(repeated, 2, "票价多少?")["未知项"] == [2]
+    with pytest.raises(ValueError):
+        review(repeated, 1, "票价多少?")
+
+
+@pytest.mark.parametrize("scope", ["仅结果", "含来源"])
 def test_trailing_unknown_requires_an_independently_located_question(scope):
     from services.character_chat_selection import _selected
 

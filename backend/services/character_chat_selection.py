@@ -648,24 +648,29 @@ def _question_fragments(records, question, scope):
         if not isinstance(record, list) or len(record) != 3 or record[0] != "不明":
             continue
         _, position, fragment = record
-        if (type(position) is not int or not isinstance(fragment, str) or not fragment.strip() or len(fragment) > 24
-                or unique_excerpt_offset(question, fragment) < 0):
+        if type(position) is not int or not isinstance(fragment, str) or len(fragment) > 24:
+            raise ValueError("Invalid question excerpt")
+        start = unique_excerpt_offset(question, fragment)
+        label = fragment.rstrip().rstrip("？?")
+        if start < 0 or not label.strip():
             raise ValueError("Expected a unique question excerpt")
         outside, _ = masked_quotes(question)
-        parts = [part.strip() for part in re.split(r"[？?]+", outside)]
-        if not parts[-1]:
+        parts = list(re.finditer(r"[^？?]+", outside))
+        if parts and not parts[-1][0].strip():
             parts.pop()
-        # One question can require several facts. Only reject a conflicting
-        # label when the reader quoted a whole, separately numbered question.
-        label = fragment.strip().rstrip("？?")
-        if len(parts) == len(records) and all(parts) and label in parts and parts.index(label) + 1 != position:
+        # Equal wording can occur in different questions. Locate the original span
+        # before dropping its terminal punctuation, never a match inside dialogue.
+        slot = next((i for i, part in enumerate(parts, 1)
+                     if part.start() <= start and start + len(label) <= part.end()
+                     and outside.startswith(label, start)), None)
+        if slot and len(parts) == len(records) and all(p[0].strip() for p in parts) and slot != position:
             raise ValueError("Unknown answer labelled with a different question")
         fragments[position] = fragment
         records[index] = record[:2]
         # A reader can append a labelled gap after the answers. Restore its slot
         # only when the question itself independently confirms the ordinal.
         if (scope in ("含来源", "仅结果") and index == len(records) - 1 and 1 <= position <= index
-                and position < len(parts) and find_excerpt(parts[position - 1], fragment) >= 0 and any(parts[position:])
+                and slot == position and position < len(parts)
                 and all(isinstance(r, list) and r and r[0] not in ("不明", "不知") for r in records[:index])):
             records.insert(position - 1, records.pop())
     return fragments
