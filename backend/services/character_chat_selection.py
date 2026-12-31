@@ -204,6 +204,22 @@ def _include_linked_notice(hits, indices, actor):
             return
 
 
+def _subquestions(question):
+    """Bound extra local query vectors and ignore question marks inside quoted speech."""
+    outside, _ = masked_quotes(question)
+    parts = []
+    start = 0
+    for mark in re.finditer(r"[?？]+", outside):
+        if outside[start:mark.start()].strip():
+            part = question[start:mark.start()].strip()
+            if part not in parts:
+                parts.append(part)
+            if len(parts) == MAX_RECOVERED_QUOTES:
+                break
+        start = mark.end()
+    return parts if len(parts) > 1 else []
+
+
 def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=None, history=(), actor=None):
     # Keep the local embedding batch bounded and send at most 16 excerpts to the reader.
     limit = STORY_READER_LIMIT
@@ -214,7 +230,10 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         # Reuse vectors only. Identical wording can have different dates, speakers and receipts.
         quotes = [item["quote"] for _, item in hits]
         unique = list(dict.fromkeys(quotes))
-        query, *documents = get_default_embedding_provider().embed_texts([question, *unique])
+        parts = _subquestions(question) if roleplay and not scenes and limit < direct < len(hits) else []
+        query, *documents = get_default_embedding_provider().embed_texts([question, *unique, *parts])
+        subqueries = documents[len(unique):]
+        documents = documents[:len(unique)]
         if len(unique) < len(quotes):
             by_quote = dict(zip(unique, documents, strict=True))
             documents = [by_quote[quote] for quote in quotes]
@@ -255,7 +274,11 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         if roleplay and len(hits) > limit:
             indices, pairs = _paired_order(hits, indices, budget, scores, documents)
             if not scenes and direct > limit:
-                indices = cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]), pairs)
+                # A separate question may share no terms with its answer.
+                matches = ((i, documents[i] @ v) for i in range(direct, len(hits)) for v in subqueries)
+                extra, score = max(matches, key=lambda match: match[1], default=(None, 0))
+                indices = cover_distinct_hits(question, hits, indices, direct, set(dated).union(order[:1]),
+                                              pairs, extra if score >= 0.45 else None)
             if not scenes and protected < direct <= limit:
                 # Vector-only fillers can crowd out a marked direct hit even when
                 # every lexical hit fits. Never replace another direct correction.

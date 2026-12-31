@@ -530,6 +530,37 @@ def test_vector_ranking_keeps_reactions_to_repeated_notices(monkeypatch):
     assert {correction, "我只听清了前半句。"} <= {item["quote"] for item in pool}
 
 
+@pytest.mark.parametrize("question, recover", [
+    ("展台钥匙交给谁了？画挂了几幅？", True),
+    ("“展台钥匙交给谁了？”画挂了几幅？", False),
+    ("展台钥匙交给谁了？？", False),
+])
+def test_crowded_reader_reclaims_one_repeated_slot_for_a_separate_question(monkeypatch, question, recover):
+    import numpy as np
+
+    from knowledge.retrieval_core import embedding
+    from services.character_chat_selection import _shortlist
+
+    lines = [f"第{i}页提到展台钥匙。" for i in range(22)]
+    answer = "谢棠在西墙上挂好三幅水彩画。"
+    hits = [(dict(position=i, sequence=0, semantic_only=line == answer), dict(role="user", quote=line))
+            for i, line in enumerate([*lines, answer])]
+    hits[10][0]["knowledge_hint"] = True
+    batches = []
+
+    class LocalVectors:
+        def embed_texts(self, texts):
+            batches.append(texts)
+            return np.array([[0, 1] if t in (answer, "画挂了几幅") else [1, 0] for t in texts])
+
+    monkeypatch.setattr(embedding, "get_default_embedding_provider", LocalVectors)
+    selected = _shortlist(question, hits, True, roleplay=True)
+    quotes = {item["quote"] for item in selected}
+    assert len(batches) == 1 and len(quotes) == 16
+    assert (answer in quotes) == recover
+    assert {*lines[:8], lines[10], lines[15]} <= quotes
+
+
 def test_roleplay_diversifies_repeated_lexical_hits_without_losing_original(monkeypatch):
     import numpy as np
 
@@ -602,6 +633,16 @@ def test_crowded_story_keeps_each_change_and_its_shared_notice(monkeypatch, vect
     pool = _shortlist(question, hits, vectors, roleplay=True)
     assert len(pool) == 16
     assert [item["quote"] for item in pool if item["quote"] in changes] == changes
+
+
+def test_semantic_supplement_preserves_both_sides_of_a_bridge():
+    from services.character_chat_story_ranking import cover_distinct_hits
+
+    positions = [*range(12), 32, 30, 14, 50, 51, 31, 40]
+    hits = [(dict(position=pos, sequence=0, semantic_only=i >= 17),
+             dict(role="user", quote=f"名单第{pos}页。")) for i, pos in enumerate(positions)]
+    result = cover_distinct_hits("名单呢？几点开始？", hits, list(range(len(hits))), 17, set(), {}, extra=18)
+    assert {30, 31, 32, 40} <= {positions[i] for i in result[:16]}
 
 
 @pytest.mark.parametrize("change", ["none", "session", "stage", "role", "gap"])

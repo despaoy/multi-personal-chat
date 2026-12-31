@@ -16,8 +16,8 @@ def grams(text):
     return set(re.findall(r"(?=(\w\w))", text.casefold()))
 
 
-def cover_distinct_hits(question, hits, indices, direct, protected, pairs):
-    """Spend redundant middle slots on different query terms, then one connecting turn."""
+def cover_distinct_hits(question, hits, indices, direct, protected, pairs, extra=None):
+    """Use repeated middle slots for distinct terms, a connecting turn, then a semantic match."""
     limit = STORY_READER_LIMIT
     window = indices[:limit]
     terms = grams(question)
@@ -87,5 +87,9 @@ def cover_distinct_hits(question, hits, indices, direct, protected, pairs):
                 slot = next((s for s in available(i) if hits[window[s]][0]["position"] not in neighbors), None)
                 if slot is not None:
                     window[slot] = i
+                    # A later supplement cannot break the sequence that justified this bridge.
+                    slots = [s for s in slots if s != slot and hits[window[s]][0]["position"] not in neighbors]
                     break
+    if slots and extra is not None and extra not in window and extra not in linked:
+        window[slots.pop()] = extra
     return list(dict.fromkeys([*window, *indices]))
