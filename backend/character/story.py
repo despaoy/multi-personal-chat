@@ -4,7 +4,7 @@ import re
 from unicodedata import normalize
 
 from character.quoted_erasure_authority import masked_quotes
-from character.story_quotes import quote_spans
+from character.story_quotes import HORIZONTAL_SPACE, mask_decimal_points, quote_spans
 
 
 def name_key(text):
@@ -90,9 +90,9 @@ def unique_excerpt_offset(text, span):
 _NOTIFY = r"(?:通知|告诉|告知|转告)了?"
 ADDRESS_PATTERN = rf"(?:{_NOTIFY}|(?P<speech>跟|对|向))\s*"
 _RECIPIENT = re.compile(_NOTIFY + r"[^\S\n]*([^，,。；;：:！？!?\n]+)")
-_SPOKEN_ADDRESS = r"[对跟向][^\S\r\n]*([\w·]+?)[^\S\r\n]*说"
-_SPOKEN_TO = re.compile(_SPOKEN_ADDRESS + r"[^\S\r\n]*(?=[：:])")
-_DIRECT_HEADING = re.compile(r"([\w·]+)[^\S\r\n]*" + _SPOKEN_ADDRESS)
+_SPOKEN_ADDRESS = rf"[对跟向]{HORIZONTAL_SPACE}*([\w·]+?){HORIZONTAL_SPACE}*说"
+_SPOKEN_TO = re.compile(_SPOKEN_ADDRESS + rf"{HORIZONTAL_SPACE}*(?=[：:])")
+_DIRECT_HEADING = re.compile(rf"([\w·]+){HORIZONTAL_SPACE}*" + _SPOKEN_ADDRESS)
 
 
 def direct_speaker(heading, character):
@@ -193,8 +193,9 @@ def addresses_actor(match, character, longer):
     """Use the card identity comparison without shifting offsets in the evidence."""
     recipient = name_key(match.string[match.end():])
     actor = name_key(character)
-    return (bool(actor) and recipient.startswith(actor + ("说" if match["speech"] else ""))
-            and not recipient.startswith(tuple(longer)))
+    if not actor or not recipient.startswith(actor) or recipient.startswith(tuple(longer)):
+        return False
+    return not match["speech"] or bool(re.match(rf"{HORIZONTAL_SPACE}*说", recipient[len(actor):]))
 
 
 _UNSEEN = r"(?:没(?:有)?|未)看[到见]"
@@ -206,8 +207,8 @@ def _denial_suffix(character):
     actor = re.escape(name_key(character))
     denial = rf"(?:这件事(?:没(?:有)?人?|未){_NOTIFY}\s*{actor}|{actor}对此(?:并|还|仍)?不知情)"
     # A single line break may wrap the next clause. Never join paragraphs or questions.
-    boundary = r"(?:[。！!.；;][ \t]*(?:\r?\n)?|(?<![？?\r\n])\r?\n)[ \t]*"
-    return re.compile(rf"({boundary})({denial})(?=[ \t]*(?:[。，,；;！!.\r\n]|\Z))", re.I)
+    boundary = rf"(?<![。！？!?.；;\r\n])(?:[。！!.；;]+(?:{HORIZONTAL_SPACE}*\r?\n)?|\r?\n){HORIZONTAL_SPACE}*"
+    return re.compile(rf"({boundary})({denial})(?={HORIZONTAL_SPACE}*(?:[。，,；;！!.\r\n]|\Z))", re.I)
 
 
 def _link_denials(text, character):
@@ -224,10 +225,10 @@ def _explicitly_unknown(text, actor, start, end, *, whole=False):
     subject = rf"{actor}(?:并|还|仍)?不知"
     # Denying only sight or only hearing leaves the other route open.
     neither = rf"{actor}既?(?:{_UNSEEN}也{_UNHEARD}|{_UNHEARD}也{_UNSEEN})"
-    for sentence in re.finditer(r"[^。！？!?；;\n]+[。！？!?；;\n]?", text):
+    for sentence in re.finditer(r"[^。！？.!?；;\n]+[。！？.!?；;\n]?", mask_decimal_points(text)):
         if sentence.end() <= start or sentence.start() >= end:
             continue
-        statement = sentence[0].rstrip("。！!；;\n")
+        statement = sentence[0].rstrip("。！!.；;\n")
         if name_key(statement).endswith(("？", "?", "吗")):
             continue
         # Keep offsets in the original text. A trailing “不知情” qualifies
@@ -249,7 +250,7 @@ def _explicitly_unknown(text, actor, start, end, *, whole=False):
 
 def contradicts_knowledge(quote, character, method, titles=()):
     """A clue covers the entire sentence. Retain mixed or ambiguous evidence."""
-    text = name_key(quote).rstrip("。！!；;")
+    text = name_key(quote).rstrip("。！!.；;")
     name = name_key(character)
     if not name or name not in text:
         return False
@@ -356,7 +357,9 @@ def missed_receipt(clause, character, channel):
 def disclosure_context(text, start, end, character):
     """Local validation can see a linked denial, never extend the saved quotation."""
     if end > start and ("这件事" in text or "对此" in text):
-        boundary = end - 1 if text[end - 1] in "。！!.；;" else end
+        boundary = end
+        while boundary > start and text[boundary - 1] in "。！!.；;":
+            boundary -= 1
         if match := _denial_suffix(character).match(text, boundary):
             return text[start:match.end()].strip()
     line = text[start:end].strip()
@@ -373,7 +376,7 @@ def addressed_messages(text, character, longer, *, whole=False):
         outside, _ = masked_quotes(text)
     except ValueError:
         return
-    outside = re.sub(r"(?<=\d)\.(?=\d)", "·", outside)
+    outside = mask_decimal_points(outside)
     for address in re.finditer(r"(电话|短信)(?:已|已经)?" + ADDRESS_PATTERN, outside):
         if not addresses_actor(address, character, longer):
             continue
@@ -384,9 +387,9 @@ def addressed_messages(text, character, longer, *, whole=False):
         clauses = re.finditer(r"[^，,。；;！？!?.\n]+", outside[address.end():])
         message = next(clauses)
         # “通知夜子，七点开船” separates the address from its message.
-        header = name_key(character) + ("说" if address["speech"] else "")
+        header = re.escape(name_key(character)) + (rf"{HORIZONTAL_SPACE}*说" if address["speech"] else "")
         stop = address.end() + message.end()
-        if name_key(text[address.end():stop]) == header and outside.startswith(("，", ","), stop):
+        if outside.startswith(("，", ","), stop) and re.fullmatch(header, name_key(text[address.end():stop])):
             body = next(clauses, None)
             if body and body.start() == message.end() + 1 and not notice_headers(body[0]):
                 stop = address.end() + body.end()
@@ -438,9 +441,9 @@ def check_disclosure(text, span, character, offset=None, *, longer=()):
         # to the preceding fact even when the excerpt omits the qualification.
         prefix = text[:denial.start()]
         prefix = re.sub(r"[,，]\s*(?:(?:尚未|未|没有)(?:公布|公开)[,，]?\s*)?(?:这件事)?[也但并还却尚仍]*$", "", prefix)
-        fact = re.split(r"[。！？!?；;，,\n]", prefix)[-1]
+        fact = re.split(r"[。！？.!?；;，,\n]", mask_decimal_points(prefix))[-1]
         start = len(prefix) - len(fact)
-        end = re.search(r"[。！？!?；;，,\n]|$", text[denial.end():]).start() + denial.end()
+        end = re.search(r"[。！？.!?；;，,\n]|$", mask_decimal_points(text[denial.end():])).start() + denial.end()
         if offset >= end or offset + len(span) <= start:
             continue
         clause = name_key(fact)

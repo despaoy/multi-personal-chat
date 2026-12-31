@@ -1,16 +1,19 @@
 """Sentence boundaries shared by story snapshots, summaries and retrieval."""
 
 import re
-from unicodedata import category
 
 from character.quoted_erasure_authority import masked_quotes
 
 STORY_QUOTE_CHARS = 140
 _SENTENCE_END = ("。", "！", "？", ".", "!", "?")
+# Tab and Unicode space separators (Zs), excluding paragraph and line breaks.
+HORIZONTAL_SPACE = r"[\t \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]"
+_horizontal_space = re.compile(HORIZONTAL_SPACE).fullmatch
 
 
-def _horizontal_space(char):
-    return char == "\t" or category(char) == "Zs"
+def mask_decimal_points(text):
+    """Keep offsets stable when looking for sentence breaks."""
+    return re.sub(r"(?<=\d)\.(?=\d)", "·", text) if "." in text else text
 
 
 def _has_introduction(original, left):
@@ -37,9 +40,7 @@ def quote_spans(original, *, dialogue=False):
         masked, quotes = masked_quotes(original)
     except ValueError:
         return
-    # Decimal points never end a sentence, including in unreviewed history.
-    if "." in masked:
-        masked = re.sub(r"(?<=\d)\.(?=\d)", "·", masked)
+    masked = mask_decimal_points(masked)
     # Keep each introduction with its speech. Two speeches can have different
     # listeners even if both fit in a single excerpt.
     endings = set()

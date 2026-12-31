@@ -2902,6 +2902,7 @@ async def test_receipt_outside_the_shortlist_is_local_to_the_speaker(role, recei
 @pytest.mark.asyncio
 @pytest.mark.parametrize("denial,blocked", [
     ("这件事没告诉夜子。", True), ("夜子对此不知情。", True),
+    ("　夜子对此不知情.", True), ("\u00a0这件事没告诉夜子。", True),
     ("这件事没告诉夜子吗？", False), ("白鹭对此不知情。", False),
     ("站长换了班。这件事没告诉夜子。", False),
 ])
@@ -2932,6 +2933,7 @@ async def test_adjacent_denial_only_qualifies_the_preceding_fact(denial, blocked
 
 @pytest.mark.parametrize("separator,blocked", [
     ("！", True), ("；", True), (".", True), ("。 \r\n", True), ("\n", True),
+    ("！！", True), ("。\n　", True), ("。　\n　\n", False),
     ("？\n", False), ("。\n\n", False),
 ])
 def test_denial_boundary_preserves_later_evidence_offsets(separator, blocked):
@@ -2947,6 +2949,16 @@ def test_denial_boundary_preserves_later_evidence_offsets(separator, blocked):
         else:
             check_disclosure(source, "黄旗", "夜子", source.index("黄旗"))
     check_disclosure(text, "绿旗", "夜子", text.index("绿旗"))
+
+
+@pytest.mark.parametrize("denial", ["夜子对此不知情.", "没跟夜子　说。", "还没对夜子 说."])
+def test_decimal_value_and_denial_share_one_statement(denial):
+    from character.story import check_disclosure
+
+    text = "夜子知道原价是8元.店主私下调到5.8元，" + denial
+    check_disclosure(text, "8元", "夜子", text.index("8元"))
+    with pytest.raises(ValueError, match="withheld"):
+        check_disclosure(text, "5.8元", "夜子", text.index("5.8元"))
 
 
 @pytest.mark.asyncio
