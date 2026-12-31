@@ -407,6 +407,18 @@ def _requested_day(day, requested):
     return day and (day in requested or day[4:] in requested)
 
 
+def requested_day_leaders(ranked):
+    """Reserve one clue per requested date, in the caller's ranking order."""
+    seen = set()
+    for key, location in ranked:
+        day = location.get("requested_day")
+        if day and day not in seen:
+            yield key
+            seen.add(day)
+            if len(seen) == MAX_RECOVERED_QUOTES:
+                break
+
+
 def _between_matches(hits, omitted, dates, query):
     """Find a unique intervening line linked to each endpoint by a different cue."""
     (start, left), (end, right) = sorted(hits, key=story_position)
@@ -932,7 +944,8 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         if hinted:
             marked = [key for key in hinted if key not in direct]
             if requested:
-                marked.sort(key=lambda key: "requested_day" not in extra[key][0])
+                leaders = requested_day_leaders((key, extra[key][0]) for key in marked)
+                marked = list(dict.fromkeys([*leaders, *marked]))
             reserve = min(len(marked), MAX_RECOVERED_QUOTES, limit - STORY_READER_LIMIT)
             hits = hits[:limit - reserve]
             split = max(0, STORY_READER_LIMIT - len(hits))

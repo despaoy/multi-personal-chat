@@ -17,6 +17,7 @@ from services.character_chat_recall import (
     STORY_READER_LIMIT,
     attributed_speech,
     report_key,
+    requested_day_leaders,
     requests_original_words,
     story_position,
 )
@@ -103,9 +104,9 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         scores = [doc @ query for doc in documents]
         order = sorted(range(len(hits)), key=lambda i: -scores[i])
         # An explicit conversation date distinguishes even identical embeddings.
-        dated = []
+        dated = ()
         if roleplay and not scenes:
-            dated = [i for i in order if hits[i][0].get("requested_day") and scores[i] > 0][:1]
+            dated = tuple(requested_day_leaders((i, hits[i][0]) for i in order if scores[i] > 0))
         small = len(order) <= MAX_RECOVERED_QUOTES
         if small or (scores[order[0]] >= 0.45 and scores[order[0]] - scores[order[1]] > 0.15):
             if roleplay and (direct or not small):

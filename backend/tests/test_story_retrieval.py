@@ -2252,12 +2252,20 @@ def test_marked_paraphrase_keeps_requested_day_between_repeated_endpoints(monkey
     assert candidates("2024-01-03") == [0, 1, 16]
     assert candidates("2024-01-03", shortlist=True) == []
     assert candidates("1月2日", shortlist=True) == ["2025-01-02"]
+    assert candidates("1月2日和1月1日", shortlist=True) == ["2025-01-01", "2025-01-02"]
     rows.extend((dict(id=str(i), session_id="s", position=i, message=f"我提过在哪儿工作，工作安排编号{i}。",
                       reply="嗯。"), True, False, i) for i in range(17, 67))
     assert 2 in candidates("1月3日")
     assert candidates("1月3日", shortlist=True) == ["2025-01-03"]
+    # A burst of different updates on the last day must not consume all reserved slots.
+    for i, line in enumerate(("我出海打鱼。", "我在东街摆摊。", "我在医馆坐堂。"), 4):
+        rows[i][0]["message"] = line
+        dates[str(i)] = "2025-01-03"
+        hints.add((i, "user", line))
+    assert candidates("1月1日、1月2日和1月3日", shortlist=True) == ["2025-01-01", "2025-01-02", "2025-01-03"]
     rows[3] = (rows[3][0], False, False, 3)
     assert 2 not in candidates("2025-01-03")
+    assert "2025-01-01" not in candidates("1月1日和1月3日", shortlist=True)
 
 
 def test_paraphrase_hints_reach_vector_scoring_only_on_the_authorized_path():
