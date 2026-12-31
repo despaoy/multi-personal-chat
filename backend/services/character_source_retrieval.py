@@ -164,6 +164,9 @@ async def retrieve_source_context(request, session, *, database, index, provider
         vector = await asyncio.to_thread(provider.embed_query, request.message)
         vector = vector.tolist() if hasattr(vector, 'tolist') else list(vector)
         scope = CharacterSearchScope(owner, session['character_id'], session['character_revision'], corpus_id, identity)
+        if not await asyncio.to_thread(repo.has_edition, owner, session['character_id'],
+                                       session['character_revision'], corpus_id):
+            raise CharacterNotFoundError('资料版本不存在或已撤销')
         candidates = await index.candidates(
             scope, request.message, vector, limit=SOURCE_CANDIDATE_LIMIT,
             source_titles=[source['title'] for source in edition['sources']],

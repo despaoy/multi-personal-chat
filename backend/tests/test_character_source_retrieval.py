@@ -160,6 +160,48 @@ async def test_edition_supplements_only_a_successful_unranked_search_in_the_boun
 
 
 @pytest.mark.asyncio
+async def test_revocation_during_embedding_stops_index_dispatch(bound_search):
+    search, index, edition = bound_search
+    repo = CharacterSourceRepository(search.keywords["database"])
+
+    class RevokingProvider(Provider):
+        def embed_query(self, message):
+            repo.revoke("owner", edition)
+            return super().embed_query(message)
+
+    async def unexpected_search(*args, **kwargs):
+        pytest.fail("Dispatched a search for a withdrawn edition")
+
+    index.candidates = unexpected_search
+    with pytest.raises(CharacterNotFoundError):
+        await search(GenerationRequest(message="登记簿写了什么？"), provider=RevokingProvider())
+
+
+@pytest.mark.asyncio
+async def test_empty_search_still_fences_revocation_during_relationship_update(bound_search):
+    search, index, edition = bound_search
+    db = search.keywords["database"]
+    session = search.keywords["session"]
+    index.hits = []
+
+    async def complete(request, *_):
+        assert request.retrieval.status == "character_abstention"
+        return "没有查到。", "controlled"
+
+    async def relationship(message, reply, snapshot, request_id):
+        CharacterSourceRepository(db).revoke("owner", edition)
+        return snapshot["state"]
+
+    service = CharacterChatService(
+        db, complete, relationship=relationship,
+        sources=partial(retrieve_source_context, database=db, index=index, provider=Provider()),
+    )
+    with pytest.raises(RevisionConflictError):
+        await service.generate("owner", session["id"], revision=1, request_id="race", message="登记簿写了什么？")
+    assert CharacterChatRepository(db).turns("owner", session["id"]) == []
+
+
+@pytest.mark.asyncio
 async def test_followup_restores_only_exact_expanded_citation_and_requested_neighbor(bound_search):
     search, index, edition = bound_search
     anchor = f"{edition}:scene:2:3"

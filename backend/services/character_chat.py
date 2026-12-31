@@ -1017,14 +1017,19 @@ class CharacterChatService:
             if input_kind == "source" and request.retrieval.reason == "source_version_revoked":
                 raise CreativeInputError("绑定的原作资料已撤销，无法查询")
 
+        # A completed search still depends on its edition even when no passage matched.
+        revalidate = request.public_context_revalidator
+        bound_source = session.get("source_corpus_id") if (
+            revalidate is not None or (self.sources and request.retrieval.status == "ok")
+        ) else None
+
         async def before_model_call():
-            revalidate = request.public_context_revalidator
             if revalidate is not None and await revalidate(request) != request:
                 raise ContextAuthorityChangedError("Source context changed before model dispatch")
             # Index verification can outlive the session or its source authorization.
             await asyncio.to_thread(
                 self.generations.require_active, session, request_id, token,
-                source_corpus_id=session.get("source_corpus_id") if revalidate is not None else None,
+                source_corpus_id=bound_source,
             )
 
         request = replace(request, before_model_call=before_model_call)
@@ -1052,8 +1057,8 @@ class CharacterChatService:
         completion = await self.complete(
             request, session, request_id, **({"event_sink": event_sink} if self.stream_events else {})
         )
-        if request.public_context_revalidator:
-            await request.public_context_revalidator(request)
+        if revalidate is not None:
+            await revalidate(request)
         if isinstance(completion, CharacterChatCompletion):
             reply, model, evidence = completion.reply, completion.model, completion.evidence
         else:
@@ -1096,7 +1101,7 @@ class CharacterChatService:
             generation_token=token,
             input_kind=input_kind,
             enqueue_enrichment=enqueue,
-            source_corpus_id=session.get('source_corpus_id') if self.sources and request.retrieval.status == 'ok' else None,
+            source_corpus_id=bound_source,
         )
 
 
