@@ -110,7 +110,10 @@ class CreativeTask:
         if scope == "部分":
             return "\n已知答案仅限摘录。" + uncertain + delivery + date_note
         if scope in ("不知", "不明"):
-            return "\n只用一句话表示说不准。不要描述自己是否做过、见过或收到过。"
+            return (
+                "\n只对未知的剧情事实简短表示说不准。别推断自己是否做过、见过或听过。"
+                "若还问已保存的相处设置，只答当前相处方式列出的值。"
+            )
         if "获知方式" not in evidence[0]:
             return "\n用一句自然的台词答完所问结果，到此为止。" + date_note
         return date_note
