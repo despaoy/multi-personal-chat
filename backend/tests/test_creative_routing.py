@@ -2,12 +2,14 @@
 
 import json
 from dataclasses import replace
+from unittest.mock import patch
 
 import pytest
 
 from character.library import CharacterSettings
 from db.character_chat_history import fingerprint
 from db.database import SQLiteDB
+from db.errors import RevisionConflictError
 from inference.generation_request import RetrievalResult, build_generation_request, generate_character_response
 from repositories.character_chat import CharacterChatRepository
 from repositories.character_sources import CharacterSourceRepository
@@ -41,6 +43,21 @@ def branch(tmp_path):
         yield repo, session
     finally:
         db.close_connection()
+
+
+def test_recorded_relationship_changes_bound_checkpoint_reads(branch):
+    repo, session = branch
+    sid = session["id"]
+    for i in range(4):
+        repo.commit_turn(session, str(i), "进门", "请坐", "fixture")
+        session = repo.update_relationship("1", sid, repo.current_revision("1", sid), "close", f"第{i}次见面")
+    turns = repo.turns("1", sid)
+    with patch.object(repo.database, "execute_sql", wraps=repo.database.execute_sql) as reads:
+        assert repo.branch_relationship_edits(session, turns) == {"stage", "summary"}
+        assert reads.call_count == 1
+    repo.update_relationship("1", sid, session["revision"], "close", "换个称呼")
+    with pytest.raises(RevisionConflictError):
+        repo.branch_relationship_edits(session, turns)
 
 
 @pytest.mark.asyncio

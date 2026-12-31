@@ -485,9 +485,9 @@ class CharacterChatRepository:
         """Walk only the checkpoints preceding manual edits on this active path."""
         current = session["state"]["relationship"]
         anchor = current.get("source_turn_id")
-        changed = set()
+        changed = set(session["state"].get("branch_relationship_edits", ()))
         for index in range(len(turns) - 1, -1, -1):
-            if not anchor or len(changed) == 2:
+            if not anchor:
                 break
             if turns[index]["id"] != anchor:
                 continue
@@ -506,6 +506,9 @@ class CharacterChatRepository:
                     raise RevisionConflictError()
                 previous = json.loads(rows[0]["state_after_json"])["relationship"]
             changed.update(key for key in ("stage", "summary") if previous.get(key) != current.get(key))
+            # Keep the first revision check. Only missing fields need older checkpoints.
+            if {"stage", "summary"} <= changed:
+                break
             anchor = previous.get("source_turn_id") if previous.get("origin") == "user" else None
         return changed
 
