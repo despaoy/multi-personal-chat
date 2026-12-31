@@ -1201,6 +1201,52 @@ async def test_roleplay_hides_all_copies_of_a_reviewed_sentence(story_session, d
     assert "你冷吗？" not in content
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ambiguous", [False, True])
+async def test_nested_fork_reviews_only_unambiguous_adjacent_delivery(story_session, monkeypatch, ambiguous):
+    repo, parent = story_session
+    dispatch = "林岚在南站私下托青竹转告夜子，渡船改到八点离港。"
+    receipt = "青竹给夜子打电话，完整转告了林岚的那条口信。"
+
+    def append(session, day, line):
+        monkeypatch.setattr("repositories.character_chat.timestamp", lambda: f"2025-01-0{day}T15:59:59Z")
+        current = repo.get("1", session["id"])
+        return repo.commit_turn(current, f"turn-{current['revision']}", line, "嗯。", "fixture")
+
+    def fork(session, turn, premise):
+        return repo.create("1", session["character_id"], "岔路", hypothesis=premise, source_session_id=session["id"],
+                           source_revision=repo.current_revision("1", session["id"]), source_turn_id=turn["id"])
+
+    if ambiguous:
+        append(parent, 1, dispatch.replace("八点", "九点"))
+    child = fork(parent, append(parent, 1, dispatch), "夜子在南桥。")
+    leaf = fork(child, append(child, 2, receipt), "夜子在北桥。")
+    append(leaf, 3, "夜子喝了一杯水。")
+    session, turns = repo.snapshot("1", leaf["id"], include_active_states=False, include_inherited_states=False)
+    request = prepare_request(session, turns, "按聊天记录，谁在哪一天把渡船离港时间告诉你了？", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if stream:
+            return "嗯。"
+        pool = {c["quote"]: c for c in json.loads(messages[-1]["content"])["candidates"]}
+        assert dispatch in pool and "夜子喝了一杯水。" not in pool
+        if ambiguous:
+            assert dispatch.replace("八点", "九点") in pool and receipt not in pool
+            return '["不明"]'
+        source, delivery = pool[dispatch], pool[receipt]
+        assert (source["阶段"], delivery["阶段"]) == ("剧情阶段0", "剧情阶段1")
+        return json.dumps(["含来源", ["转述", "成立", [source["id"], delivery["id"]], "八点", "青竹", "电话"]])
+
+    result = await generate_character_response(request, generate)
+    assert "南站" not in str(result.plan.messages)
+    item, = _answer_evidence(result)
+    if ambiguous:
+        assert item["事实状态"] == "未知"
+    else:
+        assert (item["dialogue_date"], item["获知记录日期"]) == ("2025-01-01", "2025-01-02")
+        assert (item["quote"], item["传话人"], item["获知阶段"]) == ("八点", "青竹", "剧情阶段1")
+
+
 async def _review_exchange(story_session, early, late, question, trimmed, decision, premise="-"):
     repo, session = story_session
     repo.commit_turn(session, "first", early, "嗯。", "fixture", input_kind="story")

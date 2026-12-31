@@ -993,6 +993,45 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
     return hits[:limit]
 
 
+def fork_relay_candidate(hits, path, actor):
+    """Keep one shortlisted relay across an actual fork, without inferring receipt."""
+    relay_terms = {"转告", "转达", "传话", "口信"}
+    match = None
+    for hit in hits:
+        loc, item = hit
+        if not loc.get("semantic_only") or loc["sequence"] or not any(t in item["quote"] for t in relay_terms):
+            continue
+        for prior, source in hits:
+            if (prior.get("semantic_only") or prior["position"] + 1 != loc["position"]
+                    or prior["session_id"] == loc["session_id"] or "托" not in source["quote"]):
+                continue
+            # Match independent cues on both sides of the delegation, excluding the listener.
+            terms = recall_terms(item["quote"], None) - relay_terms - {actor.casefold()}
+            before, _, after = source["quote"].casefold().partition("托")
+            senders = {t for t in terms if t in before}
+            carriers = {t for t in terms - senders if t in after}
+            if senders and carriers:
+                if match:
+                    return None
+                match = hit, senders, carriers
+    if not match:
+        return None
+    hit, senders, carriers = match
+    # Even a duplicate dropped by ranking can make the reference ambiguous.
+    count = 0
+    for turn in path:
+        if turn["position"] >= hit[0]["position"]:
+            break
+        for role, field in (("user", "message"), ("assistant", "reply")):
+            text = turn[field].casefold()
+            if (plot_line(turn, role) and "托" in text
+                    and any(t in text for t in senders) and any(t in text for t in carriers)):
+                count += text.count("托")
+                if count > 1:
+                    return None
+    return hit if count == 1 else None
+
+
 def split_word_match(question, line, indexed, primary, folded):
     """Rescue a unique bigram hit missed by segmentation, never a rejected word hit."""
     terms = recall_terms(question, None)

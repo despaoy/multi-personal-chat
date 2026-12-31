@@ -46,6 +46,7 @@ from services.character_chat_policy import (
 )
 from services.character_chat_recall import (
     STORY_READER_LIMIT,
+    fork_relay_candidate,
     paired_evidence,
     parallel_terms,
     requests_original_words,
@@ -682,7 +683,11 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             anchors = {loc["position"] for loc, _ in direct}
             # Only reconsider already shortlisted lines, never displace a direct match.
             terms = parallel_terms(message)
-            return [hit for hit in hits if hit[0]["position"] in anchors
+            relay = None
+            if complete_path and inherited and revision is not None:
+                path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
+                relay = fork_relay_candidate(hits, path, character)
+            return [hit for hit in hits if hit is relay or hit[0]["position"] in anchors
                     or any(term in hit[1]["quote"].casefold() for term in terms)]
 
         def review_candidates(primary, folded):
