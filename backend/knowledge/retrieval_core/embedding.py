@@ -304,10 +304,30 @@ def complete_embeddings(texts, tokenizer, *, max_tokens, batch_size, dimension, 
 def sentence_transformer_embeddings(model, texts, *, batch_size, dimension, timeout_seconds=300):
     import torch
 
-    def encode(features):
+    def forward(features):
         features = {name: value.to(model.device) for name, value in features.items()}
         features["modality"] = "text"
         return model(features)["sentence_embedding"].detach().float().cpu().numpy()
+
+    def encode(features):
+        mask = features["attention_mask"]
+        size, width = mask.shape
+        if size < 4 or str(model.device) != "cpu" or getattr(model.tokenizer, "padding_side", None) != "right":
+            return forward(features)
+        # Split only when trimming the short rows saves at least a quarter of the batch.
+        short = ~mask[:, width // 2:].bool().any(dim=1)
+        if int(short.sum()) * 2 < size:
+            return forward(features)
+        rows = np.empty((size, dimension), dtype=np.float32)
+        for group in (short, ~short):
+            if not group.any():
+                continue
+            end = int(mask[group].nonzero()[:, 1].max()) + 1
+            output = forward({name: value[group, :end] for name, value in features.items()})
+            if output.shape != (int(group.sum()), dimension):
+                raise ValueError("embedding shape mismatch for complete token windows")
+            rows[group.numpy()] = output
+        return rows
 
     model.eval()
     with torch.inference_mode():

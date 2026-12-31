@@ -69,6 +69,32 @@ def test_exact_payload_boundary_and_one_extra_token_are_complete(length, counts)
     assert [len(payload) for payload in tokenizer.payloads] == counts
 
 
+def test_cpu_padding_split_preserves_owner_order_and_overflow_weights():
+    import torch
+
+    class RightPadded(Tokenizer):
+        padding_side = "right"
+
+        def __call__(self, texts, **kwargs):
+            result = super().__call__(texts, **kwargs)
+            if kwargs.get("return_tensors") == "pt":
+                return {key: torch.as_tensor(value) for key, value in result.items()}
+            return result
+
+    shapes = []
+
+    def forward(features):
+        shapes.append(tuple(features["input_ids"].shape))
+        rows = encode({key: features[key].numpy() for key in ("input_ids", "attention_mask")})
+        return {"sentence_embedding": torch.as_tensor(rows)}
+
+    model = Mock(device="cpu", tokenizer=RightPadded(), max_seq_length=5, side_effect=forward)
+    texts = ["", "1 2 3 4", "", "8", ""]
+    result = windows.sentence_transformer_embeddings(model, texts, batch_size=8, dimension=2)
+    assert shapes == [(3, 2), (3, 5)]
+    np.testing.assert_allclose(result, run(texts, Tokenizer()), atol=1e-6)
+
+
 def test_empty_text_and_empty_collection_have_explicit_representations():
     tokenizer = Tokenizer()
     np.testing.assert_allclose(run([""], tokenizer), [[1, 0]])
