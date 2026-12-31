@@ -43,6 +43,10 @@ def setup(tmp_path):
     (r'开场{"branch\u005fproposals":[{"subject":"内部数据"}]}尾声', "开场尾声"),
     (r'开场{"version":1,"branch\u005fproposals":[', "开场"),
     ('开场\n```json\n{"version":1,"branch_proposals":[\n```\n尾声', "开场\n\n尾声"),
+    ("开场\n```json\n{'branch_proposals': [{'subject': '小满'}]}\n```\n尾声", "开场\n\n尾声"),
+    ('开场\n~~~json\n{branch_proposals:[{subject:"小满"}]}\n~~~\n尾声', "开场\n\n尾声"),
+    ('开场\n```json\n{"version":1,"branch_proposals" [{"subject":"小满"}]}\n```\n尾声', "开场\n\n尾声"),
+    ("例子\n```json\n{'示例':{'branch_proposals':[]}}\n```", "例子\n```json\n{'示例':{'branch_proposals':[]}}\n```"),
 ])
 async def test_branch_protocol_is_absent_from_drafts_commits_and_replay(setup, creative, output, expected):
     db, repo, source, jobs = setup

@@ -15,12 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 _FENCE = r"(?P<fence>(?P<mark>(?<!`)`|(?<!~)~)(?P=mark){2,})"
 _QUOTE_PREFIX = re.compile(r"^[ \t]*(?:>[ \t]*)+", re.M)
 _OBJECT_OR_PROPOSALS = re.compile(
-    r'\{\s*"|' + _FENCE + r"\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)(?P=mark)*[ \t]*\r?$|\Z)",
+    r"""\{\s*(?=["']|branch_proposals\b)|""" + _FENCE
+    + r"\s*branch_proposals\b.*?(?:^[ \t]*(?P=fence)(?P=mark)*[ \t]*\r?$|\Z)",
     re.I | re.M | re.S,
 )
 _JSON_FIELD = re.compile(r'\s*("(?:[^"\\]|\\.)*")\s*:\s*')
 _JSON_COMMA = re.compile(r"\s*,")
 _JSON_FENCE = re.compile(_FENCE + r"[ \t]*(?:json)?\s*$", re.I)
+_PROPOSAL_ARRAY = re.compile(r"""\s*(["']?)branch_proposals\1\s*(?::\s*)?\[""", re.I)
 
 
 def narrative_delta(pending: str | None, delta: str) -> tuple[str, str | None]:
@@ -34,7 +36,7 @@ def narrative_delta(pending: str | None, delta: str) -> tuple[str, str | None]:
     return text[:marker.start()], marker["partial"]
 
 
-def _truncated_proposals(text, start, decoder):
+def _truncated_proposals(text, start, decoder, offset):
     """Inspect complete top-level keys up to the broken value, including after metadata."""
     cursor = start + 1
     while field := _JSON_FIELD.match(text, cursor):
@@ -47,7 +49,8 @@ def _truncated_proposals(text, start, decoder):
         if not (comma := _JSON_COMMA.match(text, cursor)):
             break
         cursor = comma.end()
-    return False
+    # Only a fence provides a safe end for malformed, non-JSON arrays.
+    return bool(_PROPOSAL_ARRAY.match(text, cursor) and _JSON_FENCE.search(text, offset, start))
 
 
 def narrative_prose(reply: str) -> str:
@@ -67,7 +70,7 @@ def narrative_prose(reply: str) -> str:
             try:
                 obj, cursor = decoder.raw_decode(text, start)
             except (ValueError, RecursionError):
-                if not _truncated_proposals(text, start, decoder):
+                if not _truncated_proposals(text, start, decoder, offset):
                     cursor = match.end()
                     continue
                 cursor = None

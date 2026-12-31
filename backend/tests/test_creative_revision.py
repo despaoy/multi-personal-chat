@@ -127,10 +127,11 @@ def test_same_text_different_input_kind_is_not_an_alternative(story):
         revise_reply(repo, "u", sid, next_turn["id"], revision=3, request_id="back", restore_turn_id=first["id"])
 
 
-def test_edit_fences_old_jobs_and_rejects_private_protocol(story):
+@pytest.mark.parametrize("block", ["```branch_proposals\n[]\n```", "```json\n{'branch_proposals': []}\n```"])
+def test_edit_fences_old_jobs_and_rejects_private_protocol(story, block):
     repo, session = story
     sid = session["id"]
-    raw = "月亮\n```branch_proposals\n[]\n```\n尾声"
+    raw = f"月亮\n{block}\n尾声"
     old = repo.commit_turn(session, "first", "抬头", raw, "model", enqueue_enrichment=True)
     with pytest.raises(ValueError, match="内部提议"):
         revise_reply(repo, "u", sid, old["id"], revision=2, request_id="edit", reply=raw)
