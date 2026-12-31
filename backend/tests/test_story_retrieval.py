@@ -2390,7 +2390,7 @@ def test_withheld_excerpt_checks_actor_and_later_recipient():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event", ["delivery", "exclusion", "witness"])
+@pytest.mark.parametrize("event", ["delivery", "repeated", "joint", "exclusion", "witness"])
 @pytest.mark.parametrize("separator", ["", "\u200b", "\ufeff"])
 async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event, separator):
     from services.character_chat_selection import StorySelectionError
@@ -2399,7 +2399,7 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
     sid = session["id"]
     config = session["state"]["creative"]
     witness = event == "witness"
-    delivery = event == "delivery"
+    delivery = event in ("delivery", "repeated", "joint")
     title = "小夜子" if witness else "夜子晴"
     card = dict(id="other", kind="character", title=title, content="旧卡正文", enabled=True, locked=False)
     if delivery:
@@ -2408,6 +2408,9 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
     recipient = f"夜子{separator}晴"
     if witness:
         line = f"小夜{separator}子亲眼看到对手是林澈，没通知夜子。"
+    elif event in ("repeated", "joint"):
+        recipients = recipient + ("和夜子" if event == "joint" else "")
+        line = f"青竹打电话通知{recipients}新对手是林澈。"
     elif delivery:
         line = f"青竹打电话通知{recipient}新对手。"
     else:
@@ -2428,11 +2431,13 @@ async def test_evidence_uses_card_at_the_time_of_the_notice(story_session, event
         body = json.loads(messages[-1]["content"])
         assert "同名卡" not in body
         assert body["candidates"][-1]["quote"] == line
+        if event in ("repeated", "joint"):
+            return '["仅结果",["转述","成立",[2,2],"林澈","青竹","电话"]]'
         if delivery:
             return '["含来源",["转述","成立",[1,2],"林澈","青竹","电话"]]'
         return '["沿革",[1,"林澈"]]'
 
-    if delivery or witness:
+    if event in ("delivery", "repeated", "witness"):
         with pytest.raises(StorySelectionError) as error:
             await generate_character_response(request, generate)
         assert "withheld" in str(error.value.__cause__)

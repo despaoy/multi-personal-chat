@@ -346,7 +346,21 @@ def _addressed_delivery(notice, relay, character, longer):
     channel = re.escape(relay.get("传递方式", ""))
     route = rf"{sender}(?:打了?|通过|用|发了?)?{channel}" if channel else sender
     direct = re.match(rf"(?:随后|接着|然后)?{route}(?:已|已经)?{_ADDRESS}", notice.strip())
-    return bool(direct and _addresses_actor(direct, character, longer))
+    if not direct or not longer:
+        return bool(direct and _addresses_actor(direct, character, longer))
+    recipient = name_key(direct.string[direct.end():])
+    if not recipient.startswith(tuple(longer)):
+        return _addresses_actor(direct, character, longer)
+    # A dispatch can name another card before the actor in a joint address.
+    # Do not accept the actor's name inside that card as proof of receipt.
+    while other := max((name for name in longer if recipient.startswith(name)), key=len, default=None):
+        rest = recipient[len(other):].lstrip()
+        if not rest or rest[0] not in "、和与及":
+            raise ValueError("Evidence explicitly withheld from character")
+        recipient = rest[1:].lstrip()
+    if not recipient.startswith(name_key(character) + ("说" if direct["speech"] else "")):
+        raise ValueError("Evidence explicitly withheld from character")
+    return True
 
 
 def _direct_delivery(text, relay, character, longer, *, context):
@@ -774,6 +788,12 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             inconclusive[i, offset] = span
             gaps.add(position)
             continue
+        if relay and i == delivery and names.get(i):
+            # A self-contained relay can repeat the private value verbatim.
+            # Check its recipient even when the writer only receives the result.
+            text = candidate["quote"]
+            prefix = re.split(r"[，,。；;！？!?\n]", text[:offset])[-1]
+            _addressed_delivery(text[offset - len(prefix):], relay, character, names[i])
         if i >= delivery or not _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
             context=_disclosure_context(candidates, original, delivery, character, *relay.values()),
