@@ -249,6 +249,11 @@ def _verified_knowledge(summaries, turns, revision):
                     yield marker, turn, quote, segment
 
 
+def _clue_context(marker, turn, name):
+    field = "message" if marker["role"] == "user" else "reply"
+    return disclosure_context(turn[field], marker["start"], marker["end"], name)
+
+
 def _visible_knowledge(summaries, turns, revision, session, start_states, title_cache=None):
     """Drop contradictory actor clues only when the identity at writing is unambiguous."""
     name = (session or {}).get("character", {}).get("settings", {}).get("name")
@@ -265,8 +270,7 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
         if not name or marker.get("character_id") != session["character_id"]:
             yield item
             continue
-        field = "message" if marker["role"] == "user" else "reply"
-        context = disclosure_context(turn[field], marker["start"], marker["end"], name)
+        context = _clue_context(marker, turn, name)
         # Resolve the actual recipient even if the writer mislabeled the notice as firsthand.
         if not recipient_headers(quote) and not contradicts_knowledge(context, name, marker["method"]):
             yield item
@@ -328,7 +332,7 @@ def author_story_state(session, local, *, start_states=None):
     for segment in state["summaries"]:
         segment.pop("knowledge_clues", None)
     # A later namesake prevents new attribution by name, not lookup by the original card identity.
-    cards = {actor: card["id"] for card, actor in _tracked_cards(state)}
+    cards = {actor: card for card, actor in _tracked_cards(state)}
     revision = session["character_revision"]
     history = [turn for turn in session["baseline"]["history"] if turn.get("character_revision") == revision]
     history.extend(turn for turn in local if turn["session_id"] == session["id"])
@@ -353,7 +357,12 @@ def author_story_state(session, local, *, start_states=None):
         clue = _position_excerpt(dict(turn_id=turn["id"], role=marker["role"], method=marker["method"], quote=quote), turns)
         actor = marker.get("cast_id")
         if isinstance(actor, str) and actor in cards:
-            clue["setting_id"] = cards[actor]
+            card = cards[actor]
+            # The stable card ID proves the name, not the rest of the historical recipient list.
+            name = card["title"]
+            if contradicts_knowledge(_clue_context(marker, turn, name), name, method=None):
+                continue
+            clue["setting_id"] = card["id"]
             cast_clues.append(clue)
         elif marker.get("character_id") != session["character_id"]:
             continue

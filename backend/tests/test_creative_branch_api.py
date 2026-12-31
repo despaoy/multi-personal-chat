@@ -238,11 +238,13 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
     sid = session["id"]
     assert client.post(root, json=body).json()["id"] == sid
     quote = "引路人看到红灯亮了。"
-    first = repo.commit_turn(session, "one", quote, "旅人仍在山下。", "test")
+    denial = "引路人不知道旅人仍在山下。"
+    first = repo.commit_turn(session, "one", quote, denial, "test")
     session = repo.get("1", sid)
     marker = dict(cast_id=session["state"]["cast_ids"]["guide"], turn_id=first["id"],
                   method="目睹", role="user", start=0, end=len(quote))
-    segment = dict(summary="山顶亮了灯。", evidence=[], source_session_id=sid, knowledge=[marker],
+    mistaken = dict(marker, role="assistant", end=len(denial))
+    segment = dict(summary="山顶亮了灯。", evidence=[], source_session_id=sid, knowledge=[marker, mistaken],
                    sources=[dict(turn_id=first["id"], fingerprint=fingerprint(first))])
     last = repo.commit_turn(session, "two", "山风吹过。", "嗯。", "test",
                             state={**session["state"], "summaries": [segment]})
@@ -252,6 +254,7 @@ def test_cast_knowledge_is_bound_to_the_author_card_and_verified_turn(creative_a
         view = client.get(url, params=params).json()["session"]["state"]
         assert view["cast_knowledge"] == view["summaries"][0]["knowledge_clues"] == expected
     current, turns = repo.snapshot("1", sid)
+    assert current["state"]["summaries"] == [segment]
     assert "cast_knowledge" not in current["state"]
     assert client.post(root, json=body).json()["state"]["cast_knowledge"] == expected
     assert not knowledge_hints([segment], [(first, True, False, 0)], character["id"], current["character_revision"])
