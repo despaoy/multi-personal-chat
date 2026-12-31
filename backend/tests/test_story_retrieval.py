@@ -2332,7 +2332,16 @@ def test_fork_preserves_only_verified_recipient_offsets_for_each_speaker(story_s
             assert not names
 
 
-def test_quoted_message_without_colon_keeps_its_recipient_across_forks(story_session):
+@pytest.mark.parametrize("line", [
+    "青竹告诉白鹭“今晚见，密令是海燕”。",
+    "青竹告诉白鹭“密令是海燕。”随后离去。",
+    "青竹告诉白鹭“密令是海燕。”青竹告诉夜子“今天吃鱼。”",
+    "青竹告诉夜子“今天吃鱼。”青竹告诉白鹭“密令是海燕。”",
+    "青竹告诉白鹭“密令是海燕。”夜子看见墙上写着吃鱼。",
+    "青竹告诉白鹭：“密令是海燕。”随后夜子看见墙上写着吃鱼。",
+    "夜子没听见青竹告诉白鹭：“密令是海燕。”",
+])
+def test_quoted_message_keeps_its_recipient_across_forks(story_session, line):
     from services.character_chat import _historical_identity
     from services.character_chat_selection import _selected
 
@@ -2340,7 +2349,6 @@ def test_quoted_message_without_colon_keeps_its_recipient_across_forks(story_ses
     config = session["state"]["creative"]
     card = dict(id="other", kind="character", title="白鹭", content="旁人", enabled=True, locked=False)
     session = repo.update_creative("1", session["id"], session["revision"], {**config, "settings": [card]})
-    line = "青竹告诉白鹭“今晚见，密令是海燕”。"
     turn = repo.commit_turn(session, "first", line, "嗯。", "test")
     session, turns = repo.snapshot("1", session["id"], include_active_states=False)
     child = repo.create("1", session["character_id"], "子分支", source_session_id=session["id"],
@@ -2350,6 +2358,9 @@ def test_quoted_message_without_colon_keeps_its_recipient_across_forks(story_ses
         names = {}
         _historical_identity(branch, history, states, [source], other_names=names)
         assert names == {source: {"白鹭"}}
+        if "吃鱼" in line:
+            assert _selected(["仅结果", ["目睹", "成立", 1, "吃鱼"]], [dict(role="user", quote=line)],
+                             "夜子", sources=[source], other_names=names)
         for decision in (["仅结果", ["目睹", "成立", 1, "海燕"]], ["沿革", [1, "海燕"]]):
             with pytest.raises(ValueError, match="withheld"):
                 _selected([*decision, ["待核实", "谁值班"]], [dict(role="user", quote=line)], "夜子",
@@ -2360,6 +2371,10 @@ def test_quoted_message_without_colon_keeps_its_recipient_across_forks(story_ses
     "青竹通知白鹭和夜子“密令是海燕”。", "青竹告诉白鹭村全体居民“密令是海燕”。",
     "青竹告诉白鹭“密令是海燕。", "夜子亲耳听到青竹告诉白鹭“密令是海燕”。",
     "青竹告诉白鹭“密令是海燕”，夜子也听见了。",
+    "青竹告诉白鹭“密令是海燕。”夜子也听见了。",
+    "青竹告诉白鹭：“密令是海燕。”夜子也听见了。",
+    "夜子没听见青竹告诉白鹭“密令是海燕”，夜子后来收到同一通知。",
+    "夜子亲耳听见青竹告诉白鹭“密令是海燕。”随后离去。",
 ])
 def test_quoted_notice_does_not_imply_exclusive_delivery(line):
     from character.story import inherited_recipients, recipient_spans

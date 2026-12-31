@@ -110,10 +110,22 @@ def notice_headers(text):
     return headers
 
 
+def _notice_context(text):
+    """Keep a boundary between quoted speech and adjacent narration at the original offsets."""
+    outside, quotes = masked_quotes(text)
+    if not quotes:
+        return outside
+    chars = list(outside)
+    for _, end, _ in quotes:
+        if text[end:].lstrip()[:1].isalnum():
+            chars[end - 1] = "；"
+    return "".join(chars)
+
+
 def recipient_headers(text):
     """Match cast names outside quoted messages without shifting their offsets."""
     try:
-        outside, _ = masked_quotes(text)
+        outside = _notice_context(text)
     except ValueError:
         return notice_headers(text)
     return notice_headers(outside)
@@ -290,7 +302,7 @@ def contains_knowledge_denial(text, actor, titles=()):
 def other_recipient(text, actor, names, start=None, end=None):
     """Check the original address, independent of how the reader abbreviated the channel."""
     try:
-        outside, _ = masked_quotes(text)
+        outside = _notice_context(text)
     except ValueError:
         return False
     headers = notice_headers(outside)
@@ -328,19 +340,28 @@ def _private_notice(text, left, stop, match, actor, names, start, end):
         body = right + 1
         next_actor = re.search(rf"[，,；;]\s*{re.escape(actor)}", outside[body:stop])
         right = body + next_actor.start() if next_actor else stop
+        # A colon separates the address from its quotation. Stop at the
+        # same closing boundary as a quotation attached directly to the name.
+        closing = outside.find("；", body, right)
+        if closing >= 0 and text[closing] != "；":
+            right = closing
     # Scope witnesses to this dispatch. An actor named in a subsequent
     # observation does not retroactively become a recipient.
     subject = re.escape(actor)
     # A departure closes the previous observation even midway through a sentence.
     departure = rf"(?:^|[，,；;])\s*{subject}(?:走|离开|离场)(?:之)?后[，,]"
     context = re.split(departure, name_key(outside[left:match.end()]))[-1]
+    # A denied observation is not a witness. Keep any independent witness or
+    # subsequent receipt in scope rather than rejecting the whole sentence.
+    context = re.sub(rf"(?:^|[，,；;]){subject}(?:却|并|还)?(?:没(?:有)?|未|无法)听(?:见|到|清)", "", context)
     if recipient == actor or actor in context.replace(recipient, "") or re.search("[我你]", context):
         return False
     # A trailing acknowledgement can describe hearing the dispatch itself.
     receipt = match.end() if quoted else right
     tail = name_key(receipt_clause(outside[receipt + 1:stop]))
     heard = rf"(?:{subject}|我|你)(?:也|在旁|后来|亲耳)*(?:听见|听到|收到|读到)了?"
-    if outside.startswith(("，", ","), receipt) and re.fullmatch(
+    adjacent = outside.startswith(("，", ","), receipt) or outside[receipt:receipt + 1] != text[receipt:receipt + 1]
+    if adjacent and re.fullmatch(
         heard + r"(?:(?:这通|这条|同一|那通|那条)?(?:电话|通知|消息|短信))?", tail
     ):
         return False
