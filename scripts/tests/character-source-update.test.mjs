@@ -1362,8 +1362,8 @@ test('creative downloads only include saved prose and reject stale revisions', a
     { input_kind: 'discussion', message: '讨论', reply: '未发生' },
     { input_kind: 'source', message: '查询', reply: '原作' },
   ];
-  let revision = 2;
-  const load = loader({ getCharacterChat: async () => ({ session: { ...session, revision }, turns }) });
+  let snapshot = { session, turns };
+  const load = loader({ getCharacterChat: async () => snapshot });
   const { CreativeExport } = load('src/components/chat/CreativeExport.tsx');
   const files = [];
   const previous = globalThis.document;
@@ -1379,10 +1379,24 @@ test('creative downloads only include saved prose and reject stale revisions', a
     assert.deepEqual(JSON.parse(await files[1].text()), {
       title: '归途', paragraphs: ['旧对话', '旧回复', '出发', '开船', '靠岸'],
     });
-    revision++;
+    const updated = { ...session, revision: session.revision + 1 };
+    snapshot = { session: updated, turns: turns.slice(0, 1) };
     await click(renderer, '下载 TXT');
     assert.equal(files.length, 2);
     assert.match(text(renderer.root), /会话已变化/);
+
+    // The page can receive a retraction while an earlier download response is in flight.
+    let finish;
+    snapshot = new Promise(resolve => { finish = resolve; });
+    await act(async () => { void button(renderer, '下载 JSON').props.onClick(); });
+    await act(async () => renderer.update(React.createElement(CreativeExport, { session: updated })));
+    await act(async () => finish({ session, turns }));
+    assert.equal(files.length, 2);
+    assert.match(text(renderer.root), /会话已变化/);
+    assert.equal(renderer.root.findByType('input').props.checked, true);
+    snapshot = { session: updated, turns: turns.slice(0, 1) };
+    await click(renderer, '下载 JSON');
+    assert.deepEqual(JSON.parse(await files[2].text()).paragraphs, ['旧对话', '旧回复', '出发', '开船']);
   } finally {
     globalThis.document = previous;
     if (renderer) await unmount(renderer);

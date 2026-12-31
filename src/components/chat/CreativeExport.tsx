@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { api, ApiRequestError } from '@/lib/api';
 import type { CharacterChatSession, CharacterChatTurn } from '@/lib/api-contracts';
@@ -21,7 +21,9 @@ export function CreativeExport({ session, disabled }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const visible = useRef(session);
+  useLayoutEffect(() => { visible.current = session; }, [session]);
+  useLayoutEffect(() => () => request.current?.abort(), []);
 
   async function download(format: 'txt' | 'json') {
     if (request.current) return;
@@ -32,8 +34,10 @@ export function CreativeExport({ session, disabled }: {
     try {
       const latest = await api.getCharacterChat(session.id, controller.signal);
       if (controller.signal.aborted) return;
-      if (!latest.session.state.creative || latest.session.id !== session.id ||
-          latest.session.revision !== session.revision) {
+      // A late response may still match the click even after a retraction reached the page.
+      if (!latest.session.state.creative || [latest.session, visible.current].some(
+        current => current.id !== session.id || current.revision !== session.revision
+      )) {
         setError('会话已变化，请刷新会话并核对后再导出。');
         return;
       }
