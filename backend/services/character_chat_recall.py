@@ -323,7 +323,7 @@ STORY_READER_LIMIT = 16
 MIXED_FACT_BUDGET = STORY_READER_LIMIT // 2
 
 
-def _context_order(rows, question):
+def _context_order(rows, question, direct_chars=None):
     """Break lexical ties using rare cues from the question and the strongest local match."""
     anchor = max(rows, key=lambda row: row[2:])
     scope = anchor[0]["session_id"], anchor[1].get("阶段")
@@ -349,7 +349,9 @@ def _context_order(rows, question):
         session, stage, pos = loc["session_id"], item.get("阶段"), loc["position"]
         before = by_turn.get((session, stage, pos - 1), frozenset())
         after = by_turn.get((session, stage, pos + 1), frozenset())
-        return fsum(weights[c] for c in matches[i] | (before & after))
+        # Keep literal topic coverage even when the strongest excerpt points to a later change.
+        literal = len(matches[i] & direct_chars) if direct_chars else 0
+        return literal + fsum(weights[c] for c in matches[i] | (before & after))
 
     return [rows[i] for i in sorted(range(len(rows)), key=score, reverse=True)]
 
@@ -723,7 +725,12 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
         rows = _context_order(rows, question)
     elif semantic and len(rows) > limit:
         chars = set("".join(terms))
-        rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
+        # Without vector reranking, use context to distinguish a relay from repeated names.
+        # Mixed questions share a smaller fact budget with a separate location ranking.
+        if perspective and not mixed_scene:
+            rows = _context_order(rows, question, chars)
+        else:
+            rows.sort(key=lambda row: -len(chars.intersection(row[1]["quote"].casefold())))
 
     # Reciprocal ranks avoid comparing unlike scores. Recent mentions win remaining ties.
     scores = [0.0] * len(rows)

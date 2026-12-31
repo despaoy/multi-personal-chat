@@ -2886,6 +2886,19 @@ def test_marking_both_disclosures_keeps_original_and_correction(question, first)
     assert {lines[1], lines[7]} <= {item["quote"] for _, item in hits}
 
 
+def test_repeated_character_name_cannot_crowd_out_the_messenger():
+    from services.character_chat_recall import story_candidates
+
+    notice = "馆长托阿棠告诉夜子，残卷缺页先用竹纸补。"
+    delivery = "阿棠趁午休把馆长选纸的意见当面转给了夜子。"
+    lines = [notice, delivery, *(f"夜子和来访者聊起第{i}次旅行。" for i in range(24))]
+    path = [(dict(session_id="s", position=i, message=line, reply="嗯。"), True, False, i)
+            for i, line in enumerate(lines)]
+    hits = story_candidates("夜子，残卷缺页要拿什么纸补来着，谁跟你说的？", path, len(path), 0, {},
+                            limit=16, semantic=True, perspective=True, actor="夜子")
+    assert {notice, delivery} <= {item["quote"] for _, item in hits}
+
+
 def test_numbered_lines_cannot_hide_a_linked_correction_from_the_reader():
     from services.character_chat_recall import story_candidates
 
