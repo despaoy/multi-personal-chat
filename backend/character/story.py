@@ -126,7 +126,13 @@ def individual_recipient(header, titles):
     tail = header[len(title):].strip()
     # The card already fixes the name boundary. Guessing new words here can
     # merge a verb and adjective (“带新” in “带新的道具”) into a modifier.
-    word, tag = next(cut(tail, HMM=False))
+    words = cut(tail, HMM=False)
+    word, tag = next(words)
+    if tag == "t":  # “通知白鹭明早带木桌” still addresses only 白鹭.
+        tail = tail[len(word):]
+        word, tag = next(words, ("", ""))
+        if tag != "v":
+            return ""
     # “带木桌” requests an action. “带领的队伍” identifies a group.
     modifier = tail[len(word):].startswith("的")
     if (tag == "v" and not modifier) or (tag == "a" and modifier):

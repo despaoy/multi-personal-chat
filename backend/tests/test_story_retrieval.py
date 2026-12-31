@@ -1927,7 +1927,7 @@ def test_fork_preserves_only_verified_recipient_offsets_for_each_speaker(story_s
         return repo.update_creative("1", sid, repo.current_revision("1", sid),
                                     {**config, "settings": [card] if active else []})
 
-    line = "青竹打电话通知白鹭带木桌。"
+    line = "青竹打电话通知白鹭明早带木桌。"
     group = "青竹打电话通知白鹭村全体居民。"
     turn = repo.commit_turn(configure(input_card), "first", group + line, line, "test")
     if input_card != reply_card:
@@ -2801,7 +2801,8 @@ def test_other_recipient_uses_the_source_card_and_exact_sentence(story_session, 
     card = dict(id="other", kind="character", title="白鹭", content="旧卡正文", enabled=enabled, locked=False)
     session = repo.update_creative("1", sid, repo.current_revision("1", sid), {**config, "settings": [card]})
     lines = ["青竹打电话通知白鹭带新的木桌。", "青竹打电话通知白鹭村全体居民带木桌。",
-             "青竹打电话通知白鹭和夜子带木桌。", "青竹打电话通知白鹭带领的全体队员带木桌。"]
+             "青竹打电话通知白鹭和夜子带木桌。", "青竹打电话通知白鹭带领的全体队员带木桌。",
+             "青竹打电话通知白鹭明早和夜子带木桌。", "青竹打电话通知白鹭明早带领的全体队员带木桌。"]
     repo.commit_turn(session, "notice", "".join(lines), "嗯。", "test")
     repo.update_creative("1", sid, repo.current_revision("1", sid), config)
     session, turns = repo.snapshot("1", sid, include_active_states=False)
