@@ -91,8 +91,10 @@ def test_creative_tree_is_scoped_and_keeps_orphaned_branches(creative_api):
     root = repo.create("1", cid, "同名", creative=CONFIG)
     child = fork(root)
     grandchild = fork(child)
-    for i in range(101):
-        repo.create("1", cid, f"普通会话{i}")
+    # Guarantee a newer page even when the clock ties and UUIDs break the tie.
+    with patch("repositories.character_chat.timestamp", return_value="2099-01-01T00:00:00+00:00"):
+        for i in range(101):
+            repo.create("1", cid, f"普通会话{i}")
     assert root["id"] not in {row["id"] for row in repo.list("1", cid, limit=100)}
 
     def tree():
