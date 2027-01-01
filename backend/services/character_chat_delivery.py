@@ -20,7 +20,7 @@ from character.story import (
 )
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_recall import REPORT_ENDINGS
-from services.character_chat_reception import message_boundary, validated_context
+from services.character_chat_reception import message_boundary, quoted_notice_view, validated_context
 
 
 def _check_quoted_relay(text, span, relay):
@@ -197,19 +197,28 @@ def _failed_dispatch(dispatch, relay, character, addressed):
 
 def _direct_delivery(text, relay, character, longer, *, context=None, offset=None, link=None):
     """Validate the dispatch itself, even when it also supplies the answer."""
-    clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
+    view, speech = quoted_notice_view(text, character) if link else (text, None)
+    clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", view) if all(v in m[0] for v in relay.values())]
     if len(clauses) > 1 and offset is not None:
         clauses = [m for m in clauses if m.start() <= offset < m.end()]
     dispatch = clauses[0] if len(clauses) == 1 else None
     notice = dispatch[0] if dispatch else ""
     if context is not None:
-        check_disclosure(context, notice or text, character, dispatch.start() if dispatch else 0, longer=longer)
+        start = dispatch.start() if dispatch else 0
+        check_disclosure(context, text[start:dispatch.end()] if dispatch else text, character, start, longer=longer)
     addressed = addressed_delivery(notice, relay, character, longer)
     if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
     if link is None:
         return False
     # Only a message bound to this addressee can overturn a prior denial.
+    if speech and dispatch:
+        if dispatch.start() >= speech[0]:
+            raise ValueError("Evidence explicitly withheld from character")
+        # Exclude both the heading and any following narrator text as proof.
+        notice = notice[:speech[1] - dispatch.start()]
+        if unique_excerpt_offset(text[speech[0]:speech[1]], link.excerpt) < 0:
+            raise ValueError("Evidence explicitly withheld from character")
     if (not addressed or unique_excerpt_offset(notice, link.excerpt) < 0
             or not _verified_route(notice, relay["传话人"], relay.get("传递方式"))
             or not addressed_delivery(notice, relay, character, longer, proof=True, link=link)):

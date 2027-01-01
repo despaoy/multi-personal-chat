@@ -4184,6 +4184,31 @@ def test_message_cannot_release_a_neighboring_secret_in_the_same_excerpt():
         select("1,200.50元，密码换成5408")
 
 
+@pytest.mark.parametrize("separator", ["", "：", "，", ", "])
+def test_disclosure_and_receipt_use_the_same_direct_speech_bounds(separator):
+    from services.character_chat_selection import _selected
+
+    def select(words, reply="我听到了。", recipient="小安"):
+        lines = ["医生私下把复诊改到周五，没告诉小安。", f"青竹打电话告诉{recipient}{separator}{words}"]
+        pool = [dict(role="user", quote=line) for line in lines]
+        pool.append({"role": "assistant", "quote": reply, "同轮输入": [2], "_complete_turn": True})
+        decision = ["仅结果", ["转述", "成立", [1, 2, "复诊时间"], "周五", "青竹", "电话"]]
+        return _selected(decision, pool, "小安")
+
+    call = "“新的复诊时间。”"
+    assert select(call)[0]["quote"] == "周五"
+    with pytest.raises(ValueError, match="withheld"):
+        select(call, "我没听清‘复诊时间’。")
+    with pytest.raises(ValueError, match="withheld"):
+        select(call, recipient="小安宁")
+    with pytest.raises(ValueError, match="withheld"):
+        select("“你好”随后医生另行决定复诊时间。")
+    with pytest.raises(ValueError, match="quotation"):
+        select("“新的复诊时间。")
+    with pytest.raises(ValueError, match="withheld"):
+        select("“新的复诊时间”，但电话没接通。")
+
+
 def test_later_contact_needs_a_verbatim_message_link_to_release_a_private_fact():
     from services.character_chat_selection import _selected
 

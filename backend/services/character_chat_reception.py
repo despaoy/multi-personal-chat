@@ -110,25 +110,44 @@ def message_boundary(tail):
             and not tail[len(verb + noun):].startswith("的"))
 
 
+def _addressed_heading(heading, character):
+    return direct_speaker(heading, character) or any(
+        name_key(m[1]) == name_key(character) and m.end() == len(heading)
+        for m in recipient_headers(heading)
+    )
+
+
+def quoted_notice_view(text, character):
+    """Locate direct speech and normalize its separator without shifting source offsets."""
+    _, quotes = masked_quotes(text)
+    if quotes:
+        start, end, _ = quotes[0]
+        prefix = text[:start].rstrip()
+        separated = prefix.endswith(("，", ",", "：", ":"))
+        heading = prefix[:-1].rstrip() if separated else prefix
+        if heading and _addressed_heading(heading, character):
+            if separated:
+                text = prefix[:-1] + "：" + text[len(prefix):]
+            return text, (start + 1, end - 1)
+    return text, None
+
+
 def _notice_body(text, character, *, delivery):
     """Return the addressed content, excluding written channels and later observations."""
     from jieba.posseg import cut
 
     written = ("短信", "邮件", "微信", "纸条", "书面")
-    heading, body = report_heading(text)
-    if heading and (direct_speaker(heading, character) or any(
-        name_key(m[1]) == name_key(character) and m.end() == len(heading)
-        for m in recipient_headers(heading)
-    )):
+    try:
+        view, speech = quoted_notice_view(text, character)
+    except ValueError:
+        return None
+    if speech:
+        return None if any(channel in text[:speech[0]] for channel in written) else speech
+    heading, body = report_heading(view)
+    if heading and _addressed_heading(heading, character):
         if any(channel in heading for channel in written):
             return None
-        try:
-            _, quotes = masked_quotes(body)
-        except ValueError:
-            return None
         start = len(text) - len(body)
-        if quotes and quotes[0][0] == 0:
-            return start + 1, start + quotes[0][1] - 1
         return start, start + len(receipt_clause(body))
     headers = recipient_headers(text)
     if len(headers) != 1:
