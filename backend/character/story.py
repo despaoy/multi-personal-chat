@@ -411,15 +411,16 @@ def receipt_clause(text):
 
 def missed_receipt(clause, character, channel):
     clause = name_key(clause)
+    contrast = r"(?:但是|但|却|并)?"
     # Only a failed connection unambiguously refers back to a phone call
     # without naming the listener. A bare "没收到" could concern another item.
-    if "电话" in channel and re.fullmatch(r"(?:但|但是|却|并)?(?:没(?:有)?|未|无法)接通", clause):
+    if "电话" in channel and re.fullmatch(rf"{contrast}(?:没(?:有)?|未|无法)接通", clause):
         return True
     if "电话" in clause and "电话" not in channel:
         return False
     subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
     return bool(re.fullmatch(
-        rf"{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
+        rf"{contrast}{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
         clause,
     ))
 

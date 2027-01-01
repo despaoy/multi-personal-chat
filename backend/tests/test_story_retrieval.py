@@ -3439,6 +3439,8 @@ def test_explicit_ignorance_does_not_cross_independent_clauses(line):
 
 @pytest.mark.parametrize("tail,received", [
     ("了吗？", False), ("了吗", False), ("?", False), ("，夜子没接。", False), ("，夜子没接到。", False),
+    ("，但夜子没有听清。", False), ("，但是夜子没接电话。", False), ("，但电话没接通。", False),
+    ("，但白鹭没听清。", True), ("，但是夜子没回复。", True),
     ("，夜子没接着问。", True), ("，又问她几点到？", True), ("：“这样可以吗？”", True),
 ])
 def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, received):
