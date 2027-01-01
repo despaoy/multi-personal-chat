@@ -38,6 +38,7 @@ from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
     REPORT_ENDINGS,
     STORY_READER_LIMIT,
+    allows_story_continuation,
     linked_notice,
     report_clauses,
     report_heading,
@@ -1467,16 +1468,6 @@ def _visibility_decision(result, count):
     return decision, ids
 
 
-def _quoted_narration(question):
-    """Only a question embedded in prose can return to unfiltered narration."""
-    outside, quotes = masked_quotes(question)
-    if not quotes or story_question_text(outside, perspective=True) is not None:
-        return False
-    start, end, _ = quotes[-1]
-    heading = outside[:start].rstrip(" ：:")
-    return bool(re.search(r"[^\W我请][问说]$", heading) and re.search(r"\w", outside[end:]))
-
-
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
                           scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None):
     body = {} if character else {"question": question}
@@ -1498,7 +1489,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 numbered = True
     references_only = references and not (candidates or openings or numbered)
     visibility = character and not receipts and size > 1
-    narration = character and not receipts and not scene and _quoted_narration(question)
+    narration = character and not receipts and not scene and allows_story_continuation(question, character)
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if not visibility:

@@ -349,12 +349,13 @@ def _spoken_question(outside, *, mixed_scene=False, after_location=False):
         return False
     if clause.endswith("来着"):
         return bool(re.search(r"[几哪啥]|多少|多久", clause))
-    # Bare 几 can also mean “a few”. After a location question accept a
-    # possession or a completed action addressed to the listener, not a request.
-    if after_location and clause.count("几") == 1:
+    # Bare 几 can mean “a few”. Require a preceding location question
+    # or an explicit total addressed to the listener.
+    if clause.count("几") == 1:
         prefix, _, quantity = clause.removesuffix("呢").partition("几")
-        if (quantity and not re.search(r"^我|问|说", prefix)
-                and (prefix.endswith("有") or re.fullmatch(r"[你您].*[了剩]", prefix))):
+        total = re.match(r"[你您].*(?:一共|共有)", prefix)
+        possession = after_location and (prefix.endswith("有") or re.fullmatch(r"[你您].*[了剩]", prefix))
+        if quantity and (total or possession) and not re.search(r"^我|问|说", prefix):
             from jieba.posseg import cut
 
             # Jieba can merge a measure and noun (几本书) into a single noun.
@@ -390,15 +391,50 @@ def review_question(message, character):
 
 def story_question_text(question, *, perspective, mixed_scene=False):
     try:
-        outside, _ = masked_quotes(question)
+        outside, quotes = masked_quotes(question)
     except ValueError:
         return None
     # A mixed question was already identified clause by clause, even without punctuation.
-    if not mixed_scene and not re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question) and not (
-        perspective and _spoken_question(outside)
+    if mixed_scene or re.search(r"[?？]|什么|谁|怎么|是否|哪[个天里儿]", question):
+        return outside
+    if perspective:
+        if _spoken_question(outside):
+            return outside
+        # Check quoted requests with the same grammar, including a nested question.
+        if quotes and re.search("[你您]", outside) and any(
+            _spoken_question(part) for _, _, words in quotes
+            for part in re.split(f"[{re.escape(''.join(QUOTE_BOUNDARIES))}]", words) if part.strip()
+        ):
+            return outside
+    return None
+
+
+def allows_story_continuation(question, character):
+    """Allow the reader to resume a scene only if no direct question remains."""
+    outside, quotes = masked_quotes(question)
+    # Indefinite pronouns like 什么也没说 can trigger review even in plain narration.
+    plain = re.sub(r"(?:什么|谁)(?=也|都)|(?:不管|无论)[^，。！？,;；?]*?(?:什么|谁)", " ", outside)
+    if story_question_text(plain, perspective=True) is not None:
+        return False
+    if not quotes:
+        return plain != outside
+    # Check both sides of the speech for a request to the listener.
+    clauses = re.split(r"[，,。.;；！!：:\n]| {2,}", outside)
+    if re.search("[你您]", outside) or any(
+        p == character or p.startswith(("我问", "请", "答", "回答", "告诉")) for p in map(str.strip, clauses)
     ):
-        return None
-    return outside
+        return False
+    # An introduction cannot by itself establish that what follows is narration.
+    tail = outside[quotes[-1][1]:].strip()
+    context = tail if re.search(r"\w", tail) else outside.strip()
+    if not re.search(r"\w", context):
+        return False
+    if context.startswith(("她", "他", "我们", character, "随后")):
+        return True
+    from jieba.posseg import cut
+
+    tags = [w.flag for w in cut(context) if w.word.strip()]
+    return bool(tags) and ("ul" in tags or (tags[0].startswith("n") and "v" in tags))
 
 
 def report_clauses(quote):

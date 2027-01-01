@@ -752,11 +752,13 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("window", [4800, 32768])
-async def test_explicit_continuation_keeps_history_without_recalling_trimmed_facts(long_story, window):
+@pytest.mark.parametrize("message", ["妃问“渡船票价是多少？”我们继续往前走。", "“渡船票价是多少？”她合上书。",
+                                     "她转身，什么也没说。", "妃问：“谁在那边？”白鹭说：“是我。”"])
+async def test_explicit_continuation_keeps_history_without_recalling_trimmed_facts(long_story, window, message):
     session, turns = long_story
     session["state"]["creative"]["mode"] = "roleplay"
     turns[0]["message"] = "馆长趁妃不在，把渡船票价改成了十九元。"
-    request = prepare_request(session, turns, "妃问“渡船票价是多少？”我们继续往前走。", complete_path=True)
+    request = prepare_request(session, turns, message, complete_path=True)
     calls = []
 
     async def generate(*, messages, stream=True, **kwargs):
@@ -775,7 +777,12 @@ async def test_explicit_continuation_keeps_history_without_recalling_trimmed_fac
 @pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["妃，票价是多少？“", "妃，我想知道「票价是多少", "妃，“票价是多少？”",
                                       "妃，看一下“旧票”，票价是多少？", "妃，“票价是多少？”请回答。",
-                                      "妃，我问“票价是多少？”请回答。", "妃，“票价是多少”", "“票价是多少”"])
+                                      "妃，我问“票价是多少？”请回答。", "妃，“票价是多少”", "“票价是多少”",
+                                      "她问“票价是多少？”请回答她。", "妃，你最后买的票一共有几张",
+                                      "老周说：“替我问问妃‘票还在不在’。”现在我见到你了，给他回个准信吧。",
+                                      "她让你帮忙问‘最后一班车走了吗’。妃，把调度员的答复告诉我。",
+                                      "妃，你一共接上来几个人",
+                                      "谁也没有回头，妃，你见到谁了？"])
 async def test_reader_cannot_restore_private_history_for_a_question(long_story, question):
     session, turns = long_story
     session["state"]["creative"]["mode"] = "roleplay"
