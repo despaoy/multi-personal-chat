@@ -17,7 +17,7 @@ from character.story import (
     notice_headers,
     unique_excerpt_offset,
 )
-from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech
+from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, in_question_clause
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
@@ -173,6 +173,14 @@ def _excerpt(item, quote=None):
     if quote is not None:
         row["quote"] = quote
     return row
+
+
+def _preserve_question(item, text):
+    """Qualify the final verified span, never the unreviewed surrounding text."""
+    if "?" in text or "？" in text:
+        offset = unique_excerpt_offset(text, item["quote"])
+        if in_question_clause(text, offset, offset + len(item["quote"])):
+            item["事实状态"] = "原句带问号，不能仅凭提问认定事情发生或未发生"
 
 
 def _include_linked_notice(hits, indices, actor):
@@ -988,6 +996,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
                                   longer=longer)
     for key in verified:
         source, offset, method, delivery = key
+        if source > 0:
+            _preserve_question(selected[key], candidates[source - 1]["quote"])
         if source > 0 and source == delivery and source not in namesakes:
             _bind_speaker(selected[key], candidates[source - 1]["quote"], offset, method, character)
     # Compare delivery with firsthand observations, never with undated background.
@@ -1199,6 +1209,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
                                    context=context):
             item = {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}
+            _preserve_question(item, candidate["quote"])
             if source not in namesakes and "我" in span:
                 offset = unique_excerpt_offset(candidate["quote"], span)
                 if offset >= 0:

@@ -1329,6 +1329,33 @@ def test_unranked_denial_is_local_to_the_complete_spoken_notice(reply):
     assert select("老师告诉小安和青竹明天三楼集合。")
 
 
+@pytest.mark.parametrize("line, question", [
+    ("你把望远镜还给林老师了吗？", True),
+    ("邻居问：“你把望远镜还给林老师了?”", True),
+    ("你听说‘把望远镜还给林老师’这件事了吗？", True),
+    ("你把望远镜还给林老师了。", False),
+    ("你把望远镜还给林老师了，几点走？", False),
+    ("邻居说‘你把望远镜还给林老师了’，对吗？", False),
+])
+def test_clipped_question_does_not_become_an_assertion(line, question):
+    from services.character_chat_selection import _selected
+
+    span = "把望远镜还给林老师"
+    candidates = [dict(role="user", quote=line)]
+    for decision in (["沿革", [1, span]], ["仅结果", ["亲历", "成立", 1, span]]):
+        item, = _selected(decision, candidates, "孟溪")
+        assert item["quote"] == span
+        assert ("提问" in item["事实状态"]) == question
+
+
+def test_negative_question_is_not_proof_of_a_negative_answer():
+    from services.character_chat_selection import _selected
+
+    candidates = [dict(role="user", quote="你没碰过望远镜吗？")]
+    item, = _selected(["仅结果", ["亲历", "否定", 1, "没碰过望远镜"]], candidates, "孟溪")
+    assert "提问" in item["事实状态"] and item["quote"] == "没碰过望远镜"
+
+
 @pytest.mark.parametrize("action, failure", [("打电话", "但没接通"), ("发短信", "小安没收到")])
 def test_receipt_failure_does_not_depend_on_reviewer_format(action, failure):
     from character.story import contradicts_knowledge

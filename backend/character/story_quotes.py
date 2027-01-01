@@ -16,6 +16,26 @@ def mask_decimal_points(text):
     return re.sub(r"(?<=\d)\.(?=\d)", "·", text) if "." in text else text
 
 
+def in_question_clause(text, start, end):
+    """A short excerpt can lose its question mark. Keep that context local to one clause."""
+    if start < 0:
+        return False
+    while True:
+        try:
+            outside, quotes = masked_quotes(text)
+        except ValueError:
+            return False
+        clause = re.match(r"[^，,；;。！？.!?\n]*[？?]+", mask_decimal_points(outside)[start:])
+        if clause and end <= start + clause.end():
+            return True
+        for left, right, words in quotes:
+            if left < start and end < right:
+                text, start, end = words, start - left - 1, end - left - 1
+                break
+        else:
+            return False
+
+
 def _has_introduction(original, left):
     while left and _horizontal_space(original[left - 1]):
         left -= 1
