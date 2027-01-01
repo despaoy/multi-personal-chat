@@ -62,9 +62,12 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 先分清每项问的是本人认知还是客观结果。问记忆、收到的安排或接下来怎么做，按最后获悉的内容逐项更新，保留仍适用的原值。未送达的变更既不替换已知值，也不让它变成未知。不透露未获悉的变更。
 只摘证据，不作答。"""
 
+_RELAY_CONTENT = "先前保密或只通知别人，后来明确转达同一对象的具体结果时，答案取先前写明的值，另摘收件人之后的通知正文作凭证。不能用“告诉了谁什么事”代替答案。"
 _VISIBILITY = """
 只返回一个 JSON 对象 {"未获悉":[编号,...],"依据":["格式名",条目,...]}。依据的首项必须是所选格式的字符串，后面才是各条证据。
-未获悉只列 candidates 中本人完全未获悉的编号。依据仅用其余编号，部分知情或后来转达的原话只摘已知部分。未读、未送达等原因也不作为答案证据。
+按提问时点判断。未获悉只列 candidates 中本人仍完全不知的编号。只摘已知部分，不摘未读、未送达等原因。
+""" + _RELAY_CONTENT + """
+例：1「店主把开业改到周二，没告诉小安」2「青竹打电话告诉小安新的开业日期」。问哪天开业，返回 {"未获悉":[],"依据":["仅结果",["转述","成立",[1,2,"新的开业日期"],"周二","青竹","电话"]]}。若只通知地址或只说有变，日期仍不明。
 """
 
 _DIALOGUE = """
@@ -590,7 +593,7 @@ def _message_boundary(tail):
             and not tail[len(verb + noun):].startswith("的"))
 
 
-def _addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False):
+def _addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, content=None):
     sender = re.escape(relay["传话人"])
     route = sender + _dispatch_channel(relay.get("传递方式"))
     direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
@@ -616,9 +619,20 @@ def _addressed_delivery(notice, relay, character, longer, *, header_only=False, 
             header = tail[1:].lstrip()
         elif header.startswith(actor):
             # An ambiguous list cannot override an earlier denial of receipt.
-            return not unknown_seen and (
-                not proof or direct["speech"] is not None or _message_boundary(header[len(actor):])
-            )
+            body = header[len(actor):].strip()
+            if proof and not direct["speech"] and not _message_boundary(body):
+                return False
+            if content is not None:
+                # Require a known boundary after every co-recipient.
+                while body.startswith(("、", "和", "与", "及")):
+                    body = body[1:].lstrip()
+                    name = max((n for n in longer if body.startswith(n)), key=len, default=None)
+                    if not name:
+                        return False
+                    body = body[len(name):].lstrip()
+                if name_key(content) not in body:
+                    return False
+            return not unknown_seen
         else:
             if not header_only and header == recipient and not other_seen:
                 return False
@@ -655,7 +669,7 @@ def _failed_dispatch(dispatch, relay, character, addressed):
     return missed_receipt(receipt_clause(tail[1:]), character, channel)
 
 
-def _direct_delivery(text, relay, character, longer, *, context=None, offset=None):
+def _direct_delivery(text, relay, character, longer, *, context=None, offset=None, content=None):
     """Validate the dispatch itself, even when it also supplies the answer."""
     clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
     if len(clauses) > 1 and offset is not None:
@@ -667,11 +681,14 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
     addressed = _addressed_delivery(notice, relay, character, longer)
     if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
-    if context is None or not addressed:
-        return addressed
-    # Weak matches can establish failure, but cannot overturn a prior denial.
-    return (_verified_route(notice, relay["传话人"], relay.get("传递方式"))
-            and _addressed_delivery(notice, relay, character, longer, proof=True))
+    if content is None:
+        return False
+    # Only a message bound to this addressee can overturn a prior denial.
+    if (not addressed or unique_excerpt_offset(notice, content) < 0
+            or not _verified_route(notice, relay["传话人"], relay.get("传递方式"))
+            or not _addressed_delivery(notice, relay, character, longer, proof=True, content=content)):
+        raise ValueError("Evidence explicitly withheld from character")
+    return True
 
 
 def _setting_recipients(fields, references, character):
@@ -1086,10 +1103,17 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             raise ValueError("Invalid story fact")
         method, status, i, *excerpt = fact
         expected = None
+        content = None
         if isinstance(i, list):
-            if (method != "转述" or len(i) != 2
-                    or any(type(n) is not int or not 1 <= n <= len(candidates) for n in i)):
+            if (method != "转述" or len(i) not in (2, 3)
+                    or any(type(n) is not int or not 1 <= n <= len(candidates) for n in i[:2])):
                 raise ValueError("Invalid relay sources")
+            if len(i) == 3:
+                content = i[2]
+                i = i[:2]
+                if (not isinstance(content, str) or sum(c.isalnum() for c in content) < 2
+                        or i[0] >= i[1] or len(excerpt) != 3):
+                    raise ValueError("Invalid relay message")
             notice, reaction = i
             if (original and results_only and notice in candidates[reaction - 1].get("同轮输入", ())
                     and notice in _report_parts(original) and len(excerpt) in (1, 3)
@@ -1163,11 +1187,14 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             if not _addressed_delivery(text[start:], relay, character, names[i]) and len(clauses) > 1:
                 _addressed_delivery(clauses[-2], relay, character, names[i], header_only=True)
         # Only a later verified delivery can override an earlier denial.
+        context = None
+        if relay and i != delivery:
+            spans = (*relay.values(), content) if content else relay.values()
+            context = validated_context(candidates, original, delivery, character, *spans, delivery=True)
         direct = relay and _direct_delivery(
             candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
+            context=context, content=content,
             offset=offset if i == delivery else None,
-            context=validated_context(candidates, original, delivery, character, *relay.values(),
-                                      delivery=True) if i != delivery else None,
         )
         if i >= delivery or not direct:
             check_disclosure(validated_context(candidates, original, i, character, span), span, character, offset,
@@ -1843,6 +1870,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             aliases = _numbered_settings(body, openings, timed)
         if visibility:
             instruction += _VISIBILITY
+        elif receipts and len(candidates) > 1:
+            instruction += "\n" + _RELAY_CONTENT + '编号用[内容编号,送达编号,"通知正文原文"]。'
         body["question"] = question
     messages = [
         {"role": "system", "content": instruction},

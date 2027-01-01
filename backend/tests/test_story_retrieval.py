@@ -3447,7 +3447,7 @@ def test_only_a_confirmed_later_dispatch_overrides_a_private_recipient(tail, rec
     lines = ["青竹打电话通知白鹭带木桌。", "小满打电话告诉夜子道具的安排" + tail]
     pool = [dict(quote=line, role="user") for line in lines]
     sources = [(i, "user", line) for i, line in enumerate(lines)]
-    decision = ["含来源", ["转述", "成立", [1, 2], "木桌", "小满", "电话"]]
+    decision = ["含来源", ["转述", "成立", [1, 2, "道具的安排"], "木桌", "小满", "电话"]]
 
     def select():
         return _selected(decision, pool, "夜子", sources=sources, other_names={sources[0]: {"白鹭"}})
@@ -3468,7 +3468,7 @@ def test_recipient_prefix_is_not_proof_of_delivery_even_without_a_matching_card(
         notice = f"青竹打电话告诉{recipient}道具的安排。"
         pool = [dict(role="user", quote=line) for line in [*lines, notice]]
         sources = [(i, "user", item["quote"]) for i, item in enumerate(pool)]
-        records = [["转述", "成立", [i, len(pool)], word, "青竹", "电话"] for i, word in enumerate(facts, 1)]
+        records = [["转述", "成立", [i, len(pool), "道具的安排"], word, "青竹", "电话"] for i, word in enumerate(facts, 1)]
         return _selected(["仅结果", *records], pool, "小安", sources=sources, other_names={sources[-1]: other})
 
     for facts in (["木桌"], ["木桌", "蓝灯", "红伞"]):
@@ -3501,7 +3501,7 @@ def test_reader_cannot_turn_intent_into_delivery_by_moving_field_boundaries(head
     for facts in (["木桌"], ["木桌", "蓝灯", "东门"]):
         lines = ["馆长私下定了木桌，没告诉夜子。"] if len(facts) == 1 else facts
         pool = [dict(role="user", quote=line) for line in [*lines, header + "通知夜子安排。"]]
-        records = [["转述", "成立", [i, len(pool)], word, sender, channel] for i, word in enumerate(facts, 1)]
+        records = [["转述", "成立", [i, len(pool), "安排"], word, sender, channel] for i, word in enumerate(facts, 1)]
         with pytest.raises(ValueError, match="withheld|Too many story sources"):
             _selected(["仅结果", *records], pool, "夜子")
 
@@ -3517,7 +3517,7 @@ def test_later_delivery_allows_device_and_past_time_but_not_intent(route, channe
         lines = ["青竹打电话通知白鹭带木桌。", header + "告诉夜子道具的安排。"]
         pool = [dict(quote=line, role="user") for line in lines]
         sources = [(i, "user", line) for i, line in enumerate(lines)]
-        decision = ["含来源", ["转述", "成立", [1, 2], "木桌", "小满", channel]]
+        decision = ["含来源", ["转述", "成立", [1, 2, "道具的安排"], "木桌", "小满", channel]]
         return _selected(decision, pool, "夜子", sources=sources, other_names={sources[0]: {"白鹭"}})
 
     assert select(route)[0]["传递方式"] == channel
@@ -4083,6 +4083,30 @@ def test_a_single_missing_route_or_someone_elses_denial_is_not_ignorance(denial)
     assert _selected(["沿革", [1, "司机"]], [dict(quote=line)], "夜子")
 
 
+def test_later_contact_needs_a_verbatim_message_link_to_release_a_private_fact():
+    from services.character_chat_selection import _selected
+
+    def select(notice, *link):
+        pool = [dict(quote="导演把合唱团集合地点改到东门，没告诉小安。"), dict(quote=notice)]
+        decision = ["仅结果", ["转述", "成立", [1, 2, *link], "东门", "青竹", "电话"]]
+        return _selected(decision, pool, "小安")
+
+    call = "青竹打电话告诉小安合唱团换地方后要去哪儿碰头。"
+    result = select(call, "换地方后要去哪儿碰头")
+    assert result[0]["quote"] == "东门" and "碰头" not in str(result)
+    unrelated = "青竹打电话告诉小安晚餐的事，随后告诉青禾集合地点。"
+    with pytest.raises(ValueError, match="withheld"):
+        select(unrelated)
+    for claim in ("青竹", "电话", "小安", "集合地点", "合唱团换地方后要去哪儿碰头"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(unrelated, claim)
+    with pytest.raises(ValueError, match="withheld"):
+        select("青竹打电话告诉小安和小满。", "小满")
+    for fragment in ("：", "的"):
+        with pytest.raises(ValueError, match="Invalid relay message"):
+            select("青竹打电话告诉小安：晚餐的事。", fragment)
+
+
 def test_withheld_excerpt_checks_actor_and_later_recipient():
     from services.character_chat_selection import _selected
 
@@ -4095,7 +4119,7 @@ def test_withheld_excerpt_checks_actor_and_later_recipient():
         _selected(["沿革", ["开场", "蓝旗"], ["开场", "黄旗"]], [], "夜子", openings={"开场": (text, "")})
     with pytest.raises(ValueError, match="withheld"):
         _selected(["仅结果", ["目睹", "成立", 1, "黄旗"]], [source], "夜子")
-    report = ["含来源", ["转述", "成立", [1, 2], "黄旗", "青竹", "电话"]]
+    report = ["含来源", ["转述", "成立", [1, 2, "换旗结果"], "黄旗", "青竹", "电话"]]
     for notice in ("青竹电话通知船长，白鹭短信通知夜子。", "青竹电话未通知夜子。", "青竹准备电话通知夜子。",
                    "青竹电话让船长通知夜子。", "青竹电话通知船长转告夜子。"):
         with pytest.raises(ValueError, match="withheld"):
