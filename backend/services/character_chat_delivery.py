@@ -10,6 +10,7 @@ from character.story import (
     addresses_actor,
     check_disclosure,
     find_excerpt,
+    incompatible_hours,
     incompatible_quantities,
     missed_receipt,
     name_key,
@@ -150,7 +151,8 @@ class _MessageLink:
     excerpt: str
 
     def matches(self, body):
-        if name_key(self.excerpt) not in body or incompatible_quantities(self.fact_clause, self.answer, body):
+        if (name_key(self.excerpt) not in body or incompatible_hours(self.fact_clause, self.answer, body)
+                or incompatible_quantities(self.fact_clause, self.answer, body)):
             return False
         # Only veto explicit conflicts. Equal ordinals do not establish receipt.
         source = numbered_subject(self.fact_clause)

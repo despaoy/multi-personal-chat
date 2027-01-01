@@ -42,6 +42,7 @@ _MEASURE = r"(?:[元块角斤米度克升]|公[斤里]|[毫厘千]米|[毫千]�
 _HAN_DIGITS = "零〇一二三四五六七八九两十百千万亿"
 _ORDINAL = re.compile(rf"第\s*([\d{_HAN_DIGITS}]+)\s*(?![{_HAN_DIGITS}])([\u4e00-\u9fff])")
 _DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
+_HOUR = re.compile(rf"([\d{_HAN_DIGITS}]+)点钟?")
 _HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
 # A compound verb can end immediately before a count, e.g. 背负一只行囊.
 _NEGATIVE_PREFIX = re.compile(rf"(?:零下|(?<![背身肩担辜])负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
@@ -78,6 +79,16 @@ def incompatible_quantities(fact, answer, message):
     return source is not None and target is not None and source != target
 
 
+def _integer(value):
+    digits = value.translate(_DIGITS)
+    if digits.isdecimal():
+        return int(digits)
+    if re.fullmatch(r"\d?十\d?", digits):
+        tens, units = digits.split("十")
+        return int(tens or 1) * 10 + int(units or 0)
+    return None
+
+
 def numbered_subject(text):
     """A single explicit ordinal with a comparable label; leave ranges unresolved."""
     if text.count("第") != 1 or not (match := _ORDINAL.search(text)):
@@ -86,13 +97,37 @@ def numbered_subject(text):
     # A generic classifier alone cannot identify the object being counted.
     if unit in "至到个":
         return None
-    digits = value.translate(_DIGITS)
-    if digits.isdecimal():
-        return unit, int(digits)
-    if re.fullmatch(r"\d?十\d?", digits):
-        tens, units = digits.split("十")
-        return unit, int(tens or 1) * 10 + int(units or 0)
-    return None
+    number = _integer(value)
+    return (unit, number) if number is not None else None
+
+
+def _event_hour(text, excerpt):
+    """Compare only a single event time. An announcement can itself have a time."""
+    matches = list(_HOUR.finditer(text))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    if len(match[1]) > 3 or match[0] not in excerpt or text[:match.start()].endswith(("时间", "时区")):
+        return None
+    hour = _integer(match[1])
+    if hour is None or hour > 24 or match[0] == "一点":
+        return None
+    if action := text[match.end():]:
+        from jieba.posseg import cut
+
+        tags = {tag for _, tag in cut(action, HMM=False)}
+        if "v" not in tags or tags.intersection({"f", "uj", "m"}):
+            return None
+    # A bare seven may refer to 07:00 or 19:00. Matching hours never prove receipt.
+    return hour % 12
+
+
+def incompatible_hours(fact, answer, message):
+    source = _event_hour(fact, answer)
+    if source is None:
+        return False
+    target = _event_hour(message, message)
+    return target is not None and source != target
 
 
 def relay_fact_clause(text, offset, span):

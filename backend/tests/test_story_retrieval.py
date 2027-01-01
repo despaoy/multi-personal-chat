@@ -4091,6 +4091,26 @@ def test_recipient_is_checked_at_the_selected_occurrence_before_formatting():
         _selected(["沿革", [1, "七点"], [1, "七点"]], rows, "夜子")
 
 
+def test_a_different_event_hour_cannot_establish_receipt_even_with_a_short_excerpt():
+    from services.character_chat_selection import _selected
+
+    def select(body, excerpt, answer="七点"):
+        rows = [dict(role="user", quote="白鹭打电话通知夜子六点晨会，青竹发短信通知白鹭明早七点开船。"),
+                dict(role="user", quote=f"青竹打电话通知夜子{body}。")]
+        record = ["转述", "成立", [1, 2, excerpt], answer, "青竹", "电话"]
+        return _selected(["含来源", record], rows, "夜子")
+
+    for body in ("八点到校", "08点到校", "十八点到校"):
+        for excerpt in (body, "到校"):
+            with pytest.raises(ValueError, match="withheld"):
+                select(body, excerpt)
+    for body in ("八点到站", "早上八点抵达学校", "八点报到", "八点开船哦"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(body, body, "明早七点开船")
+    for body in ("07点开船", "十九点开船", "八点公布的开船时间", "八点前确认开船时间"):
+        assert select(body, body)
+
+
 def test_later_contact_needs_a_link_to_the_private_notice():
     from services.character_chat_selection import _selected
 
