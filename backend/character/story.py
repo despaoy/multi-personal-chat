@@ -507,6 +507,9 @@ def disclosure_context(text, start, end, character):
 
 
 _NOTICE_CLAUSE = re.compile(r"[^，,。；;！？!?.\n]+")
+_NOTICE_ADDRESS = re.compile(
+    rf"(电话|短信)(?:已经|已)?(?P<fronted>把[^，,。；;！？!?.\n]+?(?={_NOTIFY}))?{ADDRESS_PATTERN}"
+)
 
 
 def addressed_messages(text, character, longer, *, whole=False):
@@ -516,7 +519,7 @@ def addressed_messages(text, character, longer, *, whole=False):
     except ValueError:
         return
     outside = mask_decimal_points(outside)
-    for address in re.finditer(r"(电话|短信)(?:已|已经)?" + ADDRESS_PATTERN, outside):
+    for address in _NOTICE_ADDRESS.finditer(outside):
         if not addresses_actor(address, character, longer):
             continue
         if whole:
@@ -530,6 +533,10 @@ def addressed_messages(text, character, longer, *, whole=False):
         # A retry proves only its own message, never a later private change.
         header = re.escape(name_key(character)) + (rf"{HORIZONTAL_SPACE}*说" if address["speech"] else "")
         bare = re.fullmatch(header, name_key(message[0]))
+        # In 把…告诉某人 the payload precedes the listener. Only an explicit
+        # failure is conclusive; never use this form to prove a successful retry.
+        if address["fronted"] and not bare:
+            continue
         delivered_end = stop
         missed = False
         # Check receipt before consuming another item. A failed delivery
@@ -537,7 +544,7 @@ def addressed_messages(text, character, longer, *, whole=False):
         while outside.startswith(("，", ",", "。", ".", "；", ";", "\n", "！", "!"), stop):
             tail = outside[stop + 1:]
             missed = missed_receipt(tail if whole else receipt_clause(tail), character, address[1])
-            if missed or outside[stop] not in "，,":
+            if missed or address["fronted"] or outside[stop] not in "，,":
                 break
             item = _NOTICE_CLAUSE.match(outside, stop + 1)
             if (not item or name_key(item[0]).startswith(name_key(character))
@@ -546,7 +553,8 @@ def addressed_messages(text, character, longer, *, whole=False):
             stop = item.end()
             if bare and delivered_end == message.end():
                 delivered_end = stop
-        yield address.start(), stop if missed else delivered_end, missed
+        if missed or not address["fronted"]:
+            yield address.start(), stop if missed else delivered_end, missed
 
 
 def missed_notice(text, character, longer, start, end, *, whole=False):

@@ -1329,6 +1329,27 @@ def test_unranked_denial_is_local_to_the_complete_spoken_notice(reply):
     assert select("老师告诉小安和青竹明天三楼集合。")
 
 
+@pytest.mark.parametrize("action, failure", [("打电话", "但没接通"), ("发短信", "小安没收到")])
+def test_receipt_failure_does_not_depend_on_reviewer_format(action, failure):
+    from character.story import contradicts_knowledge
+    from services.character_chat_selection import _selected
+
+    notice = f"青竹{action}把复诊改到周五的事告诉小安"
+    failed = f"{notice}，{failure}。"
+    assert contradicts_knowledge(failed, "小安", "转述")
+    for decision in (
+        ["沿革", [1, "周五"]],
+        ["仅结果", ["目睹", "成立", 1, "周五"]],
+        ["仅结果", ["转述", "成立", 1, "周五"]],
+        ["仅结果", ["转述", "成立", [1, 1], "周五", "青竹", action[1:]]],
+    ):
+        for item in (dict(quote=failed), dict(quote=notice + "。", _receipt_context=notice + "。\n" + failure)):
+            with pytest.raises(ValueError, match="withheld"):
+                _selected(decision, [dict(role="user", **item)], "小安")
+        other = dict(role="user", quote=notice + "，小满没收到。")
+        assert _selected(decision, [other], "小安")[0]["quote"] == "周五"
+
+
 @pytest.mark.parametrize("dispatch", ["青竹打电话告诉小安改期的事。", "青竹打电话把改期的事告诉小安。"])
 def test_relay_requires_the_delivery_itself_to_have_been_heard(dispatch):
     from services.character_chat_selection import _selected
