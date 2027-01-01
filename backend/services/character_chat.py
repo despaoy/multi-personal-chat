@@ -35,6 +35,7 @@ from inference.generation_options import read_generation_options
 from inference.generation_request import (
     ContextAuthorityChangedError,
     GenerationRequest,
+    StoryContinuation,
     StoryView,
     generate_character_response,
 )
@@ -870,11 +871,18 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             references=review_notes, background=background if character else (),
                                             persona=settings["persona"] if character else None, adjustment=adjustment,
                                             adjustment_positions=adjustment_positions)
-                # An empty pool after filtering must not invite the writer to invent a scene.
-                if character and (quotes is None or (mixed_scene and not quotes)):
+                if not character:
+                    return None if full else quotes
+                if isinstance(quotes, StoryContinuation):
+                    if mixed_scene:
+                        raise StorySelectionError()
+                    return quotes
+                if quotes is None or quotes == []:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
-                if not quotes or "知情范围" not in quotes[0]:
-                    return None if full and not character else quotes
+                elif not isinstance(quotes, list) or any(
+                    not isinstance(item, dict) or not item.get("知情范围") for item in quotes
+                ):
+                    raise StorySelectionError()
                 return StoryView(quotes, reference_context([], reviewed=True))
             scene = await select_scene(scoped, summaries, primary, folded, generate, window, dates,
                                        parent_id=parent, restriction=restriction)

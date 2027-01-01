@@ -21,7 +21,7 @@ from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, in_ques
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
-from inference.generation_request import ContextAuthorityChangedError
+from inference.generation_request import ContextAuthorityChangedError, StoryContinuation
 from inference.json_decoding import load_unique_json
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_delivery import (
@@ -1652,7 +1652,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         decision, withheld = _restore_sources(decision, withheld, aliases)
         if character and not receipts and decision == ["续写"]:
             if narration:
-                return []
+                return StoryContinuation()
             decision = ["不明"]
         return _selected(decision, candidates, character, openings=openings, references=references,
                          question=question, sources=sources, other_names=other_names, withheld=withheld, namesakes=namesakes)

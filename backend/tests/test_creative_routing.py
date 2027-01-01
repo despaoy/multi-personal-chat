@@ -1097,6 +1097,32 @@ async def test_sibling_branches_review_their_own_disclosure(branch, padding):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["票价是多少？", "我们现在在哪儿，票价是多少？"])
+async def test_missing_review_cannot_restore_the_transcript(long_story, monkeypatch, question):
+    from services.character_chat_selection import StorySelectionError
+
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0]["message"] = "馆长私下把票价改成十九元。"
+    request = prepare_request(session, turns[:2], question, complete_path=True)
+    evidence = []
+
+    async def select(*args, **kwargs):
+        return evidence
+
+    async def generate(*, messages, **kwargs):
+        assert "十九元" not in str(messages)
+        assert "知情范围" in messages[-1]["content"]
+        return "我不知道。"
+
+    monkeypatch.setattr("services.character_chat.select_story", select)
+    await generate_character_response(request, generate)
+    evidence.append({"role": "user", "quote": "十九元"})
+    with pytest.raises(StorySelectionError):
+        await generate_character_response(request, generate)
+
+
+@pytest.mark.asyncio
 async def test_shorter_roleplay_prompt_cannot_restore_hidden_history(long_story, monkeypatch):
     from inference import generation_request as generation
 

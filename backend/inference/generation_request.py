@@ -171,8 +171,16 @@ class StoryView:
                        select_trimmed_dialogue=None, review_before_budget=False, selected_quotes=self.quotes)
 
 
+@dataclass(frozen=True)
+class StoryContinuation:
+    """An explicit decision to keep the narrative transcript without recalling more quotes."""
+
+    def apply(self, request: GenerationRequest) -> GenerationRequest:
+        return replace(request, selected_quotes=[], select_trimmed_dialogue=None, review_before_budget=False)
+
+
 if TYPE_CHECKING:
-    StorySelector = Callable[..., Awaitable[StoryView | list[Message] | None]]
+    StorySelector = Callable[..., Awaitable[StoryView | StoryContinuation | list[Message] | None]]
 
 
 @dataclass(frozen=True)
@@ -1085,13 +1093,9 @@ async def generate_character_response(
             raise ValueError("Missing roleplay evidence selector")
         reader = partial(_generate_text, generate, before_model_call=request.before_model_call)
         selection = await request.select_trimmed_dialogue(0, 0, reader, request.context_window_tokens)
-        if isinstance(selection, StoryView):
-            request = selection.apply(request)
-        elif selection == []:
-            # Explicit narration keeps the transcript, without a second retrieval after trimming.
-            request = replace(request, selected_quotes=[])
-        else:
+        if not isinstance(selection, (StoryView, StoryContinuation)):
             raise ValueError("Expected reviewed evidence or explicit continuation")
+        request = selection.apply(request)
     # Tokenizing a long transcript can take seconds. Keep the request's
     # provider-specific counter via contextvars without blocking SSE or other chats.
     plan = await asyncio.to_thread(build_generation_request, request)
@@ -1129,6 +1133,8 @@ async def generate_character_response(
         if selection is not None:
             if isinstance(selection, StoryView):
                 request = selection.apply(replace(request, reply_guard=initial_reply_guard))
+            elif isinstance(selection, StoryContinuation):
+                request = selection.apply(request)
             else:
                 request = replace(request, selected_quotes=selection)
             plan = await asyncio.to_thread(build_generation_request, request)
