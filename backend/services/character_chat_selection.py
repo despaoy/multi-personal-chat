@@ -392,7 +392,7 @@ def _shortlist(question, hits, vectors, *, roleplay=False, scenes=(), sources=No
         item = _excerpt(item)
         if index in contexts:
             # Local only. Both the reviewer and answer model receive allowlisted fields via _excerpt.
-            item["_receipt_context"] = contexts[index]
+            item.update(contexts[index])
         if sources is not None:
             sources.append((loc["position"], item["role"], item["quote"]))
         if roleplay and "session_id" in loc:

@@ -9,6 +9,7 @@ from character.story import (
     disclosure_context,
     find_excerpt,
     name_key,
+    plot_line,
     receipt_clause,
     recipient_headers,
     unique_excerpt_offset,
@@ -33,6 +34,14 @@ def receipt_contexts(history, ordered, character):
             index, sequence = positions[0]
             if len(positions) == 1 and sequence == 0 and ordered[index][1]["quote"] == text.strip():
                 complete.add(index)
+                # Keep offsets in the selected input, never the unranked reply.
+                if (role == "user" and "assistant" not in roles and plot_line(turn, role)
+                        and ordered[index][1].get("阶段") == turn.get("plot_stage")):
+                    reply = (turn.get("reply") or "").strip()
+                    if re.match(r"我(?:什么[也都])?(?:没(?:有)?|未)听", reply):
+                        missed = tuple(_unheard_notice(text.strip(), reply, character, complete=True, delivery=True))
+                        if missed:
+                            contexts[index] = {"_unheard": missed}
             if not any(word in text for word in ("电话", "短信", "对此", "这件事")):
                 continue
             spans = list(islice(quote_spans(text, dialogue=True), positions[-1][1] + 1))
@@ -44,7 +53,7 @@ def receipt_contexts(history, ordered, character):
                 if text[start:end].strip() == line:
                     context = disclosure_context(text, start, end, character)
                     if context != line:
-                        contexts[index] = context
+                        contexts.setdefault(index, {})["_receipt_context"] = context
     return contexts, complete
 
 
@@ -65,12 +74,54 @@ def _missed_words(visible, character):
             yield start + 1, end - 1, words
 
 
+def message_boundary(tail):
+    """A name prefix alone cannot prove receipt when the cast is incomplete."""
+    from jieba.posseg import cut
+
+    tail = tail.lstrip()
+    if not tail or tail[0] in "、和与及：:“「『\"":
+        return True
+    tokens = cut(tail, HMM=False)
+    word, tag = next(tokens)
+    # A bare noun before a colon or time can complete the addressee
+    # (小安妈妈：…); a descriptive message can itself introduce a quote.
+    if tag == "n":
+        following, kind = next(tokens, ("", ""))
+        if following in ("：", ":") or kind == "t":
+            return False
+    if len(word) > 1:
+        return tag not in ("nr", "ns", "nz")
+    if tag == "a" and tail[1:].startswith("的"):
+        return True
+    # Give the segmenter a pronoun in place of the ambiguous name. Without
+    # sentence context it can label the first verb in 换到南门 as a proper name.
+    words = cut("告诉我" + tail)
+    if next(words).word != "告诉" or not (pronoun := next(words, None)) or pronoun.word != "我":
+        return False
+    verb, action = next(words, ("", ""))
+    noun, kind = next(words, ("", ""))
+    if action == "a" and kind == "n":
+        return tail[len(verb + noun):].startswith("的")
+    while action in ("d", "v") and kind == "v":
+        tail = tail[len(verb):]
+        verb, action = noun, kind
+        noun, kind = next(words, ("", ""))
+    return (action in ("v", "p") and kind in ("n", "ns")
+            and not tail[len(verb + noun):].startswith("的"))
+
+
 def _notice_body(text, character, *, delivery):
     """Return the addressed content, excluding written channels and later observations."""
     from jieba.posseg import cut
 
+    written = ("短信", "邮件", "微信", "纸条", "书面")
     heading, body = report_heading(text)
-    if heading and direct_speaker(heading, character):
+    if heading and (direct_speaker(heading, character) or any(
+        name_key(m[1]) == name_key(character) and m.end() == len(heading)
+        for m in recipient_headers(heading)
+    )):
+        if any(channel in heading for channel in written):
+            return None
         try:
             _, quotes = masked_quotes(body)
         except ValueError:
@@ -83,7 +134,7 @@ def _notice_body(text, character, *, delivery):
     if len(headers) != 1:
         return None
     header = headers[0]
-    if any(channel in text[:header.start()] for channel in ("短信", "邮件", "微信", "纸条", "书面")):
+    if any(channel in text[:header.start()] for channel in written):
         return None
     recipient = name_key(header[1])
     actor = name_key(character)
@@ -94,9 +145,28 @@ def _notice_body(text, character, *, delivery):
     if not tail:
         # An indirect dispatch may end at the recipient ("把安排告诉小安").
         return (header.start(), header.end()) if delivery else None
-    if not next(cut(tail, HMM=False)).flag.startswith(("t", "v")):
+    if tail.startswith(("、", "和", "与", "及")):
+        return None
+    if not message_boundary(tail) and not next(cut(tail, HMM=False)).flag.startswith(("t", "v")):
         return None
     return header.start(1), header.end(1)
+
+
+def _unheard_notice(visible, reply, character, *, complete, delivery):
+    body = _notice_body(visible, character, delivery=delivery)
+    if not body:
+        return
+    left, right = body
+    if complete and re.fullmatch(
+        rf"(?:我|{re.escape(name_key(character))})(?:什么[也都])?(?:没(?:有)?|未)听(?:到|见)",
+        name_key(reply).rstrip(REPORT_ENDINGS),
+    ):
+        yield left, right
+        return
+    for _, _, words in _missed_words(reply, character):
+        start = unique_excerpt_offset(visible, words)
+        if left <= start and start + len(words) <= right:
+            yield start, start + len(words)
 
 
 def _missed_ranges(candidates, source, visible, character, *, delivery):
@@ -106,29 +176,15 @@ def _missed_ranges(candidates, source, visible, character, *, delivery):
             if any(find_excerpt(candidates[i - 1]["quote"], words) >= 0 for i in item["同轮输入"]):
                 yield start, end
     elif item.get("role") == "user":
+        if item.get("_complete_turn") is not False:
+            yield from item.get("_unheard", ())
         # Check the notice too. Selecting its ID must not bypass the reply's denial.
         for reply in candidates:
             if (reply.get("同轮输入") != [source] or reply.get("阶段") != item.get("阶段")
                     or reply.get("_complete_turn") is False or "听" not in reply["quote"]):
                 continue
-            body = _notice_body(visible, character, delivery=delivery)
-            if not body:
-                return
-            left, right = body
-            if reply.get("_complete_turn") and re.fullmatch(
-                rf"(?:我|{re.escape(name_key(character))})(?:什么[也都])?(?:没(?:有)?|未)听(?:到|见)",
-                name_key(reply["quote"]).rstrip(REPORT_ENDINGS),
-            ):
-                # A separate delivery is evidence of receipt even though its
-                # sender and channel lie outside the missed message body.
-                if delivery:
-                    raise ValueError("Evidence explicitly withheld from character")
-                yield left, right
-            for _, _, words in _missed_words(reply["quote"], character):
-                start = unique_excerpt_offset(visible, words)
-                # Do not apply the denial to a separate observation after this clause.
-                if left <= start and start + len(words) <= right:
-                    yield start, start + len(words)
+            yield from _unheard_notice(visible, reply["quote"], character,
+                                       complete=reply.get("_complete_turn"), delivery=delivery)
 
 
 def validated_context(candidates, original, source, character, *spans, delivery=False):
@@ -147,6 +203,9 @@ def validated_context(candidates, original, source, character, *spans, delivery=
         else:
             raise ValueError("Invalid reception mask")
     for start, end in _missed_ranges(original or candidates, source, full, character, delivery=delivery):
+        # A shortened excerpt cannot prove which private fact was conveyed.
+        if delivery and item.get("role") == "user":
+            raise ValueError("Evidence explicitly withheld from character")
         for span in spans:
             offset = find_excerpt(item["quote"], span)
             if offset >= 0 and base + offset < end and base + offset + len(span) > start:

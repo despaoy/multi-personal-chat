@@ -16,7 +16,7 @@ from character.story import (
 )
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_recall import REPORT_ENDINGS
-from services.character_chat_reception import validated_context
+from services.character_chat_reception import message_boundary, validated_context
 
 
 def _check_quoted_relay(text, span, relay):
@@ -100,42 +100,6 @@ def _dispatch_channel(channel):
     return medium + re.escape(channel)
 
 
-def _message_boundary(tail):
-    """A name prefix alone cannot prove receipt when the cast is incomplete."""
-    from jieba.posseg import cut
-
-    tail = tail.lstrip()
-    if not tail or tail[0] in "、和与及：:“「『\"":
-        return True
-    tokens = cut(tail, HMM=False)
-    word, tag = next(tokens)
-    # A bare noun before a colon or time can complete the addressee
-    # (小安妈妈：…); a descriptive message can itself introduce a quote.
-    if tag == "n":
-        following, kind = next(tokens, ("", ""))
-        if following in ("：", ":") or kind == "t":
-            return False
-    if len(word) > 1:
-        return tag not in ("nr", "ns", "nz")
-    if tag == "a" and tail[1:].startswith("的"):
-        return True
-    # Give the segmenter a pronoun in place of the ambiguous name. Without
-    # sentence context it can label the first verb in 换到南门 as a proper name.
-    words = cut("告诉我" + tail)
-    if next(words).word != "告诉" or not (pronoun := next(words, None)) or pronoun.word != "我":
-        return False
-    verb, action = next(words, ("", ""))
-    noun, kind = next(words, ("", ""))
-    if action == "a" and kind == "n":
-        return tail[len(verb + noun):].startswith("的")
-    while action in ("d", "v") and kind == "v":
-        tail = tail[len(verb):]
-        verb, action = noun, kind
-        noun, kind = next(words, ("", ""))
-    return (action in ("v", "p") and kind in ("n", "ns")
-            and not tail[len(verb + noun):].startswith("的"))
-
-
 def addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, content=None):
     sender = re.escape(relay["传话人"])
     route = sender + _dispatch_channel(relay.get("传递方式"))
@@ -163,7 +127,7 @@ def addressed_delivery(notice, relay, character, longer, *, header_only=False, p
         elif header.startswith(actor):
             # An ambiguous list cannot override an earlier denial of receipt.
             body = header[len(actor):].strip()
-            if proof and not direct["speech"] and not _message_boundary(body):
+            if proof and not direct["speech"] and not message_boundary(body):
                 return False
             if content is not None:
                 # Require a known boundary after every co-recipient.

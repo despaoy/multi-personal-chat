@@ -1290,6 +1290,45 @@ def test_notice_cannot_supply_the_words_denied_by_its_listener(evidence):
         assert _selected(evidence, [notice, {**reply, **counter}], "小安")
 
 
+@pytest.mark.parametrize("body,claim", [("新的复诊日期", "新的复诊日期"), ("改期后的复诊日期", "改期后")])
+def test_private_fact_needs_an_audible_message_even_when_the_reader_shortens_it(body, claim):
+    from services.character_chat_selection import _selected
+
+    fact = dict(role="user", quote="医生把复诊改到周五，没告诉小安。")
+    call = dict(role="user", quote=f"青竹打电话告诉小安{body}。")
+    decision = ["仅结果", ["转述", "成立", [1, 2, claim], "周五", "青竹", "电话"]]
+
+    def select(text):
+        reply = {"role": "assistant", "quote": text, "同轮输入": [2], "_complete_turn": True}
+        return _selected(decision, [fact, call, reply], "小安")
+
+    for denial in ("我没听见。", "我没听清‘复诊日期’。"):
+        with pytest.raises(ValueError, match="withheld"):
+            select(denial)
+    assert select("我没听见‘排队号码’。")[0]["quote"] == "周五"
+
+
+@pytest.mark.parametrize("reply", ["我没听见。", "我没听清‘三楼’。"])
+def test_unranked_denial_is_local_to_the_complete_spoken_notice(reply):
+    from services.character_chat_selection import _excerpt, _selected, _shortlist
+
+    def select(message, *, namesakes=(), extra=""):
+        turn = dict(session_id="s", position=0, message=message + extra, reply=reply)
+        hits = [(dict(session_id="s", position=0, sequence=0), dict(role="user", quote=message))]
+        pool = _shortlist("几楼集合？", hits, False, roleplay=True, actor="小安", history=[(turn, True, False, 0)])
+        assert len(pool) == 1 and _excerpt(pool[0]) == hits[0][1] and reply not in str(pool)
+        return _selected(["沿革", [1, "三楼"]], pool, "小安", namesakes=namesakes)
+
+    spoken = "老师打电话告诉小安：“明天三楼集合。”"
+    with pytest.raises(ValueError, match="withheld"):
+        select(spoken)
+    assert select(spoken, namesakes=(1,))
+    assert select(spoken, extra="另一位老师又通知了一次。")
+    assert select("老师打电话告诉小安：“明天集合。”小安看到三楼的路牌。")
+    assert select("老师发短信对小安说：“明天三楼集合。”")
+    assert select("老师告诉小安和青竹明天三楼集合。")
+
+
 @pytest.mark.parametrize("dispatch", ["青竹打电话告诉小安改期的事。", "青竹打电话把改期的事告诉小安。"])
 def test_relay_requires_the_delivery_itself_to_have_been_heard(dispatch):
     from services.character_chat_selection import _selected
