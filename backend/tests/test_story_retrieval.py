@@ -4079,6 +4079,24 @@ def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
         select("电话", "夜子没接到电话。")
 
 
+@pytest.mark.parametrize("prefix", ["", "夜子看见七点晨报，", "白鹭打电话通知夜子七点晨会，"])
+@pytest.mark.parametrize("action, failure", [("打电话", "电话没接通"), ("发短信", "夜子没收到")])
+def test_unrelated_prefix_cannot_prove_a_failed_dispatch(prefix, action, failure):
+    from services.character_chat_selection import _selected
+
+    notice = f"青竹{action}通知夜子七点开船"
+    record = ["转述", "成立", [1, 1], "七点", "青竹", action[1:]]
+
+    def select(line):
+        return _selected(["含来源", record], [dict(role="user", quote=prefix + line + "。")], "夜子")
+
+    failed = notice + "，" + failure
+    for line in (failed, failed + "，随后" + failed, failed + "，随后" + failed.replace("没", "又没")):
+        with pytest.raises(ValueError, match="withheld"):
+            select(line)
+    assert select(failed + "，随后" + notice)[0]["quote"] == "七点"
+
+
 def test_repeated_fact_requires_a_retry_to_the_same_actor():
     from services.character_chat_selection import _selected
 

@@ -635,24 +635,30 @@ def _report_offset(text, span, relay, character, longer):
             masked[end - 1] = "，"
         outside = "".join(masked)
     channel = relay.get("传递方式", "")
-    starts = []
+    headers = {}
     for match in _DIRECT_REPORT.finditer(outside):
         if not match[1].startswith(("又", "再", "继续", "在", "他", "她", "还")):
-            starts.append(match.start(1))
+            headers[match.start(1)] = match[1]
         elif channel in match[1] and text.count(sender) > 1:
             # An implicit repeat means the first named dispatch may not be unique.
             return find_excerpt(text, span)
-    if len(starts) < 2 or sender in text[:starts[0]]:
+    starts = list(headers)
+    if not starts or sender in text[:starts[0]]:
         return find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
     reports = [text[a:b] for a, b in pairwise([*starts, len(text)])]
     i = _delivery_index(reports, sender, channel)
     if i is None:
-        first = find_excerpt(text, span)
+        # Repeated dispatches: only search within the cited sender's route.
+        routes = [(start, report) for start, report in zip(starts, reports, strict=True)
+                  if sender in headers[start] and channel in headers[start]]
+        if not routes:
+            return find_excerpt(text, span)
+        first = next((start + pos for start, report in routes if (pos := find_excerpt(report, span)) >= 0), -1)
         if first >= 0 and missed_notice(text, character, longer, first, first + len(span)):
             # A retry can deliver the very same words. Never borrow another
             # speaker's account or an earlier mention of the private fact.
-            for start, report in zip(starts, reports, strict=True):
+            for start, report in routes:
                 offset = find_excerpt(report, span)
                 if start <= first or offset < 0 or not addressed_delivery(report, relay, character, longer):
                     continue

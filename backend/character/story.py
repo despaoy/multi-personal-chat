@@ -469,23 +469,24 @@ def receipt_clause(text):
 def missed_receipt(clause, character, channel):
     clause = name_key(clause)
     contrast = r"(?:但是|但|却|并)?"
+    denied = r"(?:却|并|还|又)?(?:没(?:有)?|未|无法)"
     # Normalize action excerpts such as 打电话 to the medium named in the receipt.
     if "短信" in channel and "电话" not in channel:
         return bool(re.fullmatch(
-            rf"{contrast}(?:{re.escape(name_key(character))}|短信)(?:却|并|还)?(?:没(?:有)?|未|无法)收到",
+            rf"{contrast}(?:{re.escape(name_key(character))}|短信){denied}收到",
             clause,
         ))
     if "电话" in channel and "短信" not in channel:
         channel = "电话"
     # Only a failed connection unambiguously refers back to a phone call
     # without naming the listener. A bare "没收到" could concern another item.
-    if "电话" in channel and re.fullmatch(rf"{contrast}(?:没(?:有)?|未|无法)接通", clause):
+    if "电话" in channel and re.fullmatch(rf"{contrast}{denied}接通", clause):
         return True
     if "电话" in clause and "电话" not in channel:
         return False
     subject = rf"(?:{re.escape(name_key(character))}|{re.escape(name_key(channel))})"
     return bool(re.fullmatch(
-        rf"{contrast}{subject}(?:却|并|还)?(?:没(?:有)?|未|无法)(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
+        rf"{contrast}{subject}{denied}(?:接(?:通|听|到?电话|到)?|听见|听到|听清|收到)",
         clause,
     ))
 
