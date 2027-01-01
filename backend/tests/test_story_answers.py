@@ -74,18 +74,18 @@ async def test_repeated_notice_keeps_listener_context_after_masking(reaction):
 
 async def test_writer_trace_binds_each_relay_to_its_own_quote_without_counting_question_text():
     probe = replace(
-        PROBE, turns=(("罗茵打电话告诉小安，周六带口风琴。", "好的。"),
+        PROBE, turns=(("副班长小齐打电话告诉小安，周六带口风琴。", "好的。"),
                       ("小齐发短信告诉小安，周日带鼓。", "嗯。")),
         question="周六和周日分别带什么，谁说的？是馆长吗？",
-        trace_quotes=("口风琴", "鼓", "罗茵", "小齐", "电话", "短信", "馆长"),
+        trace_quotes=("口风琴", "鼓", "副班长小齐", "小齐", "电话", "短信", "馆长"),
     )
 
     async def generate(*, stream, messages, **kwargs):
         if stream:
-            return "周六带口风琴，罗茵说的。周日带鼓，小齐说的。"
+            return "周六带口风琴，副班长小齐说的。周日带鼓，小齐说的。"
         ids = {c["quote"]: c["id"] for c in json.loads(messages[-1]["content"])["candidates"]}
         first, second = (ids[t[0]] for t in probe.turns)
-        return json.dumps(["含来源", ["转述", "成立", [first, first], "口风琴", "罗茵", "电话"],
+        return json.dumps(["含来源", ["转述", "成立", [first, first], "口风琴", "副班长小齐", "电话"],
                            ["转述", "成立", [second, second], "鼓", "小齐", "短信"]])
 
     row = await replay(probe, generate, **RUN)

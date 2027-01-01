@@ -112,7 +112,10 @@ def _trace_evidence(row, content, writer, targets):
         indices = hits(record["quote"])
         quoted.update(indices)
         if writer and "传话人" in record:
-            links.append(dict(quote=indices, sender=hits(record["传话人"]), channel=hits(record.get("传递方式", ""))))
+            # A sender is a complete identity, unlike a quote or a channel excerpt.
+            sender = _visible_text(record["传话人"]).strip()
+            people = [i for i, target in enumerate(targets) if _visible_text(target).strip() == sender]
+            links.append(dict(quote=indices, sender=people, channel=hits(record.get("传递方式", ""))))
     row["quote_trace"][stage] = [i in quoted for i in range(len(targets))]
     if writer:
         row["relay_trace"] = links
