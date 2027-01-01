@@ -175,14 +175,6 @@ def _excerpt(item, quote=None):
     return row
 
 
-def _preserve_question(item, text):
-    """Qualify the final verified span, never the unreviewed surrounding text."""
-    if "?" in text or "？" in text:
-        offset = unique_excerpt_offset(text, item["quote"])
-        if in_question_clause(text, offset, offset + len(item["quote"])):
-            item["事实状态"] = "原句带问号，不能仅凭提问认定事情发生或未发生"
-
-
 def _include_linked_notice(hits, indices, actor):
     """Keep one same-utterance delivery when vector filtering retained just the delegation."""
     if any(hits[i][0].get("linked_notice") for i in indices):
@@ -743,8 +735,19 @@ def _first_person_start(quotes, start, span):
     return not nested and not report_heading(words)[0]
 
 
-def _bind_speaker(item, source, offset, method, character):
-    """Preserve a trimmed first-person heading using only identities already visible to the writer."""
+def _bind_excerpt_context(item, source, character, *, allow_speaker, method=None, relay_offset=None):
+    """Restore context at a unique excerpt or a separately checked relay."""
+    span = item["quote"]
+    question = "?" in source or "？" in source
+    if not question and not (allow_speaker and ("我" in span or "传话人" in item)):
+        return
+    offset = relay_offset if relay_offset is not None else unique_excerpt_offset(source, span)
+    if offset < 0:
+        return
+    if question and in_question_clause(source, offset, offset + len(span)):
+        item["事实状态"] = "原句带问号，不能仅凭提问认定事情发生或未发生"
+    if not allow_speaker:
+        return
     heading, body = report_heading(source)
     if not heading:
         return
@@ -773,7 +776,7 @@ def _bind_speaker(item, source, offset, method, character):
         raise ValueError("Relay attribution outside direct address")
     if not _first_person_start(quotes, start, item["quote"]):
         return
-    if heading == character and method in ("亲历", "目睹"):
+    if heading == character and method in (None, "亲历", "目睹"):
         item["说话人"] = character
     elif sender and sender in (heading, speaker):
         item["说话人"] = sender
@@ -997,9 +1000,11 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     for key in verified:
         source, offset, method, delivery = key
         if source > 0:
-            _preserve_question(selected[key], candidates[source - 1]["quote"])
-        if source > 0 and source == delivery and source not in namesakes:
-            _bind_speaker(selected[key], candidates[source - 1]["quote"], offset, method, character)
+            _bind_excerpt_context(
+                selected[key], candidates[source - 1]["quote"], character, method=method,
+                allow_speaker=source == delivery and source not in namesakes,
+                relay_offset=offset if "传话人" in selected[key] else None,
+            )
     # Compare delivery with firsthand observations, never with undated background.
     order = {}
     if any(key[2] == "转述" for key in verified):
@@ -1209,11 +1214,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
                                    context=context):
             item = {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}
-            _preserve_question(item, candidate["quote"])
-            if source not in namesakes and "我" in span:
-                offset = unique_excerpt_offset(candidate["quote"], span)
-                if offset >= 0:
-                    _bind_speaker(item, candidate["quote"], offset, None, character)
+            _bind_excerpt_context(item, candidate["quote"], character, allow_speaker=source not in namesakes)
             records_in_order.append((source, item))
     for source, (fields, item, spans) in backgrounds.items():
         recipients = _setting_recipients(fields, references, character)

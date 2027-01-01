@@ -3911,6 +3911,20 @@ def test_timeline_preserves_a_selected_address_but_never_rebuilds_a_hidden_name(
     assert "说话人" not in select("导演说『我把灯送去西棚了』")
 
 
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_self_attribution_survives_timeline_selection_without_claiming_personal_experience(role):
+    from services.character_chat_selection import _selected
+
+    span = "我交了表"
+    row = dict(role=role, quote=f"青竹：“{span}。”")
+    for decision in (["沿革", [1, span]], ["仅结果", ["亲历", "成立", 1, span]]):
+        item, = _selected(decision, [row], "青竹")
+        assert item["说话人"] == "青竹" and "获知方式" not in item
+        assert "说话人" not in _selected(decision, [row], "青竹", namesakes=[1])[0]
+        repeated = dict(row, quote=f"青竹：“{span}”，小满对青竹说：“{span}。”")
+        assert "说话人" not in _selected(decision, [repeated], "青竹")[0]
+
+
 def test_trimmed_first_person_keeps_only_an_unambiguous_visible_speaker():
     from services.character_chat_selection import _selected
 
