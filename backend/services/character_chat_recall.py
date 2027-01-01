@@ -8,7 +8,7 @@ from math import fsum, log
 from statistics import median
 
 from character.memory_extractor import memory_evidence_allowed, memory_write_allowed, memory_write_restriction
-from character.quoted_erasure_authority import masked_quotes
+from character.quoted_erasure_authority import QUOTE_BOUNDARIES, masked_quotes
 from character.story import contains_knowledge_denial, count_units, direct_speaker, name_key, notice_headers, plot_line
 from character.story_quotes import STORY_QUOTE_CHARS, quote_lines, quote_spans
 from character.temporal_expression import resolve_temporal_expression, source_temporal_spans
@@ -331,6 +331,7 @@ def _direct_yes_no_question(clause):
 def _spoken_question(outside, *, mixed_scene=False, after_location=False):
     """Prefer a direct question in the last unquoted clause over embedded speech."""
     clause = re.split(r"[,，。.!！;；\n]", outside.rstrip(" \t\r\n。.！!…~～〜啊呀"))[-1].strip()
+    clause = clause.removeprefix("我想知道").lstrip()
     if clause.endswith("吗") or _direct_yes_no_question(clause):
         return True
     if re.search(r"不知|^别|(?<![你您])(?:知道|记[下得了])", clause):
@@ -371,6 +372,20 @@ def _spoken_question(outside, *, mixed_scene=False, after_location=False):
     from jieba.posseg import cut
 
     return all(token.flag.startswith(("n", "m", "q")) for token in cut(parts[1]))
+
+
+def review_question(message, character):
+    """Analyze pasted questions as direct speech without changing the saved input."""
+    try:
+        outside, quotes = masked_quotes(message)
+    except ValueError:
+        return message.translate({ord(mark): " " for mark in QUOTE_BOUNDARIES})
+    if len(quotes) == 1:
+        start, end, words = quotes[0]
+        prefix = outside[:start].strip().removeprefix(character).strip(" ，,：:")
+        if prefix in ("", "我想知道") and not outside[end:].strip(" 。.") and _spoken_question(words):
+            return message[:start] + words + message[end:]
+    return message
 
 
 def story_question_text(question, *, perspective, mixed_scene=False):

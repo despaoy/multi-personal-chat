@@ -773,6 +773,30 @@ async def test_explicit_continuation_keeps_history_without_recalling_trimmed_fac
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("question", ["妃，票价是多少？“", "妃，我想知道「票价是多少", "妃，“票价是多少？”",
+                                      "妃，看一下“旧票”，票价是多少？", "妃，“票价是多少？”请回答。",
+                                      "妃，我问“票价是多少？”请回答。", "妃，“票价是多少”", "“票价是多少”"])
+async def test_reader_cannot_restore_private_history_for_a_question(long_story, question):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0]["message"] = "馆长趁妃不在，把渡船票价改成了十九元。"
+    request = prepare_request(session, turns[:2], question, complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            assert '["续写"]' not in messages[0]["content"]
+            return '["续写"]'
+        assert "十九元" not in str(messages)
+        assert question in messages[-1]["content"]
+        return "我还不清楚。"
+
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("label", ["部分", "转述", "不知", "续写"])
 async def test_full_roleplay_projects_knowledge_before_answer(long_story, label):
     session, original = long_story
@@ -792,13 +816,12 @@ async def test_full_roleplay_projects_knowledge_before_answer(long_story, label)
         if not stream:
             body = json.loads(messages[-1]["content"])
             assert [q["quote"] for q in body["candidates"]] == [turns[0]["message"], turns[0]["reply"]]
-            assert '["续写"]' in messages[0]["content"]
+            assert '["续写"]' not in messages[0]["content"]
             return {"部分": '["部分",["转述","成立",1,"星河剧院"]]', "转述": '["全部",["转述","成立",1,"星河剧院"]]',
                     "不知": '["不知"]', "续写": '["续写"]'}[label]
         text = "".join(m["content"] for m in messages)
-        assert ("蓝伞" in text) == (label == "续写")
-        assert ("西门" in text) == (label == "续写")
-        assert ("星河剧院" in text) == (label != "不知")
+        assert "蓝伞" not in text and "西门" not in text
+        assert ("星河剧院" in text) == (label in {"部分", "转述"})
         return "好。"
 
     await generate_character_response(request, generate)

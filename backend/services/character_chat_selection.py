@@ -1349,8 +1349,6 @@ def _selected(items, candidates, character, *, openings=None, references=(), que
         raise ValueError("Invalid story evidence selection")
     if character:
         # Missing evidence must never reopen the unreviewed transcript.
-        if items == ["续写"] and not parts:
-            return []
         scope, *records = items or ["不明"]
         fragments, located, possible = _question_fragments(records, question, scope)
         if scope == "沿革":
@@ -1453,6 +1451,16 @@ def _visibility_decision(result, count):
     return decision, ids
 
 
+def _quoted_narration(question):
+    """Only a question embedded in prose can return to unfiltered narration."""
+    outside, quotes = masked_quotes(question)
+    if not quotes or story_question_text(outside, perspective=True) is not None:
+        return False
+    start, end, _ = quotes[-1]
+    heading = outside[:start].rstrip(" ：:")
+    return bool(re.search(r"[^\W我请][问说]$", heading) and re.search(r"\w", outside[end:]))
+
+
 async def select_evidence(question, candidates, generate, window, *, character=None, identity=None, branch_hypothesis="",
                           scene=False, openings=None, references=(), namesakes=(), today=None, sources=None, other_names=None):
     body = {} if character else {"question": question}
@@ -1474,6 +1482,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 numbered = True
     references_only = references and not (candidates or openings or numbered)
     visibility = character and not receipts and size > 1
+    narration = character and not receipts and not scene and _quoted_narration(question)
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if not visibility:
@@ -1589,8 +1598,10 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 + '\n直接收到的通知在“仅结果”中用单个通知编号，回应中的见闻用该回应的编号。只摘实际收到的内容。'
                 '格式示例：{"接收":["全","无"],"依据":["仅结果",["转述","成立",1,"南楼"],["不明"]]}'
             )
-        elif not scene:
+        elif narration:
             instruction += '\n仅当本轮是无需核对任何事实的自由续写时，返回 ["续写"]。所有问题都无依据时返回 ["不明"]。'
+        else:
+            instruction += '\n所有问题都无依据时返回 ["不明"]。'
         if references_only:
             instruction += _REFERENCE_ONLY
         elif not candidates and references:
@@ -1623,6 +1634,10 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         if visibility:
             decision, withheld = _visibility_decision(decision, len(body["candidates"]))
         decision, withheld = _restore_sources(decision, withheld, aliases)
+        if character and not receipts and decision == ["续写"]:
+            if narration:
+                return []
+            decision = ["不明"]
         return _selected(decision, candidates, character, openings=openings, references=references,
                          question=question, sources=sources, other_names=other_names, withheld=withheld, namesakes=namesakes)
     except (RevisionConflictError, ContextAuthorityChangedError, LocalOnlyPolicyError):

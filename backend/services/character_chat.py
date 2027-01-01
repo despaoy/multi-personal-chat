@@ -56,6 +56,7 @@ from services.character_chat_policy import (
 from services.character_chat_recall import (
     paired_evidence,
     requests_original_words,
+    review_question,
     split_word_match,
     story_candidates,
     story_question_text,
@@ -362,15 +363,16 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     settings = session["character"]["settings"]
     task = CreativeTask(input_kind, creative["mode"], settings["name"]) if creative else None
     prose = task is not None and input_kind != "source"
-    scene_question = input_kind == "story" and asks_current_scene(message)
     story = complete_path and prose and input_kind == "story"
     roleplay = story and task.mode == "roleplay"
+    question = review_question(message, task.character) if roleplay else message
+    scene_question = input_kind == "story" and asks_current_scene(question)
     mixed_scene = roleplay and asks_mixed_scene(
-        message, task.character, has_plot=any(plot_line(t, "assistant") for t in chain(turns, inherited)),
+        question, task.character, has_plot=any(plot_line(t, "assistant") for t in chain(turns, inherited)),
     )
     # Free narration never asks the story reader to decide what the character knows.
     review_role = mixed_scene or (
-        roleplay and not scene_question and story_question_text(message, perspective=True) is not None
+        roleplay and not scene_question and story_question_text(question, perspective=True) is not None
     )
     choose_story = review_role if roleplay else story and not scene_question
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
@@ -811,7 +813,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
             relay_path = None
             if not story_vectors and not mixed_scene and complete_path and inherited and revision is not None:
                 relay_path = (turn for turn, allowed, *_ in eligible if allowed and turn["id"] not in sensitive)
-            facts = story_candidates(message, path if mixed_scene else eligible, len(indexed), len(indexed),
+            facts = story_candidates(question, path if mixed_scene else eligible, len(indexed), len(indexed),
                                      review_dates, limit=limit, semantic=True, perspective=True, mixed_scene=mixed_scene,
                                      actor=character, record_clock=record_clock, relay_path=relay_path,
                                      opening_texts=tuple(text for text, _ in review.values()),
@@ -861,7 +863,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                     hypothesis = voice + opening if opening else ""
                 elif character and session["hypothesis"]:
                     hypothesis = _OPENING_SEPARATOR.join(parts) if parts else voice + session["hypothesis"]
-                quotes = await select_story(message, hits, generate, window, story_vectors,
+                quotes = await select_story(question, hits, generate, window, story_vectors,
                                             character=character, scenes=scenes, identity=identity, history=indexed,
                                             identity_for=identity_for, today=today, other_names=other_names,
                                             branch_hypothesis=hypothesis, openings=review, mixed_scene=mixed_scene,
