@@ -3480,13 +3480,13 @@ def test_recipient_prefix_is_not_proof_of_delivery_even_without_a_matching_card(
 
 
 def test_recipient_can_be_followed_by_an_instruction_without_punctuation():
-    from services.character_chat_selection import _addressed_delivery
+    from services.character_chat_delivery import addressed_delivery
 
     relay = {"传话人": "青竹", "传递方式": "电话"}
     for message in ("把雨伞带来", "换到南门", "先去搬道具", "别带道具", "新道具的事"):
-        assert _addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
+        assert addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
     for message in ("妈妈：道具换了", "妈妈明天开会"):
-        assert not _addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
+        assert not addressed_delivery("青竹打电话告诉小安" + message, relay, "小安", (), proof=True)
 
 
 @pytest.mark.parametrize("header,sender,channel", [

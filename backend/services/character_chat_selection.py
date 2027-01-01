@@ -8,17 +8,13 @@ from itertools import combinations, pairwise, permutations
 
 from character.quoted_erasure_authority import masked_quotes
 from character.story import (
-    ADDRESS_PATTERN,
     addressed_messages,
-    addresses_actor,
     check_disclosure,
     direct_speaker,
     find_excerpt,
     missed_notice,
-    missed_receipt,
     name_key,
     notice_headers,
-    receipt_clause,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech
@@ -28,6 +24,7 @@ from inference.creative_task import ACTOR_IDENTITY
 from inference.generation_request import ContextAuthorityChangedError
 from inference.json_decoding import load_unique_json
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
+from services.character_chat_delivery import addressed_delivery, check_fact_access, relay_sources, shared_receipt
 from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
@@ -461,48 +458,6 @@ async def select_story(question, hits, generate, window, vectors, *, character=N
                                  other_names=other_names)
 
 
-def _check_quoted_relay(text, span, relay):
-    """Keep conditions intact, but don't borrow a sender from a different direct address."""
-    _, quotes = masked_quotes(text)
-    cuts = [0]
-    for (opening, end, words), (left, _, _) in pairwise(quotes):
-        if not words.rstrip().endswith(("。", "！", "？", ".", "!", "?")):
-            continue
-        intro = text[end:left].strip().rstrip("，,：:")
-        address = re.fullmatch(r"\w+(?:对(\w+)说|告诉(\w+))", intro)
-        # Repeated addresses may continue the same conversation with an implicit
-        # speaker. Only a new addressee or a separate dispatch establishes a cut.
-        if re.fullmatch(r"\w+给\w+发\w+", intro) or (
-            address and (address[1] or address[2]) not in text[cuts[-1]:opening]
-        ):
-            cuts.append(end)
-    if len(cuts) == 1:
-        return
-    parts = (text[a:b] for a, b in pairwise([*cuts, len(text)]))
-    if not any(all(find_excerpt(part, v) >= 0 for v in (span, *relay.values())) for part in parts):
-        raise ValueError("Invalid relay excerpt")
-
-
-def _relay_sources(candidates, source, span, relay):
-    """Return the fact and delivery IDs, validating each against its own sentence."""
-    item = candidates[source - 1]
-    if not all(isinstance(v, str) and v.strip() for v in relay.values()):
-        raise ValueError("Invalid relay excerpt")
-    if not all(find_excerpt(item["quote"], v) >= 0 for v in relay.values()):
-        if (source > 1 and item.get("同条上句") == source - 1 and find_excerpt(item["quote"], span) >= 0
-                and all(find_excerpt(candidates[source - 2]["quote"], v) >= 0 for v in relay.values())):
-            return source, source - 1
-        raise ValueError("Invalid relay excerpt")
-    # Never redirect a truncated value in the delivery to a different, earlier fact.
-    if span in item["quote"]:
-        _check_quoted_relay(item["quote"], span, relay)
-        return source, source
-    matches = [i for i, item in enumerate(candidates[:source - 1], 1) if find_excerpt(item["quote"], span) >= 0]
-    if len(matches) != 1:
-        raise ValueError("Expected a unique relay fact")
-    return matches[0], source
-
-
 def _field_offset(fields, span, start=0, *, character="", longer=()):
     """Order excerpts across fields without matching across their boundaries."""
     base = 0
@@ -516,179 +471,6 @@ def _field_offset(fields, span, start=0, *, character="", longer=()):
                 first = base + offset
         base += len(field)
     return first
-
-
-_DISPATCH_PREFIX = r"(?:随后|接着|然后|刚才|昨晚|昨天|前天)?"
-
-
-def _verified_route(notice, sender, channel):
-    """Parse the dispatch before comparing the reader's untrusted excerpts."""
-    from jieba.posseg import cut
-
-    heading = notice.strip()
-    start = heading.find(sender) + len(sender)
-    if address := re.compile(ADDRESS_PATTERN).search(heading, start):
-        heading = heading[:address.start()]
-    if not any(word in heading or word in (channel or "") for word in ("电话", "短信")):
-        return True
-    route = re.match(
-        rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))",
-        heading,
-    )
-    if not route or route[1] != sender or not channel or channel not in route[2]:
-        return False
-    # A sender excerpt can itself swallow an intention or an intermediary.
-    words = list(cut(sender))
-    return not sender.endswith("计划") and (
-        len(words) == 1 or all(tag.startswith(("n", "eng")) for _, tag in words)
-    )
-
-
-def _dispatch_channel(channel):
-    # A short channel excerpt can omit the device, but never an intermediary
-    # or an intention between the sender and the dispatch.
-    if not channel:
-        return ""
-    medium = r"(?:打了?|通过|用|发了?)?"
-    if channel in ("电话", "短信"):
-        medium = rf"(?:{medium}(?:手机)?|(?:用|通过)手机(?:打了?|发了?))"
-    elif re.fullmatch(r"(?:打了?电话|发了?短信)", channel):
-        medium = r"(?:(?:用|通过)手机)?"
-    return medium + re.escape(channel)
-
-
-def _message_boundary(tail):
-    """A name prefix alone cannot prove receipt when the cast is incomplete."""
-    from jieba.posseg import cut
-
-    tail = tail.lstrip()
-    if not tail or tail[0] in "、和与及：:“「『\"":
-        return True
-    tokens = cut(tail, HMM=False)
-    word, tag = next(tokens)
-    # A bare noun before a colon or time can complete the addressee
-    # (小安妈妈：…); a descriptive message can itself introduce a quote.
-    if tag == "n":
-        following, kind = next(tokens, ("", ""))
-        if following in ("：", ":") or kind == "t":
-            return False
-    if len(word) > 1:
-        return tag not in ("nr", "ns", "nz")
-    if tag == "a" and tail[1:].startswith("的"):
-        return True
-    # Give the segmenter a pronoun in place of the ambiguous name. Without
-    # sentence context it can label the first verb in 换到南门 as a proper name.
-    words = cut("告诉我" + tail)
-    if next(words).word != "告诉" or not (pronoun := next(words, None)) or pronoun.word != "我":
-        return False
-    verb, action = next(words, ("", ""))
-    noun, kind = next(words, ("", ""))
-    if action == "a" and kind == "n":
-        return tail[len(verb + noun):].startswith("的")
-    while action in ("d", "v") and kind == "v":
-        tail = tail[len(verb):]
-        verb, action = noun, kind
-        noun, kind = next(words, ("", ""))
-    return (action in ("v", "p") and kind in ("n", "ns")
-            and not tail[len(verb + noun):].startswith("的"))
-
-
-def _addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, content=None):
-    sender = re.escape(relay["传话人"])
-    route = sender + _dispatch_channel(relay.get("传递方式"))
-    direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
-    if not direct or not name_key(character):
-        return False
-    if not longer and not proof:
-        return addresses_actor(direct, character, longer)
-    recipient = name_key(direct.string[direct.end():])
-    # Match a whole card before splitting a joint address (e.g. 夜子和美).
-    actor = name_key(character) + ("说" if direct["speech"] else "")
-    header = re.split(r"[，,。；;！？!?\n]", recipient, maxsplit=1)[0].strip()
-    other_seen = False
-    unknown_seen = False
-    while header:
-        other = max((name for name in longer if header.startswith(name)), key=len, default=None)
-        if other:
-            tail = header[len(other):].lstrip()
-            if tail and tail[0] not in "、和与及":
-                if header_only:
-                    return False
-                raise ValueError("Evidence explicitly withheld from character")
-            other_seen = True
-            header = tail[1:].lstrip()
-        elif header.startswith(actor):
-            # An ambiguous list cannot override an earlier denial of receipt.
-            body = header[len(actor):].strip()
-            if proof and not direct["speech"] and not _message_boundary(body):
-                return False
-            if content is not None:
-                # Require a known boundary after every co-recipient.
-                while body.startswith(("、", "和", "与", "及")):
-                    body = body[1:].lstrip()
-                    name = max((n for n in longer if body.startswith(n)), key=len, default=None)
-                    if not name:
-                        return False
-                    body = body[len(name):].lstrip()
-                if name_key(content) not in body:
-                    return False
-            return not unknown_seen
-        else:
-            if not header_only and header == recipient and not other_seen:
-                return False
-            unknown_seen = True
-            parts = re.split(r"[、和与及]", header, maxsplit=1)
-            if len(parts) == 1:
-                break
-            header = parts[1].lstrip()
-    if other_seen:
-        raise ValueError("Evidence explicitly withheld from character")
-    return False
-
-
-def _failed_dispatch(dispatch, relay, character, addressed):
-    """A true source fact cannot establish that the cited dispatch succeeded."""
-    text, notice = dispatch.string, dispatch[0].strip()
-    tail = text[dispatch.end():]
-    # A question about receipt cannot prove it. A quoted question can itself
-    # be the delivered message, so inspect punctuation outside the quotation.
-    if tail.startswith(("？", "?")) or notice.endswith("吗"):
-        outside, _ = masked_quotes(text)
-        if outside[dispatch.end():].startswith(("？", "?")) or outside[:dispatch.end()].rstrip().endswith("吗"):
-            return True
-    channel = relay.get("传递方式")
-    if not channel:
-        return False
-    denied = r"(?:没(?:有)?|未|无法)"
-    sender = re.escape(relay["传话人"])
-    if re.match(rf"{_DISPATCH_PREFIX}{sender}(?:还|尚|并)?{denied}{_dispatch_channel(channel)}", notice):
-        return True
-    if not addressed or not tail.startswith(("，", ",")):
-        return False
-    # Do not treat an unrelated missed message as a failed delivery.
-    return missed_receipt(receipt_clause(tail[1:]), character, channel)
-
-
-def _direct_delivery(text, relay, character, longer, *, context=None, offset=None, content=None):
-    """Validate the dispatch itself, even when it also supplies the answer."""
-    clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
-    if len(clauses) > 1 and offset is not None:
-        clauses = [m for m in clauses if m.start() <= offset < m.end()]
-    dispatch = clauses[0] if len(clauses) == 1 else None
-    notice = dispatch[0] if dispatch else ""
-    if context is not None:
-        check_disclosure(context, notice or text, character, dispatch.start() if dispatch else 0, longer=longer)
-    addressed = _addressed_delivery(notice, relay, character, longer)
-    if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
-        raise ValueError("Evidence explicitly withheld from character")
-    if content is None:
-        return False
-    # Only a message bound to this addressee can overturn a prior denial.
-    if (not addressed or unique_excerpt_offset(notice, content) < 0
-            or not _verified_route(notice, relay["传话人"], relay.get("传递方式"))
-            or not _addressed_delivery(notice, relay, character, longer, proof=True, content=content)):
-        raise ValueError("Evidence explicitly withheld from character")
-    return True
 
 
 def _setting_recipients(fields, references, character):
@@ -872,7 +654,7 @@ def _report_offset(text, span, relay, character, longer):
             # speaker's account or an earlier mention of the private fact.
             for start, report in zip(starts, reports, strict=True):
                 offset = find_excerpt(report, span)
-                if start <= first or offset < 0 or not _addressed_delivery(report, relay, character, longer):
+                if start <= first or offset < 0 or not addressed_delivery(report, relay, character, longer):
                     continue
                 notice = next(addressed_messages(report, character, longer), None)
                 if notice and not notice[2] and notice[0] <= offset and offset + len(span) <= notice[1]:
@@ -931,65 +713,6 @@ def _receipt_order(events, selected, candidates, relays, character):
             if sequential:
                 order[key] = (delivery, i)
     return order
-
-
-def _shared_receipt(linked, deliveries, candidates, character, names):
-    """Allow one extra source only for a common, explicitly addressed delivery."""
-    if len(linked) != MAX_RECOVERED_QUOTES or len(deliveries) != 1:
-        return False
-    receipt, sender, channel = next(iter(deliveries))
-    if any(delivery != receipt for _, delivery in linked):
-        return False
-    text = candidates[receipt - 1]["quote"]
-    outside, _ = masked_quotes(text)
-    # Quoted instructions do not establish delivery. Bind all three fields to
-    # one dispatch, even if another messenger addresses the actor later.
-    if sender not in outside or channel not in outside:
-        return False
-    clauses = re.split(r"[，,；;。！？!?\n]", outside)
-    route, *continuation = re.split(r"[，,；;。！？!?\n]", channel)
-    actor = name_key(character)
-    recipient = rf"{re.escape(actor)}(?:当面|亲自|已经)?"
-    received = recipient + r"(?:收到|读完|读到|听到|听见|签收)"
-    if not route.strip() or (continuation and not re.fullmatch(received + "了?", name_key("，".join(continuation)))):
-        return False
-    matches = [i for i, clause in enumerate(clauses) if route in clause and sender in clause.partition(route)[0]]
-    if not matches and route.startswith(("亲手交给", "交给")):
-        # A written message may describe the author, then the handoff.
-        matches = [i for i in range(1, len(clauses))
-                   if clauses[i].lstrip().startswith(route) and sender in clauses[i - 1]]
-    if len(matches) != 1 or outside.rstrip().endswith(("？", "?")):
-        return False
-    index, = matches
-    notice = name_key(clauses[index])
-    following = name_key(clauses[index + 1]) if index + 1 < len(clauses) else ""
-    # Silence after reading or listening is not a failed delivery.
-    no_reply = re.fullmatch(recipient + r"(?:读完|听完)(?:之后|后)?(?:并|仍)?(?:没有?|未|无法)(?:回复|回应|答复)", following)
-    others = names.get(receipt, ())
-    if (following.startswith((actor, "但", "却")) and not following.startswith(tuple(others))
-            and re.search(r"没|未|无法", following)
-            and not no_reply):
-        return False
-    # A planned, conditional or failed contact cannot justify all three facts.
-    if re.search(r"没|未|不|无法|如果|打算|计划", notice):
-        return False
-    if not actor or actor == name_key(sender) or any(
-        name_key(text).rstrip(REPORT_ENDINGS) == name_key(field).rstrip(REPORT_ENDINGS) for field in (sender, channel)
-    ):
-        return False
-    if not _verified_route(clauses[index], sender, route):
-        return False
-    if re.search(ADDRESS_PATTERN, notice):
-        relay = {"传话人": sender, "传递方式": route}
-        return _addressed_delivery(clauses[index], relay, character, others, proof=True)
-    for other in sorted(others, key=len, reverse=True):
-        notice = notice.replace(other, " ")
-        following = following.replace(other, " ")
-    if address := re.search(r"交给\s*", notice):
-        return name_key(notice[address.end():]) == actor
-    if re.fullmatch(rf"{re.escape(name_key(sender))}(?:打了?|通过|用|发了?)?{re.escape(name_key(route))}", notice):
-        return bool(no_reply or re.match(received, following))
-    return bool(re.search(received, notice))
 
 
 def _first_person_start(quotes, start, span):
@@ -1141,7 +864,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             relay = dict(zip(("传话人", "传递方式"), excerpt[1:], strict=False))
             # Resolve attribution before masking. Removing part of a delivery must
             # never reassign its words to an earlier, private account.
-            i, delivery = _relay_sources(original or candidates, i, span, relay)
+            i, delivery = relay_sources(original or candidates, i, span, relay)
             if original and any(find_excerpt(candidates[delivery - 1]["quote"], word) < 0 for word in relay.values()):
                 # A direct announcement may be identified by its heading even when only
                 # the second clause was heard. Never expose that heading as attribution.
@@ -1177,28 +900,8 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             inconclusive[i, offset] = span
             gaps.add(position)
             continue
-        if relay and i == delivery and names.get(i):
-            # A self-contained relay can repeat the private value verbatim.
-            # Check its recipient even when the writer only receives the result.
-            text = candidate["quote"]
-            sentence = re.split(r"[。；;！？!?\n]", text[:offset])[-1]
-            clauses = re.split(r"[，,]", sentence)
-            start = offset - len(clauses[-1])
-            if not _addressed_delivery(text[start:], relay, character, names[i]) and len(clauses) > 1:
-                _addressed_delivery(clauses[-2], relay, character, names[i], header_only=True)
-        # Only a later verified delivery can override an earlier denial.
-        context = None
-        if relay and i != delivery:
-            spans = (*relay.values(), content) if content else relay.values()
-            context = validated_context(candidates, original, delivery, character, *spans, delivery=True)
-        direct = relay and _direct_delivery(
-            candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
-            context=context, content=content,
-            offset=offset if i == delivery else None,
-        )
-        if i >= delivery or not direct:
-            check_disclosure(validated_context(candidates, original, i, character, span), span, character, offset,
-                              longer=names.get(i, ()))
+        check_fact_access(candidates, original, character, names, i, span, offset,
+                          relay=relay, delivery=delivery, content=content)
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -1245,7 +948,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             item["依据范围"] = "收到的说法"
         selected[key] = item
     if len(sources) > MAX_RECOVERED_QUOTES and not (
-        len(sources) == MAX_RECOVERED_QUOTES + 1 and _shared_receipt(linked, deliveries, candidates, character, names)
+        len(sources) == MAX_RECOVERED_QUOTES + 1 and shared_receipt(linked, deliveries, candidates, character, names)
     ):
         raise ValueError("Too many story sources")
     for key, item in selected.items():
@@ -1275,7 +978,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
         if key[0] == delivery and "传话人" in selected[key]:
             text = candidates[delivery - 1]["quote"]
             prefix = re.split(r"[，,。；;！？!?\n]", text[:key[1]])[-1]
-            if _addressed_delivery(prefix, relays[key], character, longer):
+            if addressed_delivery(prefix, relays[key], character, longer):
                 context = validated_context(candidates, original, delivery, character, *relays[key].values())
                 check_disclosure(context, prefix, character, key[1] - len(prefix), longer=longer)
                 continue
