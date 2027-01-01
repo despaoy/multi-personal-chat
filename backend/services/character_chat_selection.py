@@ -28,6 +28,7 @@ from services.character_chat_delivery import (
     addressed_delivery,
     check_fact_access,
     check_local_recipient,
+    direct_routes,
     local_correspondents,
     relay_sources,
     shared_receipt,
@@ -613,15 +614,25 @@ def _delivery_clauses(text, max_reports):
 _DIRECT_REPORT = re.compile(r"(?:^|[，,；;])\s*(?:随后|接着|然后|同时)?(\w+(?:电话|短信|当面)\w*?(?:告诉|通知))")
 
 
-def _delivery_index(clauses, sender, channel, *, span=None, character=""):
-    """Identify a dispatch by sender, then channel, then a unique direct excerpt."""
+def _delivery_headers(clauses, sender, channel):
+    """Share route identity between excerpt validation and receipt ordering."""
+    routes = direct_routes(clauses, sender, channel)
+    if routes is not None:
+        return routes
+    # Narration and other media may still have a unique speaker.
     starts = [i for i, part in enumerate(clauses) if part.lstrip().startswith(sender)]
     if len(starts) != sum(part.count(sender) for part in clauses):
         return None
     if len(starts) == 1:
-        return starts[0]
-    headers = {i: header.end() for i in starts if channel and (header := _DIRECT_REPORT.match(clauses[i]))
-               and channel in header[1]}
+        return {starts[0]: 0}
+    return {i: header.end() for i in starts if channel and (header := _DIRECT_REPORT.match(clauses[i]))
+            and channel in header[1]} or None
+
+
+def _delivery_index(clauses, sender, channel, *, span=None, character=""):
+    headers = _delivery_headers(clauses, sender, channel)
+    if not headers:
+        return None
     if len(headers) == 1:
         return next(iter(headers))
     if not span or not character:
@@ -654,11 +665,15 @@ def _report_offset(text, span, relay, character, longer):
         return find_excerpt(text, span)
     # Keep continuations with their speaker until another explicit dispatch.
     reports = [text[a:b] for a, b in pairwise([*starts, len(text)])]
-    i = _delivery_index(reports, sender, channel)
-    if i is None:
+    direct = _delivery_headers(reports, sender, channel)
+    if direct == {}:
+        raise ValueError("Relay evidence belongs to a different speaker or channel")
+    if direct is None or len(direct) > 1:
         # Repeated dispatches: only search within the cited sender's route.
-        routes = [(start, report) for start, report in zip(starts, reports, strict=True)
-                  if sender in headers[start] and channel in headers[start]]
+        indices = direct if direct is not None else (
+            j for j, header in enumerate(headers.values()) if sender in header and channel in header
+        )
+        routes = [(starts[j], reports[j]) for j in indices]
         if not routes:
             return find_excerpt(text, span)
         first = next((start + pos for start, report in routes if (pos := find_excerpt(report, span)) >= 0), -1)
@@ -673,6 +688,7 @@ def _report_offset(text, span, relay, character, longer):
                 if notice and not notice[2] and notice[0] <= offset and offset + len(span) <= notice[1]:
                     return start + offset
         return first
+    i = next(iter(direct))
     offset = find_excerpt(reports[i], span)
     if offset < 0 or channel not in reports[i]:
         raise ValueError("Relay evidence belongs to a different speaker")

@@ -170,6 +170,24 @@ def test_direct_notifications_and_personal_action_share_only_explicit_order(link
         assert "不能确定先后" in CreativeTask.answer_boundary(evidence)
 
 
+@pytest.mark.parametrize("other", ["小青竹", "青竹子"])
+@pytest.mark.parametrize("channel", ["打电话", "发短信", "当面"])
+def test_overlapping_senders_keep_their_own_message_and_receipt_order(other, channel):
+    text = f"{other}{channel}通知阿言八点开会，随后青竹打电话通知阿言九点开会。"
+    first = ["转述", "成立", [1, 1], "八点", other, channel]
+    second = ["转述", "成立", [1, 1], "九点", "青竹", "电话"]
+    pool = [dict(role="user", quote=text)]
+    evidence = _selected(["含来源", second, first], pool, "阿言")
+    assert [(item["传话人"], item["获知顺序"]) for item in evidence] == [(other, 1), ("青竹", 2)]
+    with pytest.raises(ValueError):
+        _selected(["含来源", [*first[:-2], "青竹", channel]], pool, "阿言")
+
+    pool[0]["quote"] = text.replace("八点", "九点").replace("。", "，电话没接通。")
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["仅结果", second], pool, "阿言")
+    assert _selected(["仅结果", [*first[:3], "九点", other, channel]], pool, "阿言")
+
+
 @pytest.mark.parametrize("second", ["八点", "九点"])
 def test_same_sender_can_deliver_the_same_time_twice_by_different_channels(second):
     text = f"青竹打电话告诉阿言八点开会，随后青竹短信通知阿言{second}开会。"

@@ -71,6 +71,31 @@ _DISPATCH_PREFIX = r"(?:随后|接着|然后|刚才|昨晚|昨天|前天)?"
 _ROUTE = re.compile(
     rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))"
 )
+_IN_PERSON = re.compile(rf"{_DISPATCH_PREFIX}(.+?)(当面)")
+
+
+def direct_routes(clauses, sender, channel):
+    """Bind a whole sender and medium. None means the clauses also contain indirect speech."""
+    from jieba.posseg import cut
+
+    matches = {}
+    for i, clause in enumerate(clauses):
+        if sender not in clause:
+            continue
+        text = clause.lstrip()
+        route = _ROUTE.match(text) or _IN_PERSON.match(text)
+        if not route or sender not in route[1] or clause.count(sender) != 1:
+            return None
+        address = re.compile(ADDRESS_PATTERN).match(text, route.end())
+        if not address:
+            return None
+        if route[1] != sender:
+            # “阿言想起此前青竹” is narration, not a longer sender name.
+            if not all(tag.startswith(("n", "eng", "a")) for _, tag in cut(route[1])):
+                return None
+        elif channel in route[2]:
+            matches[i] = len(clause) - len(text) + address.end()
+    return matches
 
 
 def _verified_route(notice, sender, channel):

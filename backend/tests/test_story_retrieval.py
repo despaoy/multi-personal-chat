@@ -3457,13 +3457,13 @@ def test_one_report_cannot_borrow_a_private_correction_from_the_next_dispatch(sc
         _selected([scope, [*report[:-1], "短信"]], [dict(quote=text)], "夜子")
 
 
-@pytest.mark.parametrize("sender,channel", [("白鹭", "电话"), ("青竹", "九点")])
-def test_private_correction_cannot_be_sent_as_report_attribution(sender, channel):
+@pytest.mark.parametrize("sender,channel,reason", [("白鹭", "电话", "withheld"), ("青竹", "九点", "channel")])
+def test_private_correction_cannot_be_sent_as_report_attribution(sender, channel, reason):
     from services.character_chat_selection import _selected
 
     text = "青竹电话通知夜子渡船八点开，白鹭私下改到九点，没通知夜子。"
     report = ["转述", "成立", [1, 1], "八点", sender, channel]
-    with pytest.raises(ValueError, match="withheld"):
+    with pytest.raises(ValueError, match=reason):
         _selected(["含来源", report], [dict(quote=text)], "夜子")
 
 
