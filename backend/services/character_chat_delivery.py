@@ -20,7 +20,7 @@ from character.story import (
 )
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_recall import REPORT_ENDINGS
-from services.character_chat_reception import message_boundary, quoted_notice_view, validated_context
+from services.character_chat_reception import fronted_body, message_boundary, quoted_notice_view, validated_context
 
 
 def _check_quoted_relay(text, span, relay):
@@ -172,7 +172,7 @@ def addressed_delivery(notice, relay, character, longer, *, header_only=False, p
     return False
 
 
-def _failed_dispatch(dispatch, relay, character, addressed):
+def _failed_dispatch(dispatch, relay, character, addressed, context):
     """A true source fact cannot establish that the cited dispatch succeeded."""
     text, notice = dispatch.string, dispatch[0].strip()
     tail = text[dispatch.end():]
@@ -189,7 +189,9 @@ def _failed_dispatch(dispatch, relay, character, addressed):
     sender = re.escape(relay["传话人"])
     if re.match(rf"{_DISPATCH_PREFIX}{sender}(?:还|尚|并)?{denied}{_dispatch_channel(channel)}", notice):
         return True
-    if not addressed or not tail.startswith(("，", ",")):
+    if context and context.startswith(text):
+        tail = context[dispatch.end():]
+    if not tail or tail[0] not in "，,。；;！!.\n" or not (addressed or fronted_body(notice, character)):
         return False
     # Do not treat an unrelated missed message as a failed delivery.
     return missed_receipt(receipt_clause(tail[1:]), character, channel)
@@ -207,7 +209,7 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
         start = dispatch.start() if dispatch else 0
         check_disclosure(context, text[start:dispatch.end()] if dispatch else text, character, start, longer=longer)
     addressed = addressed_delivery(notice, relay, character, longer)
-    if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
+    if dispatch and _failed_dispatch(dispatch, relay, character, addressed, context):
         raise ValueError("Evidence explicitly withheld from character")
     if link is None:
         return False

@@ -1337,9 +1337,39 @@ def test_relay_requires_the_delivery_itself_to_have_been_heard(dispatch):
     call = dict(role="user", quote=dispatch)
     reply = {"role": "assistant", "quote": "我没听见。", "同轮输入": [2], "_complete_turn": True}
     decision = ["仅结果", ["转述", "成立", [1, 2], "周五", "青竹", "电话"]]
-    with pytest.raises(ValueError, match="withheld"):
-        _selected(decision, [fact, call, reply], "小安")
+    for denial in ("我没听见。", "我没听清‘改期的事’。"):
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(decision, [fact, call, {**reply, "quote": denial}], "小安")
+    for failure in ("但没接通", "小安未接电话", "但小安没听见"):
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(decision, [fact, dict(call, quote=dispatch[:-1] + "，" + failure + "。")], "小安")
+    for other in ("小满没听见", "小安没接着说"):
+        assert _selected(decision, [fact, dict(call, quote=dispatch[:-1] + "，" + other + "。")], "小安")
     assert _selected(decision, [fact, call, {**reply, "quote": "我听见了。"}], "小安")[0]["quote"] == "周五"
+
+
+@pytest.mark.parametrize("action, failure, unrelated", [
+    ("打电话", "但电话没接通。", "但没接通？"),
+    ("发短信", "小安没收到。", "小安没听见。"),
+])
+def test_fronted_notice_uses_local_receipt_and_channel(action, failure, unrelated):
+    from services.character_chat_selection import _selected, _shortlist
+
+    fact = "馆长托青竹转告小安，会议改到周五。"
+    call = f"青竹{action}把改期的事告诉小安。"
+    hits = [(dict(session_id="s", position=i, sequence=0), dict(role="user", quote=q))
+            for i, q in enumerate((fact, call))]
+
+    def select(receipt, medium):
+        history = [(dict(loc, message=hit["quote"] + (receipt if i else ""), reply="嗯。"), True, False, i)
+                   for i, (loc, hit) in enumerate(hits)]
+        pool = _shortlist("会议哪天？", hits, False, roleplay=True, actor="小安", history=history)
+        return _selected(["仅结果", ["转述", "成立", [1, 2], "周五", "青竹", medium]], pool, "小安")
+
+    for medium in (action, action[1:]):
+        with pytest.raises(ValueError, match="withheld"):
+            select(failure, medium)
+        assert select(unrelated, medium)[0]["quote"] == "周五"
 
 
 @pytest.mark.parametrize("reply", ["我没听见。", "小安什么都没听到！", "我没听清‘三楼’。"])

@@ -132,6 +132,18 @@ def quoted_notice_view(text, character):
     return text, None
 
 
+def fronted_body(text, character):
+    """Locate the original object in 把…告诉某人, not the final address."""
+    if "把" not in text:
+        return None
+    headers = recipient_headers(text)
+    if len(headers) != 1 or name_key(headers[0][1]) != name_key(character):
+        return None
+    prefix = text[:headers[0].start()]
+    match = re.search(r"把([^，,。；;！？!?\n]+)$", prefix)
+    return match.span(1) if match else None
+
+
 def _notice_body(text, character, *, delivery):
     """Return the addressed content, excluding written channels and later observations."""
     from jieba.posseg import cut
@@ -162,7 +174,8 @@ def _notice_body(text, character, *, delivery):
     # A name prefix alone cannot identify a listener (e.g. 小安宁 or 小安和青竹).
     tail = recipient[len(actor):].lstrip()
     if not tail:
-        # An indirect dispatch may end at the recipient ("把安排告诉小安").
+        if body := fronted_body(text, character):
+            return body
         return (header.start(), header.end()) if delivery else None
     if tail.startswith(("、", "和", "与", "及")):
         return None
