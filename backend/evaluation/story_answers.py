@@ -76,8 +76,8 @@ class StoryProbe:
         return False
 
 
-def _quote_trace(content, writer, targets):
-    """Measure literal coverage only in supplied quotes, never in the question or labels."""
+def _evidence_records(content, writer):
+    """Read only the candidate or evidence payload, never the question."""
     if writer:
         opening, closing = dialogue_evidence_block("{}").split("{}")
         prefix = content.partition("<user_query>")[0]
@@ -90,8 +90,32 @@ def _quote_trace(content, writer, targets):
         records = json.loads(content).get("candidates")
     if not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
         return None
-    quotes = [record["quote"] for record in records if isinstance(record.get("quote"), str)]
-    return [any(find_excerpt(quote, target) >= 0 for quote in quotes) for target in targets]
+    return records
+
+
+def _trace_evidence(row, content, writer, targets):
+    """Keep zero-based target indices together per fact, without storing another copy of the text."""
+    records = _evidence_records(content, writer)
+    stage = "answer" if writer else "review"
+    if records is None:
+        row["quote_trace"][stage] = None
+        return
+
+    def hits(text):
+        return [i for i, target in enumerate(targets) if find_excerpt(text, target) >= 0]
+
+    quoted = set()
+    links = []
+    for record in records:
+        if not isinstance(record.get("quote"), str):
+            continue
+        indices = hits(record["quote"])
+        quoted.update(indices)
+        if writer and "传话人" in record:
+            links.append(dict(quote=indices, sender=hits(record["传话人"]), channel=hits(record.get("传递方式", ""))))
+    row["quote_trace"][stage] = [i in quoted for i in range(len(targets))]
+    if writer:
+        row["relay_trace"] = links
 
 
 async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
@@ -108,7 +132,7 @@ async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
             raise ValueError("Secret in writer input")
         stage = "answer" if stream else "review"
         if probe.trace_quotes:
-            row["quote_trace"][stage] = _quote_trace(messages[-1]["content"], stream, probe.trace_quotes)
+            _trace_evidence(row, messages[-1]["content"], stream, probe.trace_quotes)
         calls[stage] += 1
         return await generate(messages=messages, stream=stream, **kwargs)
 
