@@ -14,6 +14,7 @@ from character.story import (
     missed_receipt,
     name_key,
     numbered_subject,
+    other_recipient,
     receipt_clause,
     relay_fact_clause,
     unique_excerpt_offset,
@@ -122,6 +123,13 @@ def local_correspondents(text, character):
     return (sender,) if sender != name_key(character) and [tag for _, tag in cut(sender)] == ["nr"] else ()
 
 
+def check_local_recipient(text, character, offset, span):
+    """Use sentence-local identities only to reject a conflicting recipient."""
+    senders = local_correspondents(text, character)
+    if senders and other_recipient(text, name_key(character), senders, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
+
+
 def _dispatch_channel(channel):
     # A short channel excerpt can omit the device, but never an intermediary
     # or an intention between the sender and the dispatch.
@@ -153,7 +161,18 @@ class _MessageLink:
 def addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, link=None):
     sender = re.escape(relay["传话人"])
     route = sender + _dispatch_channel(relay.get("传递方式"))
-    direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
+    prefix = rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?"
+    direct = re.match(prefix + ADDRESS_PATTERN, notice.strip())
+    if not direct and link and notice.strip().endswith(character) and (bounds := fronted_body(notice, character)):
+        # Only accept the complete named object in “把…告诉本人”. A shortened
+        # excerpt could hide a negation or a second messenger before the verb.
+        from jieba.posseg import cut
+
+        start, end = bounds
+        body = notice[start:end]
+        return (body == link.excerpt and link.matches(body)
+                and re.fullmatch(prefix + "把", notice[:start].strip()) is not None
+                and list(cut(body, HMM=False))[-1].flag in {"n", "t"})
     if not direct or not name_key(character):
         return False
     if not longer and not proof:
@@ -252,8 +271,9 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
         notice = notice[:speech[1] - dispatch.start()]
         if unique_excerpt_offset(text[speech[0]:speech[1]], link.excerpt) < 0:
             raise ValueError("Evidence explicitly withheld from character")
-    if (not addressed or unique_excerpt_offset(notice, link.excerpt) < 0
+    if (unique_excerpt_offset(notice, link.excerpt) < 0
             or not _verified_route(notice, relay["传话人"], relay.get("传递方式"))
+            or not (addressed or fronted_body(notice, character))
             or not addressed_delivery(notice, relay, character, longer, proof=True, link=link)):
         raise ValueError("Evidence explicitly withheld from character")
     return True
@@ -318,7 +338,7 @@ def shared_receipt(linked, deliveries, candidates, character, names):
     return bool(re.search(received, notice))
 
 
-def check_fact_access(candidates, original, character, names, i, span, offset, *, relay, delivery, content):
+def check_fact_access(candidates, original, character, names, i, span, offset, *, relay, delivery, content, namesakes):
     """Only verified later receipt can supersede a restriction on the fact itself."""
     if relay and i == delivery and names.get(i):
         # A self-contained relay can repeat the private value verbatim.
@@ -343,5 +363,7 @@ def check_fact_access(candidates, original, character, names, i, span, offset, *
         offset=offset if i == delivery else None,
     )
     if i >= delivery or not direct:
+        if i not in namesakes:
+            check_local_recipient(candidates[i - 1]["quote"], character, offset, span)
         check_disclosure(validated_context(candidates, original, i, character, span), span, character, offset,
                           longer=names.get(i, ()))

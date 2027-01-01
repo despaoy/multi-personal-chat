@@ -15,7 +15,6 @@ from character.story import (
     missed_notice,
     name_key,
     notice_headers,
-    other_recipient,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, in_question_clause
@@ -28,6 +27,7 @@ from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_delivery import (
     addressed_delivery,
     check_fact_access,
+    check_local_recipient,
     local_correspondents,
     relay_sources,
     shared_receipt,
@@ -66,7 +66,7 @@ _ROLEPLAY = f"""筛选 character 本人能拿来回答的证据。role 只是执
 先分清每项问的是本人认知还是客观结果。问记忆、收到的安排或接下来怎么做，按最后获悉的内容逐项更新，保留仍适用的原值。未送达的变更既不替换已知值，也不让它变成未知。不透露未获悉的变更。
 只摘证据，不作答。"""
 
-_RELAY_CONTENT = "先前保密或只通知别人，后来明确转达同一对象的具体结果时，答案取先前写明的值，另摘收件人之后的通知正文作凭证。不能用“告诉了谁什么事”代替答案。"
+_RELAY_CONTENT = "先前保密或只通知别人，后来明确转达同一对象的具体结果时，答案取先前写明的值，另摘收件人之后的通知正文作凭证。“把…告诉本人”摘把字后的完整对象。不能用“告诉了谁什么事”代替答案。"
 _VISIBILITY = """
 只返回一个 JSON 对象 {"未获悉":[编号,...],"依据":["格式名",条目,...]}。依据的首项必须是所选格式的字符串，后面才是各条证据。
 按提问时点判断。未获悉只列 candidates 中本人仍完全不知的编号。只摘已知部分，不摘未读、未送达等原因。
@@ -752,14 +752,11 @@ def _bind_excerpt_context(item, source, character, *, allow_speaker, method=None
     """Restore context at a unique excerpt or a separately checked relay."""
     span = item["quote"]
     question = "?" in source or "？" in source
-    senders = local_correspondents(source, character) if allow_speaker else ()
-    if not senders and not question and not (allow_speaker and ("我" in span or "传话人" in item)):
+    if not question and not (allow_speaker and ("我" in span or "传话人" in item)):
         return
     offset = relay_offset if relay_offset is not None else unique_excerpt_offset(source, span)
     if offset < 0:
         return
-    if senders and other_recipient(source, name_key(character), senders, offset, offset + len(span)):
-        raise ValueError("Evidence explicitly withheld from character")
     if question and in_question_clause(source, offset, offset + len(span)):
         item["事实状态"] = "原句带问号，不能仅凭提问认定事情发生或未发生"
     if not allow_speaker:
@@ -928,7 +925,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
             gaps.add(position)
             continue
         check_fact_access(candidates, original, character, names, i, span, offset,
-                          relay=relay, delivery=delivery, content=content)
+                          relay=relay, delivery=delivery, content=content, namesakes=namesakes)
         # Two messengers may independently deliver the same correction.
         key = (i, offset, method, delivery)
         for prior, previous in selected.items():
@@ -1058,7 +1055,7 @@ def _known_facts(scope, facts, candidates, openings=None, references=(), *, orig
     return known
 
 
-def _ordered_spans(fields, spans, character, longer=(), *, context=None):
+def _ordered_spans(fields, spans, character, longer=(), *, context=None, check_recipient=False):
     """Find the unique readable order, without assuming the first occurrence is the right one."""
     def matches(order, actor=""):
         start = 0
@@ -1068,6 +1065,8 @@ def _ordered_spans(fields, spans, character, longer=(), *, context=None):
                 return False
             if actor and context and context != fields[0]:
                 check_disclosure(context, span, actor, offset, longer=longer)
+            if actor and check_recipient:
+                check_local_recipient(fields[0], actor, offset, span)
             start = offset + len(span)
         return True
 
@@ -1228,7 +1227,7 @@ def _timeline(records, candidates, openings, references, full_reports=(), source
         candidate = candidates[source - 1]
         context = validated_context(candidates, original, source, character, *by_source[source])
         for span in _ordered_spans((candidate["quote"],), by_source[source], character, (names or {}).get(source, ()),
-                                   context=context):
+                                   context=context, check_recipient=source not in namesakes):
             item = {**_excerpt(candidate, span), "知情范围": "沿革", "事实状态": "以原文为准"}
             _bind_excerpt_context(item, candidate["quote"], character, allow_speaker=source not in namesakes)
             records_in_order.append((source, item))

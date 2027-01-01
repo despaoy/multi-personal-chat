@@ -4079,6 +4079,39 @@ def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
         select("电话", "夜子没接到电话。")
 
 
+def test_recipient_is_checked_at_the_selected_occurrence_before_formatting():
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote="白鹭打电话通知夜子七点晨会，青竹打电话通知白鹭七点开船。")]
+    for mode in ("含来源", "仅结果"):
+        assert _selected([mode, ["转述", "成立", [1, 1], "七点", "白鹭", "电话"]], rows, "夜子")
+        with pytest.raises(ValueError, match="withheld"):
+            _selected([mode, ["转述", "成立", [1, 1], "七点", "青竹", "电话"]], rows, "夜子")
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["沿革", [1, "七点"], [1, "七点"]], rows, "夜子")
+
+
+def test_later_contact_needs_a_link_to_the_private_notice():
+    from services.character_chat_selection import _selected
+
+    rows = [dict(role="user", quote="白鹭打电话通知夜子六点晨会，青竹发短信通知白鹭七点开船。"),
+            dict(role="user", quote="青竹打电话通知夜子开船时间。")]
+
+    def select(link):
+        return _selected(["含来源", ["转述", "成立", link, "七点", "青竹", "电话"]], rows, "夜子")
+
+    with pytest.raises(ValueError, match="withheld"):
+        select([1, 2])
+    assert select([1, 2, "开船时间"])
+    rows[1]["quote"] = "青竹打电话把开船时间告诉夜子。"
+    assert select([1, 2, "开船时间"])
+    for notice in ("把开船时间没告诉夜子", "计划把开船时间告诉夜子", "把开船时间告诉夜子晴",
+                   "把开船时间告诉夜子，夜子没接通", "把开船时间告诉夜子：没说成功"):
+        rows[1]["quote"] = f"青竹打电话{notice}。"
+        with pytest.raises(ValueError):
+            select([1, 2, "开船时间"])
+
+
 @pytest.mark.parametrize("person", ["白鹭", "沈遥"])
 def test_a_callers_own_incoming_notice_does_not_reach_the_actor(person):
     from services.character_chat_selection import _selected
