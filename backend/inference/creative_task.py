@@ -28,6 +28,7 @@ class CreativeTask:
     kind: InputKind
     mode: str
     character: str
+    current_scene_only: bool = False
 
     def history(self, turns):
         return [t for t in turns if t.get("input_kind", "story") in ("story", "author", self.kind)]
@@ -37,6 +38,11 @@ class CreativeTask:
         return _HISTORY_LABELS.get(turn.get("input_kind"), "" if self.kind == "source" else "【剧情输入】")
 
     def query(self, message):
+        if self.current_scene_only:
+            return (
+                f"【已写片段】{message}\n【接写】以{self.character}的第一人称，"
+                "只写一句对片段末尾变化的即时反应，写到动作或感受就停，不解释前因。"
+            )
         if self.kind == "source":
             return message
         label = f"【玩家与{self.character}的场景】" if self.mode == "roleplay" else "【剧情输入】"
@@ -143,6 +149,12 @@ class CreativeTask:
         return source_note
 
     def instructions(self, *, perspective=False):
+        if self.current_scene_only:
+            return (
+                f"\n{_PLAYER_VOICE}只接本轮场景，不替玩家行动，不补写过往经历。"
+                "若结尾明确催你回答而没有依据，就用角色口吻说不确定。"
+                "若对白之后又有动静，让问题悬着，接着那一刻往下写。"
+            )
         if self.kind == "source":
             return (
                 "\n本轮默认查原作，包括追问原句和上下句。只从本轮检索原文取证，找不到就说明选段无法确认，不用创作对白代答。"

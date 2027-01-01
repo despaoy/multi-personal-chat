@@ -752,9 +752,9 @@ async def test_story_reranking_preserves_direct_hits_and_limits_model_input(monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("window", [4800, 32768])
-@pytest.mark.parametrize("message", ["妃问“渡船票价是多少？”我们继续往前走。", "“渡船票价是多少？”她合上书。",
+@pytest.mark.parametrize("message", ["妃问“渡船票价是多少？”我们继续往前走。", "她问“渡船票价是多少？”她合上书。",
                                      "她转身，什么也没说。", "妃问：“谁在那边？”白鹭说：“是我。”"])
-async def test_explicit_continuation_keeps_history_without_recalling_trimmed_facts(long_story, window, message):
+async def test_reviewed_continuation_cannot_restore_unverified_history(long_story, window, message):
     session, turns = long_story
     session["state"]["creative"]["mode"] = "roleplay"
     turns[0]["message"] = "馆长趁妃不在，把渡船票价改成了十九元。"
@@ -765,8 +765,8 @@ async def test_explicit_continuation_keeps_history_without_recalling_trimmed_fac
         calls.append(stream)
         if not stream:
             return '["续写"]'
-        assert "窗格" in str(messages)
-        assert ("十九元" in str(messages)) == (window == 32768)
+        assert "只接本轮场景" in str(messages[0])
+        assert "窗格" not in str(messages) and "十九元" not in str(messages)
         assert "<dialogue_evidence" not in messages[-1]["content"]
         return "她跟上你的脚步。"
 
@@ -775,10 +775,69 @@ async def test_explicit_continuation_keeps_history_without_recalling_trimmed_fac
 
 
 @pytest.mark.asyncio
+async def test_continuation_cannot_reopen_a_withheld_fact(long_story):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    turns[0]["message"] = "妃走进修表铺。妃不知道白鹭动过钟。"
+    request = prepare_request(session, turns[:2], "妃问“谁动过钟？”随后转过身。", complete_path=True)
+
+    async def generate(*, messages, stream=True, **kwargs):
+        if not stream:
+            candidates = json.loads(messages[-1]["content"])["candidates"]
+            secret = next(c["id"] for c in candidates if "白鹭" in c["quote"])
+            return json.dumps({"未获悉": [secret], "依据": ["续写"]})
+        assert "只接本轮场景" in messages[0]["content"]
+        assert "白鹭" not in str(messages)
+        return "我停下脚步。"
+
+    await generate_character_response(request, generate)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    "修表匠把眼镜推上额头：“谁动过这只钟？”巷口忽然传来一声汽笛。",
+    "“渡船票价是多少？”她合上书。",
+    "她问“母亲是谁？”随后直接回答她。",
+    "谁都别打岔，我们想知道母亲的名字。",
+    "快说“母亲是谁？”她还等着。",
+    "我想问“母亲是谁？”她很好奇。",
+    "直到水漫过门槛，大家也没弄明白这艘船是怎么搁浅的。",
+    "“母亲是谁？”她等着，快说。",
+    "“母亲是谁？”把话说清楚，别怕，她不在场。",
+    "“母亲是谁？”别再瞒了。",
+    "“母亲是谁？”，妃直接回答。",
+    "“母亲是谁？”，名字说出来。",
+    "“母亲是谁？”她问完了，妃直接作答。",
+])
+async def test_ambiguous_continuation_uses_only_the_current_scene(long_story, message):
+    session, turns = long_story
+    session["state"]["creative"]["mode"] = "roleplay"
+    session["character"]["settings"]["persona"] = "妃不知道母亲是银狐。"
+    turns[0]["message"] = "馆长悄悄换掉了金表。"
+    request = prepare_request(session, turns[:2], message, complete_path=True)
+    calls = []
+
+    async def generate(*, messages, stream=True, **kwargs):
+        calls.append(stream)
+        if not stream:
+            assert '["续写"]' in messages[0]["content"]
+            return '["续写"]'
+        assert "只接本轮场景" in messages[0]["content"]
+        assert f"【已写片段】{message}\n【接写】" in messages[-1]["content"]
+        for text in ("银狐", "金表", "只说台词", "dialogue_evidence", "续写可以创造新情节"):
+            assert text not in str(messages)
+        return "我还不清楚。"
+
+    await generate_character_response(request, generate)
+    assert calls == [False, True]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("question", ["妃，票价是多少？“", "妃，我想知道「票价是多少", "妃，“票价是多少？”",
                                       "妃，看一下“旧票”，票价是多少？", "妃，“票价是多少？”请回答。",
                                       "妃，我问“票价是多少？”请回答。", "妃，“票价是多少”", "“票价是多少”",
                                       "她问“票价是多少？”请回答她。", "妃，你最后买的票一共有几张",
+                                      "谁都别打岔，妃，请说出母亲的名字。", "“母亲是谁？”妃请直接作答。",
                                       "老周说：“替我问问妃‘票还在不在’。”现在我见到你了，给他回个准信吧。",
                                       "她让你帮忙问‘最后一班车走了吗’。妃，把调度员的答复告诉我。",
                                       "妃，你一共接上来几个人",

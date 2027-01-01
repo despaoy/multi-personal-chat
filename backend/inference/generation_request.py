@@ -155,14 +155,17 @@ class RetrievalResult:
 
 @dataclass(frozen=True)
 class StoryView:
-    """A factual answer can use only the reviewed view of the story."""
+    """A restricted answer can use only the reviewed view of the story."""
 
     quotes: list[Message]
     context: CompiledCharacterContext
+    current_scene_only: bool = False
 
     def apply(self, request: GenerationRequest) -> GenerationRequest:
         # Canonical passages were not reviewed as character knowledge. Keep the
         # source authority callbacks, but leave those passages out of the answer.
+        if self.current_scene_only:
+            request = replace(request, creative_task=replace(request.creative_task, current_scene_only=True))
         return replace(request, persona_prompt=self.context.profile_context,
                        retrieval=RetrievalResult() if request.retrieval.has_evidence else request.retrieval,
                        history=[], character_context=self.context, branch_openings=(),
@@ -171,16 +174,8 @@ class StoryView:
                        select_trimmed_dialogue=None, review_before_budget=False, selected_quotes=self.quotes)
 
 
-@dataclass(frozen=True)
-class StoryContinuation:
-    """An explicit decision to keep the narrative transcript without recalling more quotes."""
-
-    def apply(self, request: GenerationRequest) -> GenerationRequest:
-        return replace(request, selected_quotes=[], select_trimmed_dialogue=None, review_before_budget=False)
-
-
 if TYPE_CHECKING:
-    StorySelector = Callable[..., Awaitable[StoryView | StoryContinuation | list[Message] | None]]
+    StorySelector = Callable[..., Awaitable[StoryView | list[Message] | None]]
 
 
 @dataclass(frozen=True)
@@ -1084,7 +1079,7 @@ async def generate_character_response(
     if not request.creative_prose:
         request = replace(request, retrieval=prepare_answer_citations(request.retrieval))
     # Roleplay fact reviews use the whole authorized path, independent of the writer's
-    # history cut. Budget only the approved view, or the original request for narration.
+    # history cut. Budget only the approved view, including for ambiguous narration.
     reviewed = (request.review_before_budget and not request.authority_refresh_count
                 and request.retrieval.status not in {"abstained", "error"} and not request.retrieval.source_lookup)
     if reviewed:
@@ -1093,7 +1088,7 @@ async def generate_character_response(
             raise ValueError("Missing roleplay evidence selector")
         reader = partial(_generate_text, generate, before_model_call=request.before_model_call)
         selection = await request.select_trimmed_dialogue(0, 0, reader, request.context_window_tokens)
-        if not isinstance(selection, (StoryView, StoryContinuation)):
+        if not isinstance(selection, StoryView):
             raise ValueError("Expected reviewed evidence or explicit continuation")
         request = selection.apply(request)
     # Tokenizing a long transcript can take seconds. Keep the request's
@@ -1133,8 +1128,6 @@ async def generate_character_response(
         if selection is not None:
             if isinstance(selection, StoryView):
                 request = selection.apply(replace(request, reply_guard=initial_reply_guard))
-            elif isinstance(selection, StoryContinuation):
-                request = selection.apply(request)
             else:
                 request = replace(request, selected_quotes=selection)
             plan = await asyncio.to_thread(build_generation_request, request)

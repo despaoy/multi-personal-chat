@@ -35,7 +35,6 @@ from inference.generation_options import read_generation_options
 from inference.generation_request import (
     ContextAuthorityChangedError,
     GenerationRequest,
-    StoryContinuation,
     StoryView,
     generate_character_response,
 )
@@ -71,7 +70,7 @@ from services.character_chat_scene import (
     scene_hits,
     select_scene,
 )
-from services.character_chat_selection import StorySelectionError, select_story
+from services.character_chat_selection import CONTINUE_SCENE, StorySelectionError, select_story
 from services.character_chat_story_ranking import STORY_CANDIDATE_LIMIT, STORY_READER_LIMIT
 from services.character_chat_summary import (
     RECENT_TURNS,
@@ -873,10 +872,8 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
                                             adjustment_positions=adjustment_positions)
                 if not character:
                     return None if full else quotes
-                if isinstance(quotes, StoryContinuation):
-                    if mixed_scene:
-                        raise StorySelectionError()
-                    return quotes
+                if quotes is CONTINUE_SCENE:
+                    return StoryView([], reference_context([], reviewed=True), current_scene_only=True)
                 if quotes is None or quotes == []:
                     quotes = [{"知情范围": "不明", "事实状态": "未知"}]
                 elif not isinstance(quotes, list) or any(

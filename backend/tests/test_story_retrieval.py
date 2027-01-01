@@ -3208,21 +3208,22 @@ async def test_mixed_location_from_current_opening(story_session, trimmed):
 
 
 @pytest.mark.asyncio
-async def test_explicit_continuation_must_still_fit_the_original_profile(story_session):
-    from inference.context_budget import InputBudgetError
-
+async def test_reviewed_continuation_budgets_profile_only_for_reader(story_session):
     _, session = story_session
     session["character"]["settings"]["persona"] = "雨天常去旧城区的图书馆。" * 450
     request = prepare_request(session, [], "她问“哪本书？”随后转过身去。", complete_path=True)
     calls = []
 
-    async def generate(*, stream=True, **kwargs):
+    async def generate(*, messages, stream=True, **kwargs):
         calls.append(stream)
-        return '["续写"]'
+        if not stream:
+            assert session["character"]["settings"]["persona"] in str(messages)
+            return '["续写"]'
+        assert "图书馆" not in str(messages)
+        return "我朝她转身的方向望去。"
 
-    with pytest.raises(InputBudgetError):
-        await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
-    assert calls == [False]
+    await generate_character_response(replace(request, context_window_tokens=8192, max_tokens=2048), generate)
+    assert calls == [False, True]
 
 
 @pytest.mark.asyncio

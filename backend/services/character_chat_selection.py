@@ -21,7 +21,7 @@ from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, in_ques
 from db.errors import RevisionConflictError
 from inference.context_budget import ReviewContextBudget
 from inference.creative_task import ACTOR_IDENTITY
-from inference.generation_request import ContextAuthorityChangedError, StoryContinuation
+from inference.generation_request import ContextAuthorityChangedError
 from inference.json_decoding import load_unique_json
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
 from services.character_chat_delivery import (
@@ -1446,7 +1446,10 @@ def _restore_sources(decision, withheld, aliases):
     return decision, {aliases[i][0] if i in aliases else i for i in withheld}
 
 
-def _visibility_decision(result, count):
+CONTINUE_SCENE = object()
+
+
+def _visibility_decision(result, count, *, narration=False):
     if isinstance(result, list):
         # Legacy timeline citations lack per-fact provenance. An unknown
         # outcome must not be quoted as its own explanation.
@@ -1463,7 +1466,7 @@ def _visibility_decision(result, count):
         raise ValueError("Invalid unreceived candidate IDs")
     if (not isinstance(decision, list) or not decision
             or decision[0] not in ("沿革", "仅结果", "含来源", "不明", "不知", "续写")
-            or (ids and decision == ["续写"])):
+            or (ids and decision == ["续写"] and not narration)):
         raise ValueError("Missing or contradictory story evidence")
     return decision, ids
 
@@ -1489,7 +1492,7 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 numbered = True
     references_only = references and not (candidates or openings or numbered)
     visibility = character and not receipts and size > 1
-    narration = character and not receipts and not scene and allows_story_continuation(question, character)
+    narration = bool(character and not receipts and not scene and allows_story_continuation(question, character))
     instruction = _INSTRUCTION + (_ROLEPLAY if character else _IDS)
     if character:
         if not visibility:
@@ -1606,7 +1609,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
                 '格式示例：{"接收":["全","无"],"依据":["仅结果",["转述","成立",1,"南楼"],["不明"]]}'
             )
         elif narration:
-            instruction += '\n仅当本轮是无需核对任何事实的自由续写时，返回 ["续写"]。所有问题都无依据时返回 ["不明"]。'
+            instruction += (
+                '\n先判断玩家是在写场景还是向角色核实事实。若问句只是人物对白，玩家接着描写动作或环境，'
+                '没有要求核实往事，依据只填 ["续写"]，不要用无关经历回答对白。'
+                '玩家实际追问时照常逐项核对，全无依据填 ["不明"]。'
+            )
         else:
             instruction += '\n所有问题都无依据时返回 ["不明"]。'
         if references_only:
@@ -1639,11 +1646,11 @@ async def select_evidence(question, candidates, generate, window, *, character=N
         decision = load_unique_json(result)
         withheld = ()
         if visibility:
-            decision, withheld = _visibility_decision(decision, len(body["candidates"]))
+            decision, withheld = _visibility_decision(decision, len(body["candidates"]), narration=narration)
         decision, withheld = _restore_sources(decision, withheld, aliases)
         if character and not receipts and decision == ["续写"]:
             if narration:
-                return StoryContinuation()
+                return CONTINUE_SCENE
             decision = ["不明"]
         return _selected(decision, candidates, character, openings=openings, references=references,
                          question=question, sources=sources, other_names=other_names, withheld=withheld, namesakes=namesakes)

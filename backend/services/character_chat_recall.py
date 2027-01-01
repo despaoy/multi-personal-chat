@@ -410,31 +410,19 @@ def story_question_text(question, *, perspective, mixed_scene=False):
 
 
 def allows_story_continuation(question, character):
-    """Allow the reader to resume a scene only if no direct question remains."""
+    """Offer a writing task for ambiguous prose, never permission to restore history."""
     outside, quotes = masked_quotes(question)
-    # Indefinite pronouns like 什么也没说 can trigger review even in plain narration.
-    plain = re.sub(r"(?:什么|谁)(?=也|都)|(?:不管|无论)[^，。！？,;；?]*?(?:什么|谁)", " ", outside)
-    if story_question_text(plain, perspective=True) is not None:
+    if re.search(r"[?？]", outside) or (quotes and re.search("[你您]", outside)):
         return False
-    if not quotes:
-        return plain != outside
-    # Check both sides of the speech for a request to the listener.
-    clauses = re.split(r"[，,。.;；！!：:\n]| {2,}", outside)
-    if re.search("[你您]", outside) or any(
-        p == character or p.startswith(("我问", "请", "答", "回答", "告诉")) for p in map(str.strip, clauses)
+    clauses = [p.strip() for p in re.split(r"[，,。.;；！!：:\n]| {2,}", outside) if p.strip()]
+    if not clauses or any(
+        p == character or p.startswith(("我问", "答", "回答", "告诉")) or "请" in p or "告诉我" in p
+        for p in clauses
     ):
         return False
-    # An introduction cannot by itself establish that what follows is narration.
-    tail = outside[quotes[-1][1]:].strip()
-    context = tail if re.search(r"\w", tail) else outside.strip()
-    if not re.search(r"\w", context):
-        return False
-    if context.startswith(("她", "他", "我们", character, "随后")):
-        return True
-    from jieba.posseg import cut
-
-    tags = [w.flag for w in cut(context) if w.word.strip()]
-    return bool(tags) and ("ul" in tags or (tags[0].startswith("n") and "v" in tags))
+    if story_question_text(outside, perspective=True) is not None:
+        return len(clauses) > 1 and question.endswith("。")
+    return bool(quotes) or bool(re.search(r"(?:什么|谁)(?:也|都)|不管|无论", outside))
 
 
 def report_clauses(quote):
