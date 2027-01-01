@@ -40,6 +40,8 @@ def plot_line(turn, role):
 _NUMBER_SEPARATOR = re.compile(r"(?<=\d)(?:[.．](?=\d)|,(?=\d{3}(?!\d)))")
 _MEASURE = r"(?:[元块角斤米度克升]|公[斤里]|[毫厘千]米|[毫千]克|毫升)"
 _HAN_DIGITS = "零〇一二三四五六七八九两十百千万亿"
+_ORDINAL = re.compile(rf"第\s*([\d{_HAN_DIGITS}]+)\s*(?![{_HAN_DIGITS}])([\u4e00-\u9fff])")
+_DIGITS = str.maketrans("零〇一二两三四五六七八九", "001223456789")
 _HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八九]+(?={_MEASURE}))?")
 # A compound verb can end immediately before a count, e.g. 背负一只行囊.
 _NEGATIVE_PREFIX = re.compile(rf"(?:零下|(?<![背身肩担辜])负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
@@ -49,6 +51,32 @@ _VALUE_UNIT = re.compile(rf"{_COUNT_UNIT}|[年月日号点时分秒]")
 _ASKED_UNIT = re.compile(rf"(?:几|多少)\s*({_COUNT_UNIT})")
 _STATED_UNIT = re.compile(rf"(?!{_MEASURE})[\d{_HAN_DIGITS}]\s*({_COUNT_UNIT})")
 _RANGE_LEFT = re.compile(rf"(?:[a-zA-Zａ-ｚＡ-Ｚ℃℉%％]|[\d{_HAN_DIGITS}](?:{_VALUE_UNIT.pattern})?)\Z")
+
+
+def numbered_subject(text):
+    """A single explicit ordinal with a comparable label; leave ranges unresolved."""
+    if text.count("第") != 1 or not (match := _ORDINAL.search(text)):
+        return None
+    value, unit = match.groups()
+    # A generic classifier alone cannot identify the object being counted.
+    if unit in "至到个":
+        return None
+    digits = value.translate(_DIGITS)
+    if digits.isdecimal():
+        return unit, int(digits)
+    if re.fullmatch(r"\d?十\d?", digits):
+        tens, units = digits.split("十")
+        return unit, int(tens or 1) * 10 + int(units or 0)
+    return None
+
+
+def relay_fact_clause(text, offset, span):
+    """One delivery must not confer visibility on a neighboring private fact."""
+    masked = _NUMBER_SEPARATOR.sub("·", text)
+    for clause in re.finditer(r"[^，,。；;！？!?.\n]+", masked):
+        if clause.start() <= offset and offset + len(span) <= clause.end():
+            return text[clause.start():clause.end()]
+    raise ValueError("Evidence explicitly withheld from character")
 
 
 def count_units(text, *, question=False):

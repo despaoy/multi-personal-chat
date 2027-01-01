@@ -1,6 +1,7 @@
 """Verify who sent a story message, whom it reached and which fact it may disclose."""
 
 import re
+from dataclasses import dataclass
 from itertools import pairwise
 
 from character.quoted_erasure_authority import masked_quotes
@@ -11,7 +12,9 @@ from character.story import (
     find_excerpt,
     missed_receipt,
     name_key,
+    numbered_subject,
     receipt_clause,
+    relay_fact_clause,
     unique_excerpt_offset,
 )
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
@@ -100,7 +103,21 @@ def _dispatch_channel(channel):
     return medium + re.escape(channel)
 
 
-def addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, content=None):
+@dataclass(frozen=True)
+class _MessageLink:
+    fact_clause: str
+    excerpt: str
+
+    def matches(self, body):
+        if name_key(self.excerpt) not in body:
+            return False
+        # Only veto explicit conflicts. Equal ordinals do not establish receipt.
+        source = numbered_subject(self.fact_clause)
+        target = numbered_subject(body)
+        return not (source and target and source[0] == target[0] and source[1] != target[1])
+
+
+def addressed_delivery(notice, relay, character, longer, *, header_only=False, proof=False, link=None):
     sender = re.escape(relay["传话人"])
     route = sender + _dispatch_channel(relay.get("传递方式"))
     direct = re.match(rf"{_DISPATCH_PREFIX}{route}(?:已|已经)?{ADDRESS_PATTERN}", notice.strip())
@@ -129,7 +146,7 @@ def addressed_delivery(notice, relay, character, longer, *, header_only=False, p
             body = header[len(actor):].strip()
             if proof and not direct["speech"] and not message_boundary(body):
                 return False
-            if content is not None:
+            if link is not None:
                 # Require a known boundary after every co-recipient.
                 while body.startswith(("、", "和", "与", "及")):
                     body = body[1:].lstrip()
@@ -137,7 +154,7 @@ def addressed_delivery(notice, relay, character, longer, *, header_only=False, p
                     if not name:
                         return False
                     body = body[len(name):].lstrip()
-                if name_key(content) not in body:
+                if not link.matches(body):
                     return False
             return not unknown_seen
         else:
@@ -176,7 +193,7 @@ def _failed_dispatch(dispatch, relay, character, addressed):
     return missed_receipt(receipt_clause(tail[1:]), character, channel)
 
 
-def _direct_delivery(text, relay, character, longer, *, context=None, offset=None, content=None):
+def _direct_delivery(text, relay, character, longer, *, context=None, offset=None, link=None):
     """Validate the dispatch itself, even when it also supplies the answer."""
     clauses = [m for m in re.finditer(r"[^，,。；;！？!?\n]+", text) if all(v in m[0] for v in relay.values())]
     if len(clauses) > 1 and offset is not None:
@@ -188,12 +205,12 @@ def _direct_delivery(text, relay, character, longer, *, context=None, offset=Non
     addressed = addressed_delivery(notice, relay, character, longer)
     if dispatch and _failed_dispatch(dispatch, relay, character, addressed):
         raise ValueError("Evidence explicitly withheld from character")
-    if content is None:
+    if link is None:
         return False
     # Only a message bound to this addressee can overturn a prior denial.
-    if (not addressed or unique_excerpt_offset(notice, content) < 0
+    if (not addressed or unique_excerpt_offset(notice, link.excerpt) < 0
             or not _verified_route(notice, relay["传话人"], relay.get("传递方式"))
-            or not addressed_delivery(notice, relay, character, longer, proof=True, content=content)):
+            or not addressed_delivery(notice, relay, character, longer, proof=True, link=link)):
         raise ValueError("Evidence explicitly withheld from character")
     return True
 
@@ -270,12 +287,15 @@ def check_fact_access(candidates, original, character, names, i, span, offset, *
             addressed_delivery(clauses[-2], relay, character, names[i], header_only=True)
     # Only a later verified delivery can override an earlier denial.
     context = None
+    link = None
     if relay and i != delivery:
         spans = (*relay.values(), content) if content else relay.values()
         context = validated_context(candidates, original, delivery, character, *spans, delivery=True)
+        if content:
+            link = _MessageLink(relay_fact_clause(candidates[i - 1]["quote"], offset, span), content)
     direct = relay and _direct_delivery(
         candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
-        context=context, content=content,
+        context=context, link=link,
         offset=offset if i == delivery else None,
     )
     if i >= delivery or not direct:

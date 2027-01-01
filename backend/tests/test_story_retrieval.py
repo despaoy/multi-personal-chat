@@ -4124,6 +4124,42 @@ def test_a_single_missing_route_or_someone_elses_denial_is_not_ignorance(denial)
     assert _selected(["沿革", [1, "司机"]], [dict(quote=line)], "夜子")
 
 
+@pytest.mark.parametrize("original,notice,same", [
+    ("第三批货", "第二批货", False), ("第13批货", "第3批货", False),
+    ("第十一场比赛", "第十场比赛", False), ("第三批货", "第０３批", True),
+    ("第十一批货", "第11批货", True), ("第三批货", "第二批和第三批货", True),
+    ("第三批货", "第二至第四批货", True),
+])
+def test_delivery_checks_the_numbered_subject_even_if_both_excerpts_omit_it(original, notice, same):
+    from services.character_chat_selection import _selected
+
+    lines = [f"主管将{original}的物资数量改到二十箱，没告诉小安。", f"青竹打电话告诉小安关于{notice}的物资数量。"]
+    decision = ["仅结果", ["转述", "成立", [1, 2, "物资数量"], "二十箱", "青竹", "电话"]]
+
+    def select():
+        return _selected(decision, [dict(role="user", quote=line) for line in lines], "小安")
+
+    if same:
+        assert select()[0]["quote"] == "二十箱"
+    else:
+        with pytest.raises(ValueError, match="withheld"):
+            select()
+
+
+def test_message_cannot_release_a_neighboring_secret_in_the_same_excerpt():
+    from services.character_chat_selection import _selected
+
+    lines = ["财务将补贴调到1,200.50元，密码换成5408，没告诉小安。", "青竹打电话告诉小安新的补贴金额。"]
+
+    def select(span):
+        decision = ["仅结果", ["转述", "成立", [1, 2, "补贴金额"], span, "青竹", "电话"]]
+        return _selected(decision, [dict(role="user", quote=line) for line in lines], "小安")
+
+    assert select("1,200.50元")[0]["quote"] == "1,200.50元"
+    with pytest.raises(ValueError, match="withheld"):
+        select("1,200.50元，密码换成5408")
+
+
 def test_later_contact_needs_a_verbatim_message_link_to_release_a_private_fact():
     from services.character_chat_selection import _selected
 
