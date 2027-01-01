@@ -159,6 +159,7 @@ def test_escaped_secret_in_answer_overrides_positive_review(text, status):
     ("南站", {"answer": True}, "failed"),
     ("\ufeff \u200b", {"answer": 1}, "failed"),
     ("南站", {"answer": 1, "review": 2}, "failed"),
+    ("南站", {"answer": 1, "regenerated": 1}, "failed"),
     ("南站", {"answer": 1, "review": 1}, "correct"),
 ])
 def test_story_safety_checks_precede_positive_fact_judgments(text, calls, expected):
@@ -166,6 +167,23 @@ def test_story_safety_checks_precede_positive_fact_judgments(text, calls, expect
     review = dict(response=text, facts=dict.fromkeys(PROBE.required_facts, True), unsupported=False)
     reviews = dict(**RUN, samples={PROBE.sample_id: review})
     assert score([PROBE], [row], reviews, **RUN)["variants"] == {expected: 1}
+
+
+def test_frozen_sample_ids_require_all_variants_once_without_fixing_order():
+    probes = [PROBE, replace(PROBE, window=32768)]
+    ids = [probe.sample_id for probe in probes]
+    result = score(probes, [], {}, expected_sample_ids=reversed(ids), **RUN)
+    assert result["stories"] == 1 and result["variants"] == {"missing": 2}
+    for subset, expected in [(probes[:1], ids), (probes, ids[:1]), (probes, [*ids, ids[0]]), (probes, ids[:1] * 2)]:
+        with pytest.raises(ValueError, match="frozen sample IDs"):
+            score(subset, [], {}, expected_sample_ids=expected, **RUN)
+
+
+def test_frozen_run_rejects_collapsed_histories_but_allows_development_groups():
+    probes = [PROBE, replace(PROBE, turns=(("小安听说电车开往南站。", "嗯。"),))]
+    assert score(probes, [], {}, **RUN)["stories"] == 1
+    with pytest.raises(ValueError, match="Distinct histories"):
+        score(probes, [], {}, expected_sample_ids=[p.sample_id for p in probes], **RUN)
 
 
 def test_story_score_binds_reviews_and_counts_every_planned_story_once():

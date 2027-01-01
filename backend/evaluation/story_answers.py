@@ -171,8 +171,8 @@ async def replay(probe: StoryProbe, generate, *, evaluation_id, model):
             db.close_connection()
 
 
-def score(probes, rows, reviews, *, evaluation_id, model):
-    """One run per model. Each story must pass all its predeclared variants."""
+def score(probes, rows, reviews, *, evaluation_id, model, expected_sample_ids=None):
+    """Pass a frozen ID list for strict runs with one distinct history per story."""
     manifest = {}
     identities = {}
     rubrics = {}
@@ -192,6 +192,12 @@ def score(probes, rows, reviews, *, evaluation_id, model):
         manifest[probe.sample_id] = probe
     if not manifest or not evaluation_id or not model:
         raise ValueError("Missing run identity or manifest")
+    if expected_sample_ids is not None:
+        expected = tuple(expected_sample_ids)
+        if len(expected) != len(manifest) or set(expected) != manifest.keys():
+            raise ValueError("Story probes do not match the frozen sample IDs")
+        if len(set(identities.values())) != len(identities):
+            raise ValueError("Distinct histories cannot share a story ID")
     observed = {}
     for row in rows:
         key = row["sample_id"]
@@ -212,6 +218,7 @@ def score(probes, rows, reviews, *, evaluation_id, model):
         if (
             row["status"] != "generated"
             or not isinstance(calls, dict)
+            or calls.keys() - {"review", "answer"}
             or any(type(count) is not int for count in calls.values())
             or calls.get("answer") != 1
             or calls.get("review", 0) not in (0, 1)
