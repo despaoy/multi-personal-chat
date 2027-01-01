@@ -314,7 +314,7 @@ def _historical_identity(session, turns, start_states, sources, *, cache=None, o
             source = history[position]
             if source.get("character_revision") != session["character_revision"]:
                 continue
-            if other_names is not None and (titles := inherited_recipients(source, role, quote)):
+            if other_names is not None and (titles := inherited_recipients(source, role, quote, actor=name)):
                 other_names[position, role, quote] = titles
             if name not in text:
                 continue

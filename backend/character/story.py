@@ -234,7 +234,7 @@ def historical_titles(session, sources, start_states, cache=None):
     return titles
 
 
-def individual_recipient(header, titles):
+def individual_recipient(header, titles, *, actor=""):
     """Match a card followed by a message, not a team or a list of recipients."""
     title = max((t for t in titles if t and header.startswith(t)), key=len, default="")
     if not title or title == header:
@@ -242,6 +242,10 @@ def individual_recipient(header, titles):
     from jieba.posseg import cut
 
     tail = header[len(title):].strip()
+    # A longer cast name already rules out reading its prefix as the actor.
+    # Preserve that boundary even when the message begins with another name.
+    if actor and title != actor and title.startswith(actor) and not tail.startswith(("、", "和", "与", "及")):
+        return title
     # The card already fixes the name boundary. Guessing new words here can
     # merge a verb and adjective (“带新” in “带新的道具”) into a modifier.
     # A clock time can span several numeral tokens. Other counts may be
@@ -269,14 +273,14 @@ def recipient_spans(text, titles, actor):
     text = name_key(text)
     for left, right in quote_spans(text, dialogue=True):
         for match in recipient_headers(text[left:right]):
-            title = individual_recipient(match[1].strip(), titles)
+            title = individual_recipient(match[1].strip(), titles, actor=actor)
             if title and title != actor:
                 start = left + match.start(1)
                 spans.append([start, start + len(title)])
     return spans
 
 
-def inherited_recipients(turn, role, quote):
+def inherited_recipients(turn, role, quote, *, actor=""):
     spans = turn.get("recipient_spans", {}).get(role)
     if not spans:
         return set()
@@ -290,7 +294,7 @@ def inherited_recipients(turn, role, quote):
             offset = left - match.start(1)
             if offset < 0 or not left < right <= offset + match.end(1) or not text.startswith(quote, offset):
                 continue
-            if title := individual_recipient(match[1].strip(), {text[left:right]}):
+            if title := individual_recipient(match[1].strip(), {text[left:right]}, actor=actor):
                 recipients.add(title)
                 break
     return recipients
@@ -412,7 +416,7 @@ def other_recipient(text, actor, names, start=None, end=None):
 
 def _private_notice(text, left, stop, match, actor, names, start, end):
     outside = match.string
-    if not (recipient := individual_recipient(name_key(match[1]), names)):
+    if not (recipient := individual_recipient(name_key(match[1]), names, actor=actor)):
         return False
     right = match.end()
     # A quoted message can look like trailing whitespace after the name.

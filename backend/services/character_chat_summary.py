@@ -277,7 +277,7 @@ def _visible_knowledge(summaries, turns, revision, session, start_states, title_
         elif turn["session_id"] != session["id"]:
             # Missing metadata on a legacy fork cannot rule out a namesake.
             role = marker["role"]
-            titles = inherited_recipients(turn, role, quote)
+            titles = inherited_recipients(turn, role, quote, actor=actor)
             identified = role not in turn.get("namesake_roles", ("user", "assistant"))
             if not hidden(marker, quote, context, titles, identified):
                 yield item

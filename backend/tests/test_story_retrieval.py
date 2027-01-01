@@ -2881,6 +2881,39 @@ def test_quoted_notice_does_not_imply_exclusive_delivery(line):
                      "夜子", sources=[source], other_names=names)
 
 
+def test_longer_cast_name_does_not_turn_into_the_actor_after_fork(story_session):
+    from services.character_chat import _historical_identity
+    from services.character_chat_selection import _selected
+
+    repo, parent = story_session
+    config = parent["state"]["creative"]
+    card = dict(id="other", kind="character", title="夜子晴", content="卡片正文", enabled=True, locked=False)
+    parent = repo.update_creative("1", parent["id"], parent["revision"], {**config, "settings": [card]})
+    private = "青竹打电话告诉夜子晴林岚的复诊日期是周五。"
+    joint = "青竹打电话告诉夜子晴和夜子林岚的复诊日期是周五。"
+    turn = repo.commit_turn(parent, "first", private, joint, "test")
+    current, turns = repo.snapshot("1", parent["id"], include_active_states=False)
+    for title in ("父", "子", "孙"):
+        if title != "父":
+            child = repo.create("1", current["character_id"], title, source_session_id=current["id"],
+                                source_revision=current["revision"], source_turn_id=turn["id"])
+            repo.delete_sessions("1", [current])
+            current, turns = repo.get("1", child["id"]), []
+            inherited, = current["baseline"]["history"]
+            assert inherited["recipient_spans"] == {"user": [[7, 10]]}
+        for role, line in (("user", private), ("assistant", joint)):
+            names = {}
+            sources = [(0, role, line)]
+            _historical_identity(current, turns, repo.story_start_states, sources, other_names=names)
+            pool = [dict(role=role, quote=line)]
+            for record in (["转述", "成立", [1, 1], "周五", "青竹", "电话"], ["目睹", "成立", 1, "周五"]):
+                if role == "user":
+                    with pytest.raises(ValueError, match="withheld"):
+                        _selected(["仅结果", record], pool, "夜子", sources=sources, other_names=names)
+                else:
+                    assert _selected(["仅结果", record], pool, "夜子", sources=sources, other_names=names)
+
+
 def test_repeated_dispatch_uses_the_recorded_recipient_occurrence():
     from character.story import inherited_recipients, recipient_spans
 
