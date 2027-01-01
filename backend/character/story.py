@@ -47,10 +47,35 @@ _HAN_VALUE = re.compile(rf"[{_HAN_DIGITS}]+(?:点[零〇一二三四五六七八
 _NEGATIVE_PREFIX = re.compile(rf"(?:零下|(?<![背身肩担辜])负|[-－−]){HORIZONTAL_SPACE}*(?=[\d{_HAN_DIGITS}])")
 _ITEM_UNITS = "台只枚把架套箱辆瓶盏双袋页幅"
 _COUNT_UNIT = rf"{_MEASURE}|[{_ITEM_UNITS}件张根份本位人个次]"
+_DIMENSIONS = (
+    {"元", "块钱", "元钱"}, {"斤", "公斤", "克", "千克", "毫克"},
+    {"米", "公里", "千米", "厘米", "毫米"}, {"升", "毫升"}, set(_ITEM_UNITS + "件张根份本人"),
+)
+_QUANTITY_UNIT = rf"(块钱|元钱|{_COUNT_UNIT})"
+_STATED_QUANTITY = re.compile(
+    rf"(?<![第\d{_HAN_DIGITS}])[\d{_HAN_DIGITS}]+(?:[.．点,][\d{_HAN_DIGITS}]+)*\s*{_QUANTITY_UNIT}"
+)
+_REQUESTED_QUANTITY = re.compile(rf"(?:几|多少)\s*{_QUANTITY_UNIT}$")
 _VALUE_UNIT = re.compile(rf"{_COUNT_UNIT}|[年月日号点时分秒]")
 _ASKED_UNIT = re.compile(rf"(?:几|多少)\s*({_COUNT_UNIT})")
 _STATED_UNIT = re.compile(rf"(?!{_MEASURE})[\d{_HAN_DIGITS}]\s*({_COUNT_UNIT})")
 _RANGE_LEFT = re.compile(rf"(?:[a-zA-Zａ-ｚＡ-Ｚ℃℉%％]|[\d{_HAN_DIGITS}](?:{_VALUE_UNIT.pattern})?)\Z")
+
+
+def incompatible_quantities(fact, answer, message):
+    """Compare one stated value with one requested measure, without inferring a match."""
+    if message.count("几") + message.count("多少") != 1 or re.search("[、和与及]", message):
+        return False
+    request = _REQUESTED_QUANTITY.search(message.replace("多少钱", "多少元"))
+    stated = _STATED_QUANTITY.search(fact)
+    if not request or not stated or stated.end() != len(fact):
+        return False
+    start = unique_excerpt_offset(fact, answer)
+    if start < 0 or start + len(answer) <= stated.start():
+        return False
+    source = next((group for group in _DIMENSIONS if stated[1] in group), None)
+    target = next((group for group in _DIMENSIONS if request[1] in group), None)
+    return source is not None and target is not None and source != target
 
 
 def numbered_subject(text):

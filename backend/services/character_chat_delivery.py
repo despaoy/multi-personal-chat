@@ -10,6 +10,7 @@ from character.story import (
     addresses_actor,
     check_disclosure,
     find_excerpt,
+    incompatible_quantities,
     missed_receipt,
     name_key,
     numbered_subject,
@@ -106,10 +107,11 @@ def _dispatch_channel(channel):
 @dataclass(frozen=True)
 class _MessageLink:
     fact_clause: str
+    answer: str
     excerpt: str
 
     def matches(self, body):
-        if name_key(self.excerpt) not in body:
+        if name_key(self.excerpt) not in body or incompatible_quantities(self.fact_clause, self.answer, body):
             return False
         # Only veto explicit conflicts. Equal ordinals do not establish receipt.
         source = numbered_subject(self.fact_clause)
@@ -292,7 +294,7 @@ def check_fact_access(candidates, original, character, names, i, span, offset, *
         spans = (*relay.values(), content) if content else relay.values()
         context = validated_context(candidates, original, delivery, character, *spans, delivery=True)
         if content:
-            link = _MessageLink(relay_fact_clause(candidates[i - 1]["quote"], offset, span), content)
+            link = _MessageLink(relay_fact_clause(candidates[i - 1]["quote"], offset, span), span, content)
     direct = relay and _direct_delivery(
         candidates[delivery - 1]["quote"], relay, character, names.get(delivery, ()),
         context=context, link=link,

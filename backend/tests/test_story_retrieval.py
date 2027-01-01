@@ -4146,6 +4146,30 @@ def test_delivery_checks_the_numbered_subject_even_if_both_excerpts_omit_it(orig
             select()
 
 
+@pytest.mark.parametrize("value,question", [
+    ("二十箱", "每箱多少元"), ("每箱八元", "一共几箱"), ("三百克", "总共多少升"),
+    ("1,200.50元", "一共多少件"), ("两点五米", "重几公斤"), ("载重改到三十公斤", "多少钱"),
+])
+def test_verified_delivery_rejects_incompatible_measures_even_for_the_same_subject(value, question):
+    from services.character_chat_selection import _selected
+
+    lines = [f"主管私下把样品的记录改为{value}，没告诉小安。", f"青竹打电话告诉小安关于样品{question}。"]
+    record = ["转述", "成立", [1, 2, "关于样品"], value, "青竹", "电话"]
+    with pytest.raises(ValueError, match="withheld"):
+        _selected(["仅结果", record], [dict(role="user", quote=line) for line in lines], "小安")
+
+
+@pytest.mark.parametrize("value,question", [
+    ("三十斤", "有多少公斤"), ("十五元", "值几块钱"), ("三钱", "多少克"),
+    ("二十箱", "一共几箱和每箱多少元"), ("二十箱", "数量及每箱多少元"),
+    ("第三箱", "值多少钱"), ("五角星", "多少钱"), ("三箱每箱八元", "一共几箱"),
+])
+def test_conversion_mixed_and_ambiguous_values_do_not_prove_a_conflict(value, question):
+    from character.story import incompatible_quantities
+
+    assert not incompatible_quantities(value, value, question)
+
+
 def test_message_cannot_release_a_neighboring_secret_in_the_same_excerpt():
     from services.character_chat_selection import _selected
 
