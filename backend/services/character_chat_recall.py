@@ -389,7 +389,21 @@ def review_question(message, character):
     return message
 
 
-def story_question_text(question, *, perspective, mixed_scene=False):
+def _addressed_request(outside, actor):
+    if re.search("[你您]", outside):
+        return True
+    for part in re.split(r"[,，。.!！;；:：\n]| {2,}", outside):
+        clause = part.strip()
+        if actor and clause == actor:
+            return True
+        if actor:
+            clause = clause.removeprefix(actor).lstrip()
+        if clause.startswith(("请", "回答", "作答", "答复")) or re.search("直接(?:回答|作答)", clause):
+            return True
+    return False
+
+
+def story_question_text(question, *, perspective, mixed_scene=False, actor=None):
     try:
         outside, quotes = masked_quotes(question)
     except ValueError:
@@ -401,7 +415,7 @@ def story_question_text(question, *, perspective, mixed_scene=False):
         if _spoken_question(outside):
             return outside
         # Check quoted requests with the same grammar, including a nested question.
-        if quotes and re.search("[你您]", outside) and any(
+        if quotes and _addressed_request(outside, actor) and any(
             _spoken_question(part) for _, _, words in quotes
             for part in re.split(f"[{re.escape(''.join(QUOTE_BOUNDARIES))}]", words) if part.strip()
         ):
@@ -712,7 +726,7 @@ def story_candidates(question, indexed, primary, folded, dates, *, limit, semant
 
     if not (primary or folded):
         return []
-    outside = story_question_text(question, perspective=perspective, mixed_scene=mixed_scene)
+    outside = story_question_text(question, perspective=perspective, mixed_scene=mixed_scene, actor=actor)
     if outside is None:
         return []
     terms = recall_terms(question, None)

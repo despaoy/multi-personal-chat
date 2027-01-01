@@ -372,7 +372,7 @@ def prepare_request(session, turns, message, retrieved_memories=None, *, proacti
     )
     # Free narration never asks the story reader to decide what the character knows.
     review_role = mixed_scene or (
-        roleplay and not scene_question and story_question_text(question, perspective=True) is not None
+        roleplay and not scene_question and story_question_text(question, perspective=True, actor=task.character) is not None
     )
     choose_story = review_role if roleplay else story and not scene_question
     # A hidden discussion can anchor an edit. Only its checkpoint affects ordering.
