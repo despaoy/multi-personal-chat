@@ -66,6 +66,9 @@ def relay_sources(candidates, source, span, relay):
 
 
 _DISPATCH_PREFIX = r"(?:随后|接着|然后|刚才|昨晚|昨天|前天)?"
+_ROUTE = re.compile(
+    rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))"
+)
 
 
 def _verified_route(notice, sender, channel):
@@ -78,10 +81,7 @@ def _verified_route(notice, sender, channel):
         heading = heading[:address.start()]
     if not any(word in heading or word in (channel or "") for word in ("电话", "短信")):
         return True
-    route = re.match(
-        rf"{_DISPATCH_PREFIX}(.+?)((?:(?:用|通过)手机|用|通过)?(?:打了?|发了?)?(?:手机)?(?:电话|短信))",
-        heading,
-    )
+    route = _ROUTE.match(heading)
     if not route or route[1] != sender or not channel or channel not in route[2]:
         return False
     # A sender excerpt can itself swallow an intention or an intermediary.
@@ -89,6 +89,37 @@ def _verified_route(notice, sender, channel):
     return not sender.endswith("计划") and (
         len(words) == 1 or all(tag.startswith(("n", "eng")) for _, tag in words)
     )
+
+
+def local_correspondents(text, character):
+    """A call to the actor cannot convey a subsequent message to the caller."""
+    if not character or character not in text or text.count("电话") + text.count("短信") < 2:
+        return ()
+    from jieba.posseg import cut
+
+    try:
+        outside, _ = masked_quotes(text)
+    except ValueError:
+        return ()
+    # A third clause may establish an independent witness or onward delivery.
+    parts = re.split(r"[，,；;]", outside.rstrip("。！!."), maxsplit=2)
+    if len(parts) < 2 or character in parts[1]:
+        return ()
+    first, last = (_ROUTE.match(part.strip()) for part in parts[:2])
+    if not first or not last:
+        return ()
+    if len(parts) == 3 and not missed_receipt(parts[2], character, last[2]):
+        return ()
+    address = re.compile(ADDRESS_PATTERN)
+    listener = address.match(first.string, first.end())
+    recipient = address.match(last.string, last.end())
+    if not listener or not recipient or not addresses_actor(listener, character, ()):
+        return ()
+    sender = name_key(first[1])
+    if not name_key(last.string[recipient.end():]).startswith(sender):
+        return ()
+    # Exclude collective labels and pronouns. This hint never establishes receipt.
+    return (sender,) if sender != name_key(character) and [tag for _, tag in cut(sender)] == ["nr"] else ()
 
 
 def _dispatch_channel(channel):

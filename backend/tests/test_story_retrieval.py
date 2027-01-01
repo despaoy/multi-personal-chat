@@ -4079,6 +4079,30 @@ def test_card_receipt_must_match_the_dispatch_channel_and_be_a_statement():
         select("电话", "夜子没接到电话。")
 
 
+@pytest.mark.parametrize("person", ["白鹭", "沈遥"])
+def test_a_callers_own_incoming_notice_does_not_reach_the_actor(person):
+    from services.character_chat_selection import _selected
+
+    first = f"{person}打电话通知夜子六点晨会"
+    second = f"青竹发短信通知{person}七点开船"
+    rows = [dict(role="user", quote=f"{first}，{second}。")]
+    known = ["转述", "成立", [1, 1], "六点晨会", person, "电话"]
+    assert _selected(["含来源", known], rows, "夜子")[0]["传话人"] == person
+    for decision in (["含来源", known, ["转述", "成立", [1, 1], "七点开船", "青竹", "短信"]],
+                     ["沿革", [1, "七点"]], ["仅结果", ["目睹", "成立", 1, "七点"]]):
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(decision, rows, "夜子")
+        with pytest.raises(ValueError, match="withheld"):
+            _selected(decision, [dict(role="user", quote=f"{first}，{second}，夜子没收到。")], "夜子")
+
+    for notice in (second + "，夜子也收到了", second + f"，{person}又转告了夜子",
+                   second.replace(person, person + "和夜子"),
+                   second.replace(person, person + "村全体居民")):
+        assert _selected(["沿革", [1, "七点"]], [dict(role="user", quote=f"{first}，{notice}。")], "夜子")
+    onward = f"{second}，随后{person}打电话通知夜子按这个时间开船。"
+    assert _selected(["沿革", [1, "七点"]], [dict(role="user", quote=onward)], "夜子")
+
+
 @pytest.mark.parametrize("prefix", ["", "夜子看见七点晨报，", "白鹭打电话通知夜子七点晨会，"])
 @pytest.mark.parametrize("action, failure", [("打电话", "电话没接通"), ("发短信", "夜子没收到")])
 def test_unrelated_prefix_cannot_prove_a_failed_dispatch(prefix, action, failure):

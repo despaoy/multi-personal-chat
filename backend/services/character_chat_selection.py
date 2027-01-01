@@ -15,6 +15,7 @@ from character.story import (
     missed_notice,
     name_key,
     notice_headers,
+    other_recipient,
     unique_excerpt_offset,
 )
 from character.story_quotes import STORY_QUOTE_CHARS, attributed_speech, in_question_clause
@@ -24,7 +25,13 @@ from inference.creative_task import ACTOR_IDENTITY
 from inference.generation_request import ContextAuthorityChangedError
 from inference.json_decoding import load_unique_json
 from inference.prompt_policy import MAX_RECOVERED_QUOTES
-from services.character_chat_delivery import addressed_delivery, check_fact_access, relay_sources, shared_receipt
+from services.character_chat_delivery import (
+    addressed_delivery,
+    check_fact_access,
+    local_correspondents,
+    relay_sources,
+    shared_receipt,
+)
 from services.character_chat_policy import LocalOnlyPolicyError
 from services.character_chat_recall import (
     MIXED_FACT_BUDGET,
@@ -745,11 +752,14 @@ def _bind_excerpt_context(item, source, character, *, allow_speaker, method=None
     """Restore context at a unique excerpt or a separately checked relay."""
     span = item["quote"]
     question = "?" in source or "？" in source
-    if not question and not (allow_speaker and ("我" in span or "传话人" in item)):
+    senders = local_correspondents(source, character) if allow_speaker else ()
+    if not senders and not question and not (allow_speaker and ("我" in span or "传话人" in item)):
         return
     offset = relay_offset if relay_offset is not None else unique_excerpt_offset(source, span)
     if offset < 0:
         return
+    if senders and other_recipient(source, name_key(character), senders, offset, offset + len(span)):
+        raise ValueError("Evidence explicitly withheld from character")
     if question and in_question_clause(source, offset, offset + len(span)):
         item["事实状态"] = "原句带问号，不能仅凭提问认定事情发生或未发生"
     if not allow_speaker:
@@ -1471,6 +1481,8 @@ async def select_evidence(question, candidates, generate, window, *, character=N
             instruction += "只输出一个 JSON 数组。"
         if not references_only:
             instruction += _DIALOGUE
+            if any(local_correspondents(row["quote"], character) for row in candidates):
+                instruction += "\n同一编号里的每次通知分别核对收件人。甲通知本人、乙通知甲，只知第一件；除非甲又把第二件告诉本人。只摘本人收到的部分，其余问项列为待核实。"
         if scene:
             instruction += (
                 "\n提问的‘你’指角色，但原话可能用第二人称写玩家，如‘你和角色’里的‘你’是玩家。"
